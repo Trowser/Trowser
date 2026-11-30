@@ -24,6 +24,7 @@ public partial class ShadowFindingsDialog
         _mainTabs = tabs;
 
         var lawsTab = new TabItem { Header = "Laws" };
+        Help.HelpTopic.SetId(lawsTab, "laws");
         var lawsScroll = new ScrollViewer
         {
             VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
@@ -36,6 +37,7 @@ public partial class ShadowFindingsDialog
         lawsTab.Content = lawsScroll;
 
         var proposalsTab = new TabItem { Header = "Proposals" };
+        Help.HelpTopic.SetId(proposalsTab, "laws");
         var propScroll = new ScrollViewer
         {
             VerticalScrollBarVisibility = ScrollBarVisibility.Auto,

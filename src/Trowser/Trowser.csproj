@@ -47,6 +47,9 @@
     <EmbeddedResource Include="Resources\introduction.html" LogicalName="Trowser.Resources.introduction.html" />
     <EmbeddedResource Include="Resources\script-help.html" LogicalName="Trowser.Resources.script-help.html" />
     <EmbeddedResource Include="Resources\trowser.png" LogicalName="Trowser.Resources.trowser.png" />
+    <EmbeddedResource Include="Help\topics\*.md" LogicalName="Trowser.Help.topics.%(Filename)%(Extension)" />
+    <EmbeddedResource Include="Help\help.css" LogicalName="Trowser.Help.help.css" />
+    <EmbeddedResource Include="Help\help.js" LogicalName="Trowser.Help.help.js" />
     <EmbeddedResource Include="Resources\Quicktests\**\*.csx" />
     <EmbeddedResource Include="Resources\nuclei\**\*.yaml" />
     <EmbeddedResource Include="Resources\Payloads\*.txt;Resources\Payloads\*.json;Resources\Payloads\README.md" LogicalName="Trowser.Resources.Payloads.%(Filename)%(Extension)" />

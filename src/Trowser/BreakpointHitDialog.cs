@@ -68,6 +68,7 @@ public class BreakpointHitDialog : Window
 
         var shortUrl = pending.Url.Length > 60 ? pending.Url[..60] + "\u2026" : pending.Url;
         Title = $"Breakpoint \u2014 {pending.Method} {shortUrl}";
+        Help.HelpTopic.SetId(this, "breakpoint-hit");
         Width = 720;
         Height = 620;
         MinWidth = 520;

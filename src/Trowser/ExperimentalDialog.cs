@@ -92,6 +92,7 @@ public class ExperimentalDialog : Window
     {
         Owner = owner;
         Title = "Experimental";
+        Help.HelpTopic.SetId(this, "experimental");
         Width = 520;
         SizeToContent = SizeToContent.Height;
         WindowStartupLocation = WindowStartupLocation.CenterOwner;

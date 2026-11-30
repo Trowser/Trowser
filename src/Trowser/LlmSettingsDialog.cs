@@ -103,6 +103,7 @@ public class LlmSettingsDialog : Window
     {
         Owner = owner;
         Title = "LLM Settings";
+        Help.HelpTopic.SetId(this, "llm-settings");
         Width = 560;
         Height = 820;
         WindowStartupLocation = WindowStartupLocation.CenterOwner;

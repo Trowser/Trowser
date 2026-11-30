@@ -43,6 +43,7 @@ All WebView2 access has to happen on the UI thread. `AutomationContext.RunJs` / 
 | `src/Trowser/Laws/` | Laws (Shadow invariants written in C#), sandbox, Quicktest metadata |
 | `src/Trowser/Recording/` | Records GUI interaction into `.csx` |
 | `src/Trowser/SessionLog/` | Journal, session log, HTML reports |
+| `src/Trowser/Help/` | F1 Help: topic tagging, the Help viewer, and the topics (`topics/*.md`) |
 | `src/Trowser/Peers/` | Multi-instance testing (second identity, mirroring, BOLA) |
 | `src/Trowser/Accessibility/`, `Performance/`, `HtmlValidation/`, `LinkChecking/`, `Seo/`, `Compatibility/`, `Consistency/`, `ThirdParty/`, `MixedContent/`, `XssAudit/` | One audit each, usually a checker plus a result type |
 | `src/Trowser/Robustness/`, `ResourceUsage/`, `RaceLab/`, `EndpointProbe/` | Monkey testing, fault injection, resource probes, race testing |
@@ -172,6 +173,14 @@ Older handlers parse the body twice (once in `HandlePostX`, once in `ToolX`). Do
 
 Product-specific checks do not belong here; users keep those in their own `UserQuicktests` folder.
 
+### Add a dialog or panel (F1 Help)
+
+F1 opens the Help topic of whatever has focus. WPF's `ApplicationCommands.Help` is bound once for every window in `Help/HelpTopic.cs`, so a new dialog only needs a tag and a topic.
+
+1. In the constructor: `Help.HelpTopic.SetId(this, "my-dialog");`. Tag a `TabItem` or a panel the same way (XAML: `help:HelpTopic.Id="my-dialog"`) if it deserves its own topic.
+2. Add `src/Trowser/Help/topics/my-dialog.md` with front matter (`id`, `title`, `chapter`, `order`, optional `shortcut` and `related`) and the heading `### How to use it`, plus `### Why it is useful` unless the value is obvious. Keep it short. New files there are embedded automatically.
+3. `HelpTests` fails if a window has no topic, or if a topic id or `#link` points nowhere.
+
 ### Add a regression test
 
 1. Add `tests/regression/functional/NN-name.csx` or `tests/regression/security/NN-name.csx`. The runner prepends `_prelude.csx`, so helpers such as `SetupPage(url, html, headers)`, `SecureHeaders()`, and `VulnerableHeaders()` are available.
@@ -198,4 +207,5 @@ Product-specific checks do not belong here; users keep those in their own `UserQ
 | `SafeModePolicyTests` | A tool and its REST route are not blocked alike, or a blocked key matches nothing |
 | `ScriptCompileTests` | A Quicktest or regression script no longer compiles against `AutomationContext` |
 | `OpenApiSpecTests` | `openapi.yaml` and the index disagree, or placeholder operations exceed the baseline |
+| `HelpTests` | A window has no F1 Help topic, or a topic id or Help link points to a missing topic |
 | ApiTests `TransportParityTests` | REST and MCP give different results for a parity case |

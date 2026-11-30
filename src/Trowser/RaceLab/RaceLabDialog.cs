@@ -64,6 +64,7 @@ public sealed class RaceLabDialog : Window
         Owner = owner;
         ModelessDialogFocus.WireOwnerFocusRestore(this);
         Title = "Race Lab";
+        Help.HelpTopic.SetId(this, "race-lab");
         Width = 980;
         Height = 760;
         MinWidth = 760;

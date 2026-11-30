@@ -87,6 +87,7 @@ public partial class RequestEditorDialog : Window
         Owner = owner;
         ModelessDialogFocus.WireOwnerFocusRestore(this);
         Title = "HTTP Request Editor";
+        Help.HelpTopic.SetId(this, "request-editor");
         Width = 800;
         Height = 780;
         MinWidth = 550;
@@ -316,9 +317,11 @@ public partial class RequestEditorDialog : Window
         _rawHeadersBox.TextChanged += (_, _) => RefreshRawPreview();
         _rawBodyBox.TextChanged += (_, _) => RefreshRawPreview();
 
+        var fuzzTab = CreateTabItem("Fuzz", BuildFuzzPanel());
+        Help.HelpTopic.SetId(fuzzTab, "request-editor-fuzz");
         _tabs.Items.Add(CreateTabItem("Compose", composePanel));
         _tabs.Items.Add(CreateTabItem("Raw", rawPanel));
-        _tabs.Items.Add(CreateTabItem("Fuzz", BuildFuzzPanel()));
+        _tabs.Items.Add(fuzzTab);
         _tabs.SelectionChanged += Tabs_SelectionChanged;
         root.Children.Add(_tabs);
 

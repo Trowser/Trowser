@@ -1801,7 +1801,9 @@ public partial class MainWindow
         catch (Exception ex) { TrowserLog.Warn($"Color conversion failed for {hexColor}: {ex.Message}"); return "#333333"; }
     }
 
-    private async void ScriptHelp_Click(object sender, RoutedEventArgs e)
+    private async void ScriptHelp_Click(object sender, RoutedEventArgs e) => await OpenScriptHelpAsync();
+
+    private async Task OpenScriptHelpAsync()
     {
         if (_automationContext == null || !_isWebViewReady) return;
 

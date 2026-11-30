@@ -55,6 +55,7 @@ public partial class ShadowFindingsDialog : Window
         Owner = owner;
         ModelessDialogFocus.WireOwnerFocusRestore(this);
         Title = "Shadow — checks & findings";
+        Help.HelpTopic.SetId(this, "shadow-findings");
         Width = 720;
         Height = 640;
         MinWidth = 500;

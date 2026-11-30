@@ -26,6 +26,7 @@ internal sealed class RaceLabRequestPickerDialog : Window
         _ctx = ctx;
         Owner = owner;
         Title = "Add from network log";
+        Help.HelpTopic.SetId(this, "race-lab");
         Width = 820;
         Height = 520;
         WindowStartupLocation = WindowStartupLocation.CenterOwner;

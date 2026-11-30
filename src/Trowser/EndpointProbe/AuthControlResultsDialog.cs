@@ -34,6 +34,7 @@ public class AuthControlResultsDialog : Window
         Owner = owner;
         ModelessDialogFocus.WireOwnerFocusRestore(this);
         Title = "Auth Control Identifier — Results";
+        Help.HelpTopic.SetId(this, "auth-control-results");
         Width = 980;
         Height = 560;
         MinWidth = 700;

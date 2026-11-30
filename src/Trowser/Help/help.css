@@ -1,0 +1,56 @@
+:root { color-scheme: dark; }
+* { box-sizing: border-box; }
+html, body { margin: 0; height: 100%; }
+body {
+  display: flex;
+  background: #1E1E1E;
+  color: #D4D4D4;
+  font: 14px/1.55 "Segoe UI", system-ui, sans-serif;
+}
+a { color: #4FC1FF; text-decoration: none; }
+a:hover { text-decoration: underline; }
+
+#toc {
+  flex: 0 0 210px;
+  display: flex;
+  flex-direction: column;
+  background: #252526;
+  border-right: 1px solid #3F3F46;
+  min-height: 0;
+}
+#toolbar { display: flex; flex-wrap: wrap; gap: 4px; padding: 8px; border-bottom: 1px solid #3F3F46; }
+#toolbar button {
+  background: #2D2D30; color: #CCCCCC; border: 1px solid #3F3F46; border-radius: 3px;
+  width: 30px; height: 26px; cursor: pointer; font-size: 14px;
+}
+#toolbar button:hover { background: #3E3E42; }
+#filter {
+  flex: 1 0 100%; margin-top: 4px; padding: 4px 6px;
+  background: #1E1E1E; color: #D4D4D4; border: 1px solid #3F3F46; border-radius: 3px; font: inherit;
+}
+#toc-list { overflow-y: auto; padding: 4px 0 16px; }
+.chapter h3 {
+  margin: 12px 12px 2px; font-size: 11px; font-weight: 600; letter-spacing: .04em;
+  text-transform: uppercase; color: #888888;
+}
+#toc-list a { display: block; padding: 2px 12px 2px 18px; color: #CCCCCC; border-left: 3px solid transparent; }
+#toc-list a:hover { background: #2D2D30; text-decoration: none; }
+#toc-list a.active { color: #FFFFFF; background: #094771; border-left-color: #EF9552; }
+
+#content { flex: 1; overflow-y: auto; padding: 8px 28px 80vh; min-width: 0; }
+.topic { max-width: 720px; padding: 14px 0 18px; border-bottom: 1px solid #333337; }
+.crumb { font-size: 11px; color: #888888; text-transform: uppercase; letter-spacing: .04em; }
+h2 { margin: 2px 0 8px; font-size: 22px; font-weight: 600; color: #EF9552; }
+h3 { margin: 14px 0 4px; font-size: 15px; color: #FFFFFF; }
+p, ul, ol { margin: 6px 0; }
+li { margin: 2px 0; }
+kbd, code {
+  font-family: "Cascadia Code", Consolas, monospace; font-size: 12px;
+  background: #2D2D30; border: 1px solid #3F3F46; border-radius: 3px; padding: 0 4px;
+}
+h2 kbd { font-size: 12px; vertical-align: middle; color: #CCCCCC; font-weight: normal; }
+table { border-collapse: collapse; margin: 8px 0; }
+th, td { border: 1px solid #3F3F46; padding: 3px 10px; text-align: left; vertical-align: top; }
+th { background: #2D2D30; }
+.related { font-size: 13px; color: #888888; margin-top: 12px; }
+.hidden { display: none !important; }

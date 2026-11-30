@@ -54,6 +54,7 @@ public class NetworkInterceptDialog : Window
         _mainWindow = owner;
         Owner = owner;
         Title = "Network Interception";
+        Help.HelpTopic.SetId(this, "network-intercept");
         Width = 620;
         Height = 680;
         WindowStartupLocation = WindowStartupLocation.CenterOwner;

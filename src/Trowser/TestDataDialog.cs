@@ -43,6 +43,7 @@ public class TestDataDialog : Window
         _service = service;
         Owner = owner;
         Title = "Test Data";
+        Help.HelpTopic.SetId(this, "test-data");
         Width = 600;
         Height = 520;
         WindowStartupLocation = WindowStartupLocation.CenterOwner;

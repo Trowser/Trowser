@@ -38,6 +38,7 @@ public class NoteOverlay : Window
         _editIndex = edit?.Index;
 
         Owner = owner;
+        Help.HelpTopic.SetId(this, "tester-note");
         WindowStyle = WindowStyle.None;
         AllowsTransparency = true;
         Background = Brushes.Transparent;

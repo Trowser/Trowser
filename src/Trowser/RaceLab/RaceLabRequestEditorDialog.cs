@@ -25,6 +25,7 @@ internal sealed class RaceLabRequestEditorDialog : Window
     {
         Owner = owner;
         Title = "Race Lab request";
+        Help.HelpTopic.SetId(this, "race-lab");
         Width = 640;
         Height = 620;
         MinHeight = 520;

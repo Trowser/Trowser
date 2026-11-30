@@ -190,7 +190,11 @@ public partial class App : Application
             args.SetObserved();
         };
 
+        Help.HelpCommandRouting.Register();
+        Exit += (_, _) => Help.HelpViewer.Shutdown();
+
         var mainWindow = new MainWindow();
+        Help.HelpViewer.Configure(mainWindow.OpenHelpLink, mainWindow.OpenTrowserPageFromHelp);
 
         if ((CliMode != null && !CliMode.Visible) || ServeMode)
         {

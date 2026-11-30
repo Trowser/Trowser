@@ -87,6 +87,7 @@ public class SettingsDialog : Window
     {
         Owner = owner;
         Title = "Trowser Settings";
+        Help.HelpTopic.SetId(this, "settings");
         Width = 560;
         Height = 580;
         WindowStartupLocation = WindowStartupLocation.CenterOwner;

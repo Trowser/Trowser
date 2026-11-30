@@ -31,6 +31,7 @@ public class HeaderOverrideDialog : Window
     {
         Owner = owner;
         Title = "Header Overrides";
+        Help.HelpTopic.SetId(this, "header-override");
         Width = 520;
         Height = 480;
         MinWidth = 400;

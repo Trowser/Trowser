@@ -37,6 +37,7 @@ public class SslManagerDialog : Window
 
         Owner = owner;
         Title = "SSL Manager";
+        Help.HelpTopic.SetId(this, "ssl-manager");
         Width = 580;
         Height = 560;
         WindowStartupLocation = WindowStartupLocation.CenterOwner;

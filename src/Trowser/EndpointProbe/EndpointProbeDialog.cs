@@ -77,6 +77,7 @@ public class EndpointProbeDialog : Window
         Owner = owner;
         ModelessDialogFocus.WireOwnerFocusRestore(this);
         Title = "Endpoint Probe";
+        Help.HelpTopic.SetId(this, "endpoint-probe");
         Width = 880;
         Height = 820;
         WindowStartupLocation = WindowStartupLocation.CenterOwner;

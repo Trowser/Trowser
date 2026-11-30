@@ -54,6 +54,7 @@ public class PeerSessionsDialog : Window
         Owner = owner;
         ModelessDialogFocus.WireOwnerFocusRestore(this);
         Title = "Peer Sessions";
+        Help.HelpTopic.SetId(this, "peer-sessions");
         Width = 820;
         Height = 620;
         MinWidth = 640;

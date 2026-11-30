@@ -55,6 +55,7 @@ public sealed class AuthzShadowDialog : Window
         Owner = owner;
         ModelessDialogFocus.WireOwnerFocusRestore(this);
         Title = "Live Authz Shadow";
+        Help.HelpTopic.SetId(this, "authz-shadow");
         Width = 780;
         Height = 640;
         MinWidth = 560;
@@ -764,6 +765,7 @@ public sealed class AuthzShadowDialog : Window
         public ClassificationsWindow(LiveAuthzShadow shadow)
         {
             Title = "Authz classifications";
+            Help.HelpTopic.SetId(this, "authz-shadow");
             Width = 720;
             Height = 480;
             MinWidth = 520;

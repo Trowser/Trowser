@@ -1031,24 +1031,31 @@ public partial class MainWindow
             HasDropShadow = true
         };
 
-        menu.Items.Add(CreateDarkMenuItem("Journal  (Ctrl+J)", JournalToggleMenu_Click));
-        menu.Items.Add(CreateDarkMenuItem("AI Assistant  (Ctrl+L)", ChatToggleButton_Click));
-        menu.Items.Add(CreateDarkMenuItem("Script Console  (Ctrl+0)", ScriptToggleButton_Click));
+        menu.Items.Add(WithHelpTopic(CreateDarkMenuItem("Journal  (Ctrl+J)", JournalToggleMenu_Click), "journal"));
+        menu.Items.Add(WithHelpTopic(CreateDarkMenuItem("AI Assistant  (Ctrl+L)", ChatToggleButton_Click), "ai-assistant"));
+        menu.Items.Add(WithHelpTopic(CreateDarkMenuItem("Script Console  (Ctrl+0)", ScriptToggleButton_Click), "script-console"));
         menu.Items.Add(new Separator { Background = new SolidColorBrush((Color)ColorConverter.ConvertFromString("#3F3F46")), Margin = new Thickness(0, 2, 0, 2) });
-        menu.Items.Add(CreateDarkMenuItem("Session Log…", SessionLogMenu_Click));
-        menu.Items.Add(CreateDarkMenuItem("Peer sessions…", PeerSessionsMenu_Click));
-        menu.Items.Add(CreateDarkMenuItem("Race Lab…", RaceLabMenu_Click));
-        menu.Items.Add(CreateDarkMenuItem("Live Authz Shadow…", AuthzShadowMenu_Click));
+        menu.Items.Add(WithHelpTopic(CreateDarkMenuItem("Session Log…", SessionLogMenu_Click), "session-log"));
+        menu.Items.Add(WithHelpTopic(CreateDarkMenuItem("Peer sessions…", PeerSessionsMenu_Click), "peer-sessions"));
+        menu.Items.Add(WithHelpTopic(CreateDarkMenuItem("Race Lab…", RaceLabMenu_Click), "race-lab"));
+        menu.Items.Add(WithHelpTopic(CreateDarkMenuItem("Live Authz Shadow…", AuthzShadowMenu_Click), "authz-shadow"));
         menu.Items.Add(new Separator { Background = new SolidColorBrush((Color)ColorConverter.ConvertFromString("#3F3F46")), Margin = new Thickness(0, 2, 0, 2) });
-        menu.Items.Add(CreateDarkMenuItem("Test data…  (Ctrl+D)", OpenTestData_Click));
-        menu.Items.Add(CreateDarkMenuItem("LLM Settings…", OpenLlmSettings_Click));
-        menu.Items.Add(CreateDarkMenuItem("Settings…", OpenSettings_Click));
+        menu.Items.Add(WithHelpTopic(CreateDarkMenuItem("Test data…  (Ctrl+D)", OpenTestData_Click), "test-data"));
+        menu.Items.Add(WithHelpTopic(CreateDarkMenuItem("LLM Settings…", OpenLlmSettings_Click), "llm-settings"));
+        menu.Items.Add(WithHelpTopic(CreateDarkMenuItem("Settings…", OpenSettings_Click), "settings"));
         menu.Items.Add(new Separator { Background = new SolidColorBrush((Color)ColorConverter.ConvertFromString("#3F3F46")), Margin = new Thickness(0, 2, 0, 2) });
         menu.Items.Add(CreateDarkMenuItem("Introduction", ManualTrowser_Click));
-        menu.Items.Add(CreateDarkMenuItem("Help", HelpPaper_Click));
+        menu.Items.Add(CreateDarkMenuItem("Help  (F1)", (_, _) => Help.HelpViewer.Show(Help.HelpTopic.StartTopic)));
+        menu.Items.Add(CreateDarkMenuItem("Manual", HelpPaper_Click));
         menu.Items.Add(CreateDarkMenuItem("About Trowser", AboutTrowser_Click));
 
         menu.IsOpen = true;
+    }
+
+    private static MenuItem WithHelpTopic(MenuItem item, string topicId)
+    {
+        Help.HelpTopic.SetId(item, topicId);
+        return item;
     }
 
     private async void VpxExport_Click()

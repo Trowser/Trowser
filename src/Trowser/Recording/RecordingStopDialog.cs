@@ -33,6 +33,7 @@ public class RecordingStopDialog : Window
     {
         Owner = owner;
         Title = "Recording destinations";
+        Help.HelpTopic.SetId(this, "recording");
         Width = 520;
         Height = 480;
         WindowStartupLocation = WindowStartupLocation.CenterOwner;

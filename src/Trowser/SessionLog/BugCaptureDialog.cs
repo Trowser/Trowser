@@ -41,6 +41,7 @@ public class BugCaptureDialog : Window
 
         Owner = owner;
         Title = "Add bug";
+        Help.HelpTopic.SetId(this, "bug-capture");
         Width = 560;
         Height = 620;
         WindowStartupLocation = WindowStartupLocation.CenterOwner;

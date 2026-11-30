@@ -48,6 +48,7 @@ public class SessionLogDialog : Window
 
         Owner = owner;
         Title = "Session Log";
+        Help.HelpTopic.SetId(this, "session-log");
         Width = 520;
         Height = 500;
         WindowStartupLocation = WindowStartupLocation.CenterOwner;

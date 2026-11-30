@@ -1,4 +1,4 @@
-<Window x:Class="Trowser.MainWindow"
+﻿<Window x:Class="Trowser.MainWindow"
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
@@ -7,6 +7,7 @@
         xmlns:conv="clr-namespace:Trowser.Converters"
         xmlns:chat="clr-namespace:Trowser.Chat"
         xmlns:sl="clr-namespace:Trowser.SessionLog"
+        xmlns:help="clr-namespace:Trowser.Help"
         mc:Ignorable="d"
         Title="Trowser" Height="768" Width="1200"
         Icon="Resources/trowser.ico"
@@ -248,7 +249,7 @@
                 </StackPanel>
 
                 <!-- New tab button (to the left of the window controls) -->
-                <Button x:Name="NewTabButton" Content="+" DockPanel.Dock="Right"
+                <Button x:Name="NewTabButton" help:HelpTopic.Id="tabs" Content="+" DockPanel.Dock="Right"
                         Click="NewTabButton_Click" ToolTip="New Tab (Ctrl+T)"
                         Width="30" Height="26" Margin="4,0,8,0"
                         Background="#252526" Foreground="#CCCCCC"
@@ -279,7 +280,7 @@
                 <!-- Tab items container (fills remaining space; empty area drags the window) -->
                 <ScrollViewer HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Disabled"
                               VerticalAlignment="Stretch" Padding="4,0,0,0">
-                    <StackPanel x:Name="TabStrip" Orientation="Horizontal" VerticalAlignment="Stretch"/>
+                    <StackPanel x:Name="TabStrip" help:HelpTopic.Id="tabs" Orientation="Horizontal" VerticalAlignment="Stretch"/>
                 </ScrollViewer>
             </DockPanel>
         </Border>
@@ -288,24 +289,24 @@
         <Border Grid.Row="1" Background="#2D2D30" BorderBrush="#3F3F46" BorderThickness="0,0,0,1">
             <DockPanel Margin="6,4">
                 <!-- Nav buttons -->
-                <Button x:Name="BackButton" Content="&#x2190;" Style="{StaticResource NavButton}"
+                <Button x:Name="BackButton" help:HelpTopic.Id="navigation-buttons" Content="&#x2190;" Style="{StaticResource NavButton}"
                         Click="BackButton_Click" DockPanel.Dock="Left" ToolTip="Back"/>
-                <Button x:Name="ForwardButton" Content="&#x2192;" Style="{StaticResource NavButton}"
+                <Button x:Name="ForwardButton" help:HelpTopic.Id="navigation-buttons" Content="&#x2192;" Style="{StaticResource NavButton}"
                         Click="ForwardButton_Click" DockPanel.Dock="Left" ToolTip="Forward"/>
-                <Button x:Name="RefreshButton" Content="&#x21BB;" Style="{StaticResource NavButton}"
+                <Button x:Name="RefreshButton" help:HelpTopic.Id="navigation-buttons" Content="&#x21BB;" Style="{StaticResource NavButton}"
                         Click="RefreshButton_Click" DockPanel.Dock="Left" ToolTip="Refresh"/>
-                <Button x:Name="StopButton" Content="&#x2715;" Style="{StaticResource NavButton}"
+                <Button x:Name="StopButton" help:HelpTopic.Id="navigation-buttons" Content="&#x2715;" Style="{StaticResource NavButton}"
                         Click="StopButton_Click" DockPanel.Dock="Left" ToolTip="Stop"/>
-                <Button x:Name="HomeButton" Content="&#x2302;" Style="{StaticResource NavButton}"
+                <Button x:Name="HomeButton" help:HelpTopic.Id="navigation-buttons" Content="&#x2302;" Style="{StaticResource NavButton}"
                         Click="HomeButton_Click" DockPanel.Dock="Left" ToolTip="Home — return to start page and clear captured traffic (Alt+Home)"/>
 
                 <!-- Record button -->
-                <Button x:Name="RecordButton" Content="&#x23FA;" Style="{StaticResource NavButton}"
+                <Button x:Name="RecordButton" help:HelpTopic.Id="recording" Content="&#x23FA;" Style="{StaticResource NavButton}"
                         Click="RecordButton_Click" DockPanel.Dock="Left" ToolTip="Record user actions to a .csx script"
                         Width="42" Foreground="#CCCCCC"/>
 
                 <!-- Play script button -->
-                <StackPanel Orientation="Horizontal" DockPanel.Dock="Left">
+                <StackPanel Orientation="Horizontal" DockPanel.Dock="Left" help:HelpTopic.Id="playing-scripts">
                     <Button x:Name="PlayButton" Content="&#x25B6;" Style="{StaticResource NavButton}"
                             Click="PlayButton_Click" ToolTip="Run a .csx script or .trw / .json scenario file"
                             Width="64" Background="#16825B" Foreground="White"/>
@@ -327,13 +328,13 @@
                 </Button>
 
                 <!-- Tester note button -->
-                <Button x:Name="NoteButton" Content="&#x1F4DD;" Style="{StaticResource NavButton}"
+                <Button x:Name="NoteButton" help:HelpTopic.Id="tester-note" Content="&#x1F4DD;" Style="{StaticResource NavButton}"
                         Click="NoteButton_Click" DockPanel.Dock="Right" ToolTip="Add a tester note (Ctrl+Shift+T)"
                         Width="42" FontSize="16"/>
 
                 <!-- Chat panel toggle (badge when a decision is waiting on the human) -->
                 <Grid DockPanel.Dock="Right" Width="42" Margin="2,0">
-                    <Button x:Name="ChatToggleButton" Content="&#x1F4AC;" Style="{StaticResource NavButton}"
+                    <Button x:Name="ChatToggleButton" help:HelpTopic.Id="ai-assistant" Content="&#x1F4AC;" Style="{StaticResource NavButton}"
                             Click="ChatToggleButton_Click" ToolTip="AI Assistant (Ctrl+L)"
                             Width="42" Margin="0" FontSize="16"/>
                     <Border x:Name="ChatAttentionBadge" Visibility="Collapsed"
@@ -348,13 +349,13 @@
                 </Grid>
 
                 <!-- Strange moment — open AI Assistant with an investigation prompt -->
-                <Button x:Name="StrangeMomentButton" Content="!?" Style="{StaticResource NavButtonHighlight}"
+                <Button x:Name="StrangeMomentButton" help:HelpTopic.Id="strange-moment" Content="!?" Style="{StaticResource NavButtonHighlight}"
                         Click="StrangeMomentButton_Click" DockPanel.Dock="Right"
                         ToolTip="Interesting — ask the AI about this moment (Ctrl+Shift+L)"
                         Width="42" FontSize="14" FontWeight="SemiBold"/>
 
                 <!-- Bookmark this moment — one journal entry with screenshot, steps, and last request -->
-                <Button x:Name="BookmarkButton" Style="{StaticResource NavButtonBlue}"
+                <Button x:Name="BookmarkButton" help:HelpTopic.Id="bookmark-moment" Style="{StaticResource NavButtonBlue}"
                         Click="BookmarkButton_Click" DockPanel.Dock="Right"
                         ToolTip="Bookmark this moment (Ctrl+B)"
                         Width="42">
@@ -367,14 +368,14 @@
                 </Button>
 
                 <!-- HTTP Request Editor -->
-                <Button x:Name="RequestEditorButton" Content="&#x270F;" Style="{StaticResource NavButton}"
+                <Button x:Name="RequestEditorButton" help:HelpTopic.Id="request-editor" Content="&#x270F;" Style="{StaticResource NavButton}"
                         Click="RequestEditorButton_Click" DockPanel.Dock="Right"
                         ToolTip="Edit and send HTTP requests (Ctrl+Shift+R)"
                         Width="42" FontSize="16"/>
 
                 <!-- Address bar with typed-URL completion (popup, no bookmark chrome) -->
                 <Grid Margin="6,0">
-                    <Border x:Name="AddressBarHost" CornerRadius="4" Background="#1E1E1E"
+                    <Border x:Name="AddressBarHost" help:HelpTopic.Id="address-bar" CornerRadius="4" Background="#1E1E1E"
                             BorderBrush="#3F3F46" BorderThickness="1">
                         <TextBox x:Name="AddressBar"
                                  Background="Transparent"
@@ -431,7 +432,7 @@
             </Grid.ColumnDefinitions>
 
             <!-- Journal panel (left-docked) -->
-            <sl:JournalPanel x:Name="JournalPanelControl" Grid.Column="0"
+            <sl:JournalPanel x:Name="JournalPanelControl" help:HelpTopic.Id="journal" Grid.Column="0"
                              Visibility="{Binding IsJournalPanelVisible, RelativeSource={RelativeSource AncestorType=Window}, Converter={StaticResource BoolToVis}}"/>
 
             <!-- Journal panel splitter -->
@@ -450,7 +451,7 @@
                           Visibility="{Binding IsChatPanelVisible, RelativeSource={RelativeSource AncestorType=Window}, Converter={StaticResource BoolToVis}}"/>
 
             <!-- AI Chat Panel -->
-            <chat:ChatPanel x:Name="ChatPanelControl" Grid.Column="4"
+            <chat:ChatPanel x:Name="ChatPanelControl" help:HelpTopic.Id="ai-assistant" Grid.Column="4"
                             Visibility="{Binding IsChatPanelVisible, RelativeSource={RelativeSource AncestorType=Window}, Converter={StaticResource BoolToVis}}"/>
         </Grid>
 
@@ -461,7 +462,7 @@
                       Visibility="{Binding IsScriptPanelVisible, RelativeSource={RelativeSource AncestorType=Window}, Converter={StaticResource BoolToVis}}"/>
 
         <!-- Script Console Panel -->
-        <Border x:Name="ScriptPanel" Grid.Row="4"
+        <Border x:Name="ScriptPanel" help:HelpTopic.Id="script-console" Grid.Row="4"
                 Background="#1E1E1E" BorderBrush="#3F3F46" BorderThickness="0,1,0,0"
                 Visibility="{Binding IsScriptPanelVisible, RelativeSource={RelativeSource AncestorType=Window}, Converter={StaticResource BoolToVis}}">
             <Grid>
@@ -566,7 +567,7 @@
         </Border>
 
         <!-- Status Bar -->
-        <Border x:Name="StatusBarBorder" Grid.Row="5" Background="#007ACC">
+        <Border x:Name="StatusBarBorder" help:HelpTopic.Id="status-bar" Grid.Row="5" Background="#007ACC">
             <DockPanel Margin="8,0">
                 <TextBlock x:Name="StatusText" Text="Ready" Foreground="White"
                            VerticalAlignment="Center" FontSize="11" FontFamily="Segoe UI"/>

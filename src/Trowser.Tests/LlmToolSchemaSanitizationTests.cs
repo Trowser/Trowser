@@ -1,4 +1,6 @@
+using System.IO;
 using System.Text.Json;
+using Trowser.Api;
 using Trowser.Chat;
 using Xunit;
 
@@ -6,6 +8,69 @@ namespace Trowser.Tests;
 
 public class LlmToolSchemaSanitizationTests
 {
+    private static readonly string[] ProviderForbiddenRootKeys =
+        ["anyOf", "allOf", "oneOf", "not", "enum", "const"];
+
+    public static TheoryData<InteractionMode> AllModes()
+    {
+        var data = new TheoryData<InteractionMode>();
+        foreach (var mode in Enum.GetValues<InteractionMode>())
+            data.Add(mode);
+        return data;
+    }
+
+    private static LlmToolExecutor ExecutorFor(InteractionMode mode) =>
+        new(new McpHandler(null!, Path.GetTempPath()) { Mode = mode });
+
+    private static List<string> RootSchemaProblems(IEnumerable<(string Name, JsonElement Schema)> tools)
+    {
+        var problems = new List<string>();
+        foreach (var (name, schema) in tools)
+        {
+            if (!schema.TryGetProperty("type", out var type) || type.GetString() != "object")
+                problems.Add($"{name}: root type is not object");
+            foreach (var key in ProviderForbiddenRootKeys)
+            {
+                if (schema.TryGetProperty(key, out _))
+                    problems.Add($"{name}: root has {key}");
+            }
+        }
+        return problems;
+    }
+
+    [Theory]
+    [MemberData(nameof(AllModes))]
+    public void Anthropic_export_of_real_catalog_has_provider_safe_root(InteractionMode mode)
+    {
+        using var doc = JsonDocument.Parse(JsonSerializer.Serialize(ExecutorFor(mode).GetAnthropicToolDefinitions()));
+        var tools = doc.RootElement.EnumerateArray()
+            .Select(t => (t.GetProperty("name").GetString()!, t.GetProperty("input_schema")))
+            .ToList();
+
+        Assert.NotEmpty(tools);
+        var problems = RootSchemaProblems(tools);
+        Assert.True(problems.Count == 0, string.Join("; ", problems));
+    }
+
+    [Theory]
+    [MemberData(nameof(AllModes))]
+    public void OpenAi_export_of_real_catalog_has_provider_safe_root(InteractionMode mode)
+    {
+        var executor = ExecutorFor(mode);
+        foreach (var exported in new[] { executor.GetOpenAiToolDefinitions(), executor.GetCopilotOpenAiToolDefinitions() })
+        {
+            using var doc = JsonDocument.Parse(JsonSerializer.Serialize(exported));
+            var tools = doc.RootElement.EnumerateArray()
+                .Select(t => t.GetProperty("function"))
+                .Select(f => (f.GetProperty("name").GetString()!, f.GetProperty("parameters")))
+                .ToList();
+
+            Assert.NotEmpty(tools);
+            var problems = RootSchemaProblems(tools);
+            Assert.True(problems.Count == 0, string.Join("; ", problems));
+        }
+    }
+
     [Fact]
     public void Strips_top_level_anyOf_from_element_style_schema()
     {

@@ -9293,3 +9293,33 @@ paths:
       responses:
         "200":
           description: Success
+
+
+  /api/fuzz/payloads/delete:
+    post:
+      operationId: post_fuzz_payloads_delete
+      tags: [Robustness]
+      summary: "Delete a set from My payloads: { \"id\": \"user/my-ids\" }."
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+      responses:
+        "200":
+          description: Success
+
+
+  /api/fuzz/payloads/save:
+    post:
+      operationId: post_fuzz_payloads_save
+      tags: [Robustness]
+      summary: "Save a payload set to My payloads (%APPDATA%\\Trowser\\Payloads): { \"name\": \"my-ids\", \"payloads\": [\"1\", \"2\"], \"description\"?, \"tags\"?, \"overwrite\"? }."
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+      responses:
+        "200":
+          description: Success

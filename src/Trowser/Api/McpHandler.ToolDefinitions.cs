@@ -2908,17 +2908,19 @@ public partial class McpHandler
             )),
 
         Tool("browser_fuzz",
-            "Browser-context request fuzzer (Intruder-style): §MARKER§/{{MARKER}} templates, payload sets, " +
-            "sniper/battering-ram/pitchfork/cluster-bomb. Uses session cookies. Requires safetyMode: active. See properties for sets/flags.",
+            "Browser-context request fuzzer (Intruder-style): §MARKER§/{{MARKER}}/FUZZ templates, payload sets from the payload library " +
+            "(starter/quick-check, user/…, built-ins; list with browser_fuzz_payloads), sniper/battering-ram/pitchfork/cluster-bomb. " +
+            "Uses session cookies. Requires safetyMode: active. The report groups responses into clusters (5xx, error pattern, " +
+            "reflected unescaped, status/length change …) with the baseline-like cluster collapsed.",
             Schema(
                 ("safetyMode", SStr("Safety mode: passive | safe | active (required) | aggressive. Default: safe")),
                 ("request", new Dictionary<string, object>
                 {
                     ["type"] = "object",
-                    ["description"] = "Request template with §MARKER§ or {{MARKER}} injection points. Properties: url (required), method (supports markers for HTTP method fuzzing), headers (object), body (string) or json (object).",
+                    ["description"] = "Request template with §MARKER§, {{MARKER}} or bare FUZZ / FUZZ2 injection points. Properties: url (required), method (supports markers for HTTP method fuzzing), headers (object), body (string) or json (object).",
                     ["properties"] = new Dictionary<string, object>
                     {
-                        ["url"] = SStr("Target URL with optional §MARKER§ or {{MARKER}} injection points"),
+                        ["url"] = SStr("Target URL with optional §MARKER§, {{MARKER}} or FUZZ injection points"),
                         ["method"] = SStr("HTTP method (default GET). Supports markers for method fuzzing."),
                         ["headers"] = new Dictionary<string, object> { ["type"] = "object", ["description"] = "Request headers (string values, may contain §MARKER§ or {{MARKER}})" },
                         ["body"] = SStr("Request body string (may contain §MARKER§ or {{MARKER}})"),
@@ -2929,9 +2931,15 @@ public partial class McpHandler
                 {
                     ["type"] = "object",
                     ["description"] = "Optional map of injection point names to config. Key = marker name (without § or {{}}). " +
-                        "Value = {payloadSet: 'name'}. Example: {\"PAYLOAD\": {\"payloadSet\": \"sqli-basic\"}}. " +
-                        "When omitted, markers in request.url/body/headers are auto-detected (default payloadSet: first custom set or sqli-basic)."
+                        "Value = {payloadSet: 'id' or ['id1','id2'], baseValue?: 'original value (used by the baseline and inactive sniper positions)', encoding?: 'raw'|'auto'}. " +
+                        "Example: {\"PAYLOAD\": {\"payloadSet\": \"starter/quick-check\", \"baseValue\": \"42\", \"encoding\": \"auto\"}}. " +
+                        "When omitted, every marker in request.url/body/headers becomes a position. A payloadSets key only applies to the marker with the same name (or via payloadSet)."
                 }),
+                ("payloadSet", SStr("Default payload set id for positions without their own: library id (starter/quick-check, user/my-ids, ext/…, corpora/…) or built-in name. Omitted: a payloadSets entry named like the marker, else the first payloadSets entry, else starter/quick-check.")),
+                ("autoMark", SBool("Mark every query value, form value and JSON leaf value as a position (P1, P2 … with the original as baseValue), like the GUI Auto §. Encoding defaults to auto. Parts that already contain markers are left alone.")),
+                ("dryRun", SBool("Return positions, payload counts, notes and the first rendered request without sending anything (no safetyMode needed). Use it to check autoMark.")),
+                ("format", SStr("text (default: report with clusters) or json (same JSON as POST /api/fuzz: clusters, results, positions, notes).")),
+                ("encoding", SStr("Default encoding: raw (default; payload spliced as-is) or auto (escaped for the detected context: query/path/form percent-encoding, JSON string escape, CR/LF removed in headers).")),
                 ("payloadSets", new Dictionary<string, object>
                 {
                     ["type"] = "object",
@@ -2948,10 +2956,16 @@ public partial class McpHandler
                         "combine {type:'combine', baseSet:'xss-basic', encodings:['url-encode','base64','html-entity','unicode','hex','double-url-encode']}."
                 }),
                 ("attackType", SStr("Attack strategy: sniper (default), battering-ram, pitchfork, cluster-bomb.")),
-                ("maxConcurrency", SInt("Maximum concurrent requests (default 5, max 20).")),
+                ("maxConcurrency", SInt("Maximum concurrent requests (default 5, max 20). Use 1 for timing probes.")),
+                ("transport", SStr("browser (default): fetch() in the page. direct: HttpClient with the browser cookie jar (useBrowserCookies) — no CORS.")),
                 ("useBrowserCookies", SBool("Use browser cookies and session state (default true).")),
+                ("calibrate", SBool("Send 2 extra requests with random benign values to learn the normal response shape (default false).")),
+                ("timingDeltaMs", SInt("Slower than the slowest baseline response by this much = timing reason (default 2000).")),
+                ("grepMatch", SStr("Regex; a match in the response body adds a grep-match reason.")),
+                ("grepExtract", SStr("Regex; group 1 (or the match) is reported per row as extract.")),
+                ("resultsView", SStr("all (default) or interesting (omit baseline-like rows from results; with format json).")),
                 ("stopOnStatus", SArr("Stop fuzzing when any of these status codes are encountered.")),
-                ("acceptableResponseStatuses", SArr("HTTP statuses that do not count as status/length anomalies vs baseline (e.g. 400, 403, 412). 5xx, reflection, and error-pattern flags are unchanged.")),
+                ("acceptableResponseStatuses", SArr("HTTP statuses that are expected rejections, not status/length anomalies (e.g. 400, 403, 412). 5xx, reflection, and error-pattern detection are unchanged.")),
                 ("maxRequests", SInt("Maximum total requests to send (default 1000, safety cap).")),
                 ("availabilitySafeDefaults", SBool("A12-safe fuzz caps: maxRequests=50, maxConcurrency=3, delayMs=100 unless overridden")),
                 ("timeoutMs", SInt("Timeout per request in ms (default 10000).")),
@@ -2963,6 +2977,34 @@ public partial class McpHandler
                 ("safetyMode", SStr("Safety mode: passive | safe | active (required) | aggressive. Default: safe"))
             ),
             required: ["request"]),
+
+        Tool("browser_fuzz_payloads",
+            "List the fuzz payload library, or get the payloads of one set (REST: GET /api/fuzz/payloads). Sources: starter/… " +
+            "(small non-destructive sets shipped with Trowser; starter/quick-check is a good first pass), user/… (My payloads, " +
+            "kept across restarts), built-in names (sqli-basic …), ext/… (folders the user registered), " +
+            "corpora/…. Use the ids as payloadSet in browser_fuzz.",
+            Schema(
+                ("id", SStr("Set id to return in full (omit to list all sets with counts and samples)")),
+                ("limit", SInt("Max payloads returned with id (default 1000)")),
+                ("source", SStr("List filter: starter | user | built-in | ext | corpora"))
+            )),
+
+        Tool("browser_fuzz_payloads_save",
+            "Save a payload set to My payloads (user/<name>) so it can be reused by browser_fuzz and the " +
+            "Request Editor Fuzz tab after restart. Takes payload strings, not a file path. Lists with newlines are stored as .json.",
+            Schema(
+                ("name", SStr("Set name; letters, digits, space, _ - . and up to 3 sub-folders with '/' (e.g. project/ids)")),
+                ("payloads", SArr("Payload strings (duplicates removed, order kept)")),
+                ("description", SStr("Optional description")),
+                ("tags", SArr("Optional tags; 'destructive' makes the set require safetyMode aggressive")),
+                ("overwrite", SBool("Replace an existing set with the same name (default false)"))
+            ),
+            required: ["name", "payloads"]),
+
+        Tool("browser_fuzz_payloads_delete",
+            "Delete a set from My payloads (user/… ids only; starter and built-in sets cannot be deleted).",
+            Schema(("id", SStr("Set id, e.g. user/my-ids"))),
+            required: ["id"]),
 
         Tool("browser_property",
             "Read a live DOM property (value, checked, selectedIndex, disabled, …) — not snapshot attributes. Target with ref or locator.",

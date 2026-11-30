@@ -1,7 +1,6 @@
 using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.Text.Json;
-using System.Text.RegularExpressions;
 using Trowser.Automation;
 using Trowser.Security;
 
@@ -9,33 +8,21 @@ namespace Trowser.Robustness;
 
 /// <summary>
 /// Browser-context request fuzzer (Intruder-style). Takes a request template with
-/// §MARKER§ (or {{MARKER}}) injection points, iterates through payload sets using
-/// configurable attack strategies, and flags anomalous responses.
+/// §MARKER§, {{MARKER}} or FUZZ injection points, iterates through payload sets using
+/// configurable attack strategies, and classifies the responses.
 ///
 /// Unlike Burp Intruder, this runs fetch() inside the WebView2 — with real cookies,
 /// CSRF tokens, and session state. Trowser's killer differentiator for authenticated fuzzing.
 /// </summary>
 public class RequestFuzzer
 {
+    private const string DefaultBaseValue = "test";
+
+    /// <summary>Payload set for positions without one, when nothing else applies (see <see cref="DefaultSetFor"/>).</summary>
+    public const string DefaultPayloadSetId = "starter/quick-check";
+
     private readonly AutomationContext _ctx;
     private readonly Action<string, string> _log;
-
-    // B3 + E1: Support both §MARKER§ and {{MARKER}} syntaxes (\u00A7 = §; avoid source-encoding mojibake)
-    private static readonly Regex MarkerRegex = new(@"\u00A7(\w+)\u00A7|\{\{(\w+)\}\}", RegexOptions.Compiled);
-
-    private static readonly string[] ErrorPatterns =
-    [
-        "stack trace", "stacktrace", "at System.", "at Microsoft.",
-        "NullReferenceException", "ArgumentException", "InvalidOperationException",
-        "System.Exception", "Unhandled exception", "Internal Server Error",
-        "SQLSTATE", "SQL syntax", "mysql_", "pg_query", "ORA-",
-        "sqlite3.", "SQLITE_ERROR", "syntax error",
-        "django.core.exceptions", "Traceback (most recent call last)",
-        "PHP Fatal error", "PHP Warning", "PHP Notice",
-        "java.lang.", "javax.", "org.springframework",
-        "TypeError:", "ReferenceError:", "SyntaxError:",
-        "ECONNREFUSED", "ENOTFOUND", "ETIMEDOUT",
-    ];
 
     public RequestFuzzer(AutomationContext context, Action<string, string> log)
     {
@@ -43,19 +30,39 @@ public class RequestFuzzer
         _log = log;
     }
 
-    public async Task<FuzzerResult> RunAsync(FuzzerOptions options)
+    /// <summary>What a run would do, without sending anything (<c>dryRun</c>).</summary>
+    public sealed record FuzzPreview(
+        int Requests, int CalibrationRequests, int MaxRequests, List<FuzzPositionInfo> Positions, List<string> Notes,
+        string? FirstMethod, string? FirstUrl, string? FirstBody, string? BaselineUrl, string? BaselineBody);
+
+    public static FuzzPreview Preview(FuzzerOptions options)
+    {
+        var plan = Prepare(options);
+        var first = plan.Combinations.Count > 0 ? RenderCombination(plan, plan.Combinations[0]) : null;
+        var baseline = RenderBase(plan, null);
+        return new FuzzPreview(plan.Combinations.Count, options.Calibrate ? 3 : 1, Math.Clamp(options.MaxRequests, 1, 10000),
+            plan.Positions, plan.Notes, first?.Method, first?.Url, first?.Body, baseline.Url, baseline.Body);
+    }
+
+    /// <summary>Number of requests a run will send (payload requests, before the maxRequests cap) and the calibration overhead.</summary>
+    public static (int Requests, int Calibration) CountRequests(FuzzerOptions options)
+    {
+        var plan = Prepare(options);
+        return (plan.Combinations.Count, options.Calibrate ? 3 : 1);
+    }
+
+    public Task<FuzzerResult> RunAsync(FuzzerOptions options) => RunAsync(options, null, CancellationToken.None);
+
+    public async Task<FuzzerResult> RunAsync(FuzzerOptions options, IProgress<FuzzRequestResult>? progress, CancellationToken ct)
     {
         var startTime = DateTime.UtcNow;
         var concurrency = Math.Clamp(options.MaxConcurrency, 1, 20);
         var maxRequests = Math.Clamp(options.MaxRequests, 1, 10000);
+        FuzzResponseClassifier.ValidateRegex(options.GrepMatch, "grepMatch");
+        FuzzResponseClassifier.ValidateRegex(options.GrepExtract, "grepExtract");
 
-        // Auto-substitute {{CALLBACK}} / §CALLBACK§ with the live callback URL (docs contract).
-        // CALLBACK is a substitution marker, not a fuzz injection point.
-        options.InjectionPoints.Remove("CALLBACK");
-
-        var resolvedPayloads = ResolvePayloadSets(options);
-        var combinations = GenerateCombinations(options, resolvedPayloads);
-
+        var plan = Prepare(options, ApplyCallbackMarkerSubstitution);
+        var combinations = plan.Combinations;
         if (combinations.Count > maxRequests)
         {
             _log($"RequestFuzzer: capping {combinations.Count} combinations to {maxRequests}", "#CCCC00");
@@ -64,19 +71,28 @@ public class RequestFuzzer
 
         _log($"RequestFuzzer: {combinations.Count} request(s), concurrency={concurrency}, attack={options.AttackType}", "#888888");
 
-        var template = SerializeTemplate(options.Request);
-        template = ApplyCallbackMarkerSubstitution(template);
+        var calibration = new FuzzCalibration();
+        var baseline = await SendBaselineRequest(options, plan, calibration);
+        var calibrationRequests = 1;
+        _log($"  Baseline: {baseline.Status} ({baseline.DurationMs}ms, {baseline.ResponseLength}b)", "#888888");
+        if (options.Calibrate && !ct.IsCancellationRequested)
+        {
+            for (var i = 0; i < 2; i++)
+            {
+                await SendCalibrationRequest(options, plan, calibration);
+                calibrationRequests++;
+            }
+        }
+        if (calibration.HasSamples)
+            _log($"  Calibration: {calibration.Describe()}", "#888888");
+        var classifier = new FuzzResponseClassifier(calibration, options);
 
-        // B1 FIX: Use ConcurrentBag to eliminate race condition at concurrency > 1
         var results = new ConcurrentBag<FuzzRequestResult>();
         var semaphore = new SemaphoreSlim(concurrency, concurrency);
         var stoppedEarly = false;
         string? stopReason = null;
         var stopLock = new object();
         var completedCount = 0;
-
-        var baseline = await SendBaselineRequest(options, template);
-        _log($"  Baseline: {baseline.Status} ({baseline.DurationMs}ms, {baseline.ResponseLength}b)", "#888888");
 
         var tasks = new List<Task>();
         for (int i = 0; i < combinations.Count; i++)
@@ -85,10 +101,24 @@ public class RequestFuzzer
             lock (stopLock) { shouldStop = stoppedEarly; }
             if (shouldStop) break;
 
+            if (ct.IsCancellationRequested)
+            {
+                lock (stopLock) { stoppedEarly = true; stopReason ??= "Cancelled"; }
+                break;
+            }
+
             var index = i;
             var combo = combinations[i];
 
-            await semaphore.WaitAsync();
+            try
+            {
+                await semaphore.WaitAsync(ct);
+            }
+            catch (OperationCanceledException)
+            {
+                lock (stopLock) { stoppedEarly = true; stopReason ??= "Cancelled"; }
+                break;
+            }
 
             tasks.Add(Task.Run(async () =>
             {
@@ -98,14 +128,17 @@ public class RequestFuzzer
                     lock (stopLock) { localStop = stoppedEarly; }
                     if (localStop) return;
 
-                    var result = await SendFuzzRequest(options, template, combo, index, baseline);
+                    var result = await SendFuzzRequest(options, plan, combo, index, baseline, classifier);
                     results.Add(result);
+                    progress?.Report(result);
                     var count = Interlocked.Increment(ref completedCount);
 
-                    if (result.Flagged)
+                    if (result.Interesting && result.Category != FuzzCategory.Retest)
                     {
-                        var payloadStr = string.Join(", ", combo.Payloads.Select(kv => $"{kv.Key}={Truncate(FuzzText.Clean(kv.Value), 40)}"));
-                        _log($"  [{index}] {result.Status} FLAGGED: {string.Join("|", result.FlagDetails.Take(2))} — {payloadStr}", "#CCCC00");
+                        var payloadStr = string.Join(", ", combo.Payloads
+                            .Where(kv => combo.Indices.TryGetValue(kv.Key, out var pi) && pi >= 0)
+                            .Select(kv => $"{kv.Key}={Truncate(FuzzText.Clean(kv.Value), 40)}"));
+                        _log($"  [{index}] {result.Status} {result.Category}: {Truncate(FuzzText.Clean(result.Reasons.FirstOrDefault() ?? ""), 80)} — {payloadStr}", "#CCCC00");
                     }
                     else if (count % 50 == 0)
                     {
@@ -126,20 +159,20 @@ public class RequestFuzzer
                     }
 
                     if (options.DelayMs > 0)
-                        await Task.Delay(options.DelayMs);
+                        await Task.Delay(options.DelayMs, CancellationToken.None);
                 }
                 finally
                 {
                     semaphore.Release();
                 }
-            }));
+            }, CancellationToken.None));
         }
 
         await Task.WhenAll(tasks);
+        if (stopReason == "Cancelled")
+            _log($"  Cancelled after {completedCount}/{combinations.Count} request(s)", "#CCCC00");
 
         var elapsed = (DateTime.UtcNow - startTime).TotalSeconds;
-
-        // B1 FIX: Snapshot the bag into a sorted list after all tasks complete — no concurrent reads
         var orderedResults = results.OrderBy(r => r.Index).ToList();
 
         var timings = orderedResults.Where(r => r.Error == null).Select(r => r.DurationMs).OrderBy(t => t).ToArray();
@@ -175,87 +208,290 @@ public class RequestFuzzer
             Timing = timing,
             Results = orderedResults,
             Options = options,
+            Clusters = FuzzResponseClusters.Build(orderedResults),
+            CalibrationRequests = calibrationRequests,
+            CalibrationSummary = calibration.Describe(),
+            Positions = plan.Positions,
+            Notes = plan.Notes,
+        };
+    }
+
+    // ─────────────── Preparation ───────────────
+
+    private sealed class FuzzPlan
+    {
+        public FuzzCompiledTemplate Template { get; init; } = null!;
+        public bool HasJson { get; init; }
+        public List<KeyValuePair<string, FuzzerInjectionPoint>> Points { get; init; } = [];
+        public Dictionary<string, FuzzerInjectionPoint> PointMap { get; init; } = new(StringComparer.Ordinal);
+        public List<FuzzCombination> Combinations { get; init; } = [];
+        public List<FuzzPositionInfo> Positions { get; init; } = [];
+        public List<string> Notes { get; init; } = [];
+    }
+
+    private static FuzzPlan Prepare(FuzzerOptions options, Func<FuzzerTemplateData, FuzzerTemplateData>? preprocess = null)
+    {
+        var notes = new List<string>();
+        var data = SerializeTemplate(options.Request);
+        if (preprocess != null)
+            data = preprocess(data);
+        var autoMarked = new List<FuzzMarkerParser.Position>();
+        if (options.AutoMark)
+            data = ApplyAutoMark(data, autoMarked, notes);
+        var template = FuzzCompiledTemplate.Compile(data.Url, data.Method, data.Headers, data.Body, data.HasJson);
+
+        // Work on a copy: the caller's options stay as given, so counting and running agree.
+        var defaultEncoding = options.DefaultEncoding ?? (options.AutoMark ? FuzzEncoding.Auto : FuzzEncoding.Raw);
+        var autoBase = autoMarked.ToDictionary(p => p.Name, p => p.BaseValue, StringComparer.Ordinal);
+        FuzzerInjectionPoint NewPoint(string name) => new()
+        {
+            BaseValue = autoBase.TryGetValue(name, out var b) ? b : null,
+            Encoding = defaultEncoding,
+        };
+
+        // CALLBACK is an OOB URL substitution marker, not a fuzz injection point.
+        var pointMap = new Dictionary<string, FuzzerInjectionPoint>(options.InjectionPoints, StringComparer.Ordinal);
+        pointMap.Remove("CALLBACK");
+        if (pointMap.Count == 0)
+        {
+            foreach (var marker in template.MarkerNames)
+            {
+                if (marker.Equals("CALLBACK", StringComparison.OrdinalIgnoreCase)) continue;
+                pointMap[marker] = NewPoint(marker);
+            }
+        }
+        else
+        {
+            // Bare FUZZ keywords and autoMark positions are always positions, even next to explicit injectionPoints.
+            foreach (var name in template.KeywordMarkers.Concat(autoMarked.Select(p => p.Name)))
+                pointMap.TryAdd(name, NewPoint(name));
+        }
+
+        foreach (var name in pointMap.Keys.ToList())
+        {
+            var p = pointMap[name];
+            if (!string.IsNullOrWhiteSpace(p.PayloadSet)) continue;
+            var (set, extra) = DefaultSetFor(name, options);
+            pointMap[name] = new FuzzerInjectionPoint
+            {
+                PayloadSet = set,
+                ExtraPayloadSets = extra,
+                BaseValue = p.BaseValue,
+                Encoding = p.Encoding,
+            };
+            var guessed = !options.PayloadSets.ContainsKey(name) && string.IsNullOrWhiteSpace(options.DefaultPayloadSet);
+            if (guessed)
+                notes.Add($"{name}: no payloadSet given, using {set}.");
+        }
+
+        var points = pointMap.ToList();
+        if (points.Count == 0)
+            throw new ArgumentException(InjectionRequestErrors.WithRequestExample(
+                "No injection points defined. Use §MARKER§ (or {{MARKER}}, or FUZZ) in request.url, body, or headers, " +
+                "or set autoMark: true to mark every query, form and JSON value; " +
+                "injectionPoints is optional when markers are present."));
+
+        var used = new HashSet<string>(points.SelectMany(p => p.Value.AllSetIds), StringComparer.OrdinalIgnoreCase);
+        foreach (var unused in options.PayloadSets.Keys.Where(k => !used.Contains(k)))
+            notes.Add($"payloadSets '{unused}' is not used by any position ({string.Join(", ", points.Select(p => p.Key))}). " +
+                      "Name a marker after it or set injectionPoints.<marker>.payloadSet.");
+
+        var payloads = ResolvePayloadSets(options, points, notes);
+
+        var combinations = options.AttackType switch
+        {
+            FuzzerAttackType.Sniper => GenerateSniper(points, payloads),
+            FuzzerAttackType.BatteringRam => GenerateBatteringRam(points, payloads),
+            FuzzerAttackType.Pitchfork => GeneratePitchfork(points, payloads),
+            FuzzerAttackType.ClusterBomb => GenerateClusterBomb(points, payloads),
+            _ => throw new ArgumentException($"Unknown attack type: {options.AttackType}")
+        };
+
+        var positions = points.Select(p => new FuzzPositionInfo(
+            p.Key,
+            template.Locations.TryGetValue(p.Key, out var loc) ? loc.ToLabel() : "not-in-template",
+            p.Value.Encoding == FuzzEncoding.Auto ? "auto" : "raw",
+            p.Value.BaseValue,
+            string.Join(" + ", p.Value.AllSetIds),
+            payloads[p.Value.ResolutionKey].Length)).ToList();
+        foreach (var p in positions.Where(p => p.Location == "not-in-template"))
+            notes.Add($"Injection point {p.Name} does not appear in the request template.");
+
+        return new FuzzPlan
+        {
+            Template = template,
+            HasJson = data.HasJson,
+            Points = points,
+            PointMap = pointMap,
+            Combinations = combinations,
+            Positions = positions,
+            Notes = notes.Distinct(StringComparer.Ordinal).ToList(),
         };
     }
 
     /// <summary>
-    /// Resolve payload set references to concrete payload arrays.
-    /// Handles "built-in" keyword, custom payload lists, and generators (range, pattern, combine).
+    /// Payload set for a position that has none: an inline <c>payloadSets</c> entry with the same
+    /// name as the marker, then <see cref="FuzzerOptions.DefaultPayloadSet"/>, then the first inline
+    /// set, then a built-in named like the marker, otherwise <see cref="DefaultPayloadSetId"/>.
     /// </summary>
-    private FuzzerTemplateData ApplyCallbackMarkerSubstitution(FuzzerTemplateData template)
+    public static (string Set, List<string>? Extra) DefaultSetFor(string marker, FuzzerOptions options)
     {
-        var detector = _ctx.CallbackDetector;
-        if (detector == null) return template;
-
-        var hasMarker = CallbackDetector.ContainsCallbackMarker(template.Url)
-            || CallbackDetector.ContainsCallbackMarker(template.Body)
-            || template.Headers.Values.Any(CallbackDetector.ContainsCallbackMarker);
-        if (!hasMarker) return template;
-
-        if (!detector.Active)
-            detector.Start();
-
-        var headers = new Dictionary<string, string>(template.Headers, StringComparer.OrdinalIgnoreCase);
-        foreach (var key in headers.Keys.ToList())
-            headers[key] = detector.SubstituteMarkers(headers[key]);
-
-        _log($"RequestFuzzer: substituted CALLBACK → {detector.CallbackUrl}", "#888888");
-        return new FuzzerTemplateData
-        {
-            Url = detector.SubstituteMarkers(template.Url),
-            Method = template.Method,
-            Headers = headers,
-            Body = template.Body != null ? detector.SubstituteMarkers(template.Body) : null,
-            HasJson = template.HasJson
-        };
+        if (options.PayloadSets.ContainsKey(marker))
+            return (marker, null);
+        if (!string.IsNullOrWhiteSpace(options.DefaultPayloadSet))
+            return (options.DefaultPayloadSet!, options.DefaultExtraPayloadSets);
+        if (options.PayloadSets.Count > 0)
+            return (options.PayloadSets.Keys.First(), null);
+        if (FuzzerPayloads.BuiltIn.ContainsKey(marker))
+            return (marker, null);
+        return (DefaultPayloadSetId, null);
     }
 
-    private static Dictionary<string, string[]> ResolvePayloadSets(FuzzerOptions options)
+    /// <summary>
+    /// API "Auto §": wrap query values, form values and JSON leaves as §P1§, §P2§ … with the
+    /// original text as base value. Parts that already contain markers are left alone.
+    /// </summary>
+    private static FuzzerTemplateData ApplyAutoMark(FuzzerTemplateData data, List<FuzzMarkerParser.Position> added, List<string> notes)
     {
+        static bool HasMarkers(string s) =>
+            s.Contains(FuzzMarkerParser.Mark) || FuzzCompiledTemplate.MarkerRegex.IsMatch(s) ||
+            FuzzCompiledTemplate.NormalizeFuzzKeywords(s) != s;
+
+        var existing = FuzzCompiledTemplate.Compile(data.Url, data.Method, data.Headers, data.Body, data.HasJson).MarkerNames;
+        var next = 1 + existing
+            .Select(n => System.Text.RegularExpressions.Regex.Match(n, @"^P(\d+)$"))
+            .Where(m => m.Success)
+            .Select(m => int.Parse(m.Groups[1].Value))
+            .DefaultIfEmpty(0)
+            .Max();
+
+        var url = data.Url;
+        var q = url.IndexOf('?');
+        if (q >= 0)
+        {
+            var hash = url.IndexOf('#', q);
+            var query = hash >= 0 ? url[(q + 1)..hash] : url[(q + 1)..];
+            var tail = hash >= 0 ? url[hash..] : "";
+            if (HasMarkers(query))
+            {
+                notes.Add("autoMark: the query already has markers; left as written.");
+            }
+            else if (query.Length > 0)
+            {
+                var parsed = FuzzMarkerParser.Parse(FuzzMarkerParser.AutoMark("?" + query, null).Url[1..], next);
+                added.AddRange(parsed.Positions);
+                next += parsed.Positions.Count;
+                url = url[..(q + 1)] + parsed.Text + tail;
+            }
+        }
+
+        var body = data.Body;
+        if (!string.IsNullOrEmpty(body))
+        {
+            if (HasMarkers(body))
+            {
+                notes.Add("autoMark: the body already has markers; left as written.");
+            }
+            else
+            {
+                var markedBody = FuzzMarkerParser.AutoMark("", body).Body;
+                if (markedBody != null && markedBody != body)
+                {
+                    var parsed = FuzzMarkerParser.Parse(markedBody, next);
+                    added.AddRange(parsed.Positions);
+                    body = parsed.Text;
+                }
+                else
+                {
+                    notes.Add("autoMark: the body is not JSON or form data; mark its positions with §NAME§ or FUZZ.");
+                }
+            }
+        }
+
+        if (added.Count == 0)
+            notes.Add("autoMark found no query, form or JSON values to mark.");
+
+        return new FuzzerTemplateData { Url = url, Method = data.Method, Headers = data.Headers, Body = body, HasJson = data.HasJson };
+    }
+
+    /// <summary>
+    /// Resolve each injection point's payload set ids to concrete payload arrays: inline
+    /// <c>payloadSets</c> first, then the <see cref="PayloadLibrary"/> (built-in names, starter,
+    /// user, extra folders, corpora), then generators. Destructive payloads in built-in sets
+    /// are skipped unless <see cref="FuzzerOptions.AllowDestructive"/>.
+    /// </summary>
+    private static Dictionary<string, string[]> ResolvePayloadSets(
+        FuzzerOptions options, List<KeyValuePair<string, FuzzerInjectionPoint>> points, List<string> notes)
+    {
+        var library = options.Library ?? PayloadLibrary.Default;
         var resolved = new Dictionary<string, string[]>(StringComparer.OrdinalIgnoreCase);
 
-        foreach (var ip in options.InjectionPoints)
+        string[] SkipDestructive(string id, string[] arr)
         {
-            var setName = ip.Value.PayloadSet;
-            if (resolved.ContainsKey(setName)) continue;
+            if (options.AllowDestructive) return arr;
+            var kept = arr.Where(p => !FuzzerPayloads.IsDestructive(p)).ToArray();
+            if (kept.Length < arr.Length)
+                notes.Add($"{id}: {arr.Length - kept.Length} destructive payload(s) skipped (DROP TABLE, xp_cmdshell …); they need safetyMode \"aggressive\".");
+            return kept;
+        }
 
+        string[]? FromLibrary(string id)
+        {
+            var arr = library.Resolve(id, options.PayloadProfile, out var info, out _);
+            return arr != null && info?.Source == "built-in" ? SkipDestructive(info.Id, arr) : arr;
+        }
+
+        string[] ResolveOne(string setName)
+        {
             if (options.PayloadSets.TryGetValue(setName, out var customSet))
             {
                 if (customSet.Count == 1 && customSet[0].Equals("built-in", StringComparison.OrdinalIgnoreCase))
                 {
-                    var builtIn = FuzzerPayloads.Resolve(setName, options.PayloadProfile);
-                    resolved[setName] = builtIn ?? throw new ArgumentException(
+                    var builtIn = FuzzerPayloads.Resolve(setName, options.PayloadProfile) ?? throw new ArgumentException(
                         $"Unknown built-in payload set '{setName}'. Available: {string.Join(", ", FuzzerPayloads.AvailableNames)}");
+                    return SkipDestructive(setName, builtIn);
                 }
-                else
-                {
-                    resolved[setName] = customSet.ToArray();
-                }
-            }
-            else
-            {
-                var builtIn = FuzzerPayloads.Resolve(setName, options.PayloadProfile);
-                resolved[setName] = builtIn ?? throw new ArgumentException(
-                    $"Payload set '{setName}' not found. Define it in payloadSets or use a built-in: {string.Join(", ", FuzzerPayloads.AvailableNames)}");
+                return customSet.ToArray();
             }
 
-            // E3: Apply generators if configured
-            if (options.PayloadGenerators.TryGetValue(setName, out var generators))
+            var arr = library.Resolve(setName, options.PayloadProfile, out var info, out var error);
+            if (arr == null)
+                throw new ArgumentException(
+                    $"{error} Define it in payloadSets, use a library id from GET /api/fuzz/payloads (starter/quick-check, user/…), " +
+                    $"or a built-in: {string.Join(", ", FuzzerPayloads.AvailableNames)}");
+            if (info is { Destructive: true } && !options.AllowDestructive)
+                throw new ArgumentException($"Payload set '{info.Id}' is tagged destructive and needs safetyMode \"aggressive\".");
+            if (info is { DuplicatesRemoved: > 0 })
+                notes.Add($"{info.Id}: {info.DuplicatesRemoved} duplicate line(s) removed.");
+            return info?.Source == "built-in" ? SkipDestructive(info.Id, arr) : arr;
+        }
+
+        foreach (var ip in points)
+        {
+            var key = ip.Value.ResolutionKey;
+            if (resolved.ContainsKey(key)) continue;
+
+            var ids = ip.Value.AllSetIds.ToList();
+            var list = ids.Count == 1
+                ? ResolveOne(ids[0])
+                : PayloadFileFormat.Dedupe(ids.SelectMany(ResolveOne), out _).ToArray();
+
+            if (options.PayloadGenerators.TryGetValue(ip.Value.PayloadSet, out var generators))
             {
-                var generated = new List<string>(resolved[setName]);
+                var generated = new List<string>(list);
                 foreach (var gen in generators)
-                    generated.AddRange(GeneratePayloads(gen, options.PayloadProfile));
-                resolved[setName] = generated.ToArray();
+                    generated.AddRange(GeneratePayloads(gen, FromLibrary));
+                list = generated.ToArray();
             }
+            resolved[key] = list;
         }
 
         return resolved;
     }
-
     /// <summary>
     /// E3: Generate payloads from a generator definition (range, pattern, combine).
     /// </summary>
-    private static IEnumerable<string> GeneratePayloads(FuzzerPayloadGenerator gen, PayloadProfile payloadProfile = PayloadProfile.Small)
+    private static IEnumerable<string> GeneratePayloads(FuzzerPayloadGenerator gen, Func<string, string[]?> resolveSet)
     {
         switch (gen.Type?.ToLowerInvariant())
         {
@@ -279,8 +515,7 @@ public class RequestFuzzer
             }
             case "combine":
             {
-                var baseSet = gen.BaseSet ?? "";
-                var basePl = FuzzerPayloads.Resolve(baseSet, payloadProfile) ?? [];
+                var basePl = resolveSet(gen.BaseSet ?? "") ?? [];
                 var encodings = gen.Encodings ?? ["url-encode"];
                 foreach (var payload in basePl)
                     foreach (var encoding in encodings)
@@ -305,42 +540,7 @@ public class RequestFuzzer
         };
     }
 
-    /// <summary>
-    /// Generate all payload combinations based on the attack type.
-    /// </summary>
-    private static List<FuzzCombination> GenerateCombinations(
-        FuzzerOptions options, Dictionary<string, string[]> resolvedPayloads)
-    {
-        var points = options.InjectionPoints.ToList();
-        if (points.Count == 0)
-        {
-            // Infer from markers already present in the request template.
-            var template = SerializeTemplate(options.Request);
-            foreach (var marker in RequestMarkerSubstitute.ListMarkers(
-                         template.Url, template.Body, template.Headers))
-            {
-                // CALLBACK is an OOB URL substitution marker, not a fuzz payload slot.
-                if (marker.Equals("CALLBACK", StringComparison.OrdinalIgnoreCase))
-                    continue;
-                options.InjectionPoints[marker] = new FuzzerInjectionPoint { PayloadSet = "sqli-basic" };
-            }
-            points = options.InjectionPoints.ToList();
-        }
-
-        if (points.Count == 0)
-            throw new ArgumentException(InjectionRequestErrors.WithRequestExample(
-                "No injection points defined. Use §MARKER§ (or {{MARKER}}) in request.url, body, or headers; " +
-                "injectionPoints is optional when markers are present (defaults to each marker name → payloadSet)."));
-
-        return options.AttackType switch
-        {
-            FuzzerAttackType.Sniper => GenerateSniper(points, resolvedPayloads),
-            FuzzerAttackType.BatteringRam => GenerateBatteringRam(points, resolvedPayloads),
-            FuzzerAttackType.Pitchfork => GeneratePitchfork(points, resolvedPayloads),
-            FuzzerAttackType.ClusterBomb => GenerateClusterBomb(points, resolvedPayloads),
-            _ => throw new ArgumentException($"Unknown attack type: {options.AttackType}")
-        };
-    }
+    private static string BaseOf(FuzzerInjectionPoint point) => point.BaseValue ?? DefaultBaseValue;
 
     private static List<FuzzCombination> GenerateSniper(
         List<KeyValuePair<string, FuzzerInjectionPoint>> points,
@@ -349,15 +549,16 @@ public class RequestFuzzer
         var combos = new List<FuzzCombination>();
         foreach (var activePoint in points)
         {
-            var payloadArr = payloads[activePoint.Value.PayloadSet];
+            var payloadArr = payloads[activePoint.Value.ResolutionKey];
             for (int pi = 0; pi < payloadArr.Length; pi++)
             {
                 var combo = new Dictionary<string, string>();
                 var indices = new Dictionary<string, int>();
                 foreach (var point in points)
                 {
-                    combo[point.Key] = point.Key == activePoint.Key ? payloadArr[pi] : $"§{point.Key}§";
-                    indices[point.Key] = point.Key == activePoint.Key ? pi : -1;
+                    var active = point.Key == activePoint.Key;
+                    combo[point.Key] = active ? payloadArr[pi] : BaseOf(point.Value);
+                    indices[point.Key] = active ? pi : -1;
                 }
                 combos.Add(new FuzzCombination(combo, indices));
             }
@@ -369,7 +570,7 @@ public class RequestFuzzer
         List<KeyValuePair<string, FuzzerInjectionPoint>> points,
         Dictionary<string, string[]> payloads)
     {
-        var payloadArr = payloads[points[0].Value.PayloadSet];
+        var payloadArr = payloads[points[0].Value.ResolutionKey];
         var combos = new List<FuzzCombination>();
         for (int pi = 0; pi < payloadArr.Length; pi++)
         {
@@ -389,7 +590,7 @@ public class RequestFuzzer
         List<KeyValuePair<string, FuzzerInjectionPoint>> points,
         Dictionary<string, string[]> payloads)
     {
-        var minLen = points.Min(p => payloads[p.Value.PayloadSet].Length);
+        var minLen = points.Min(p => payloads[p.Value.ResolutionKey].Length);
         var combos = new List<FuzzCombination>();
         for (int i = 0; i < minLen; i++)
         {
@@ -397,7 +598,7 @@ public class RequestFuzzer
             var indices = new Dictionary<string, int>();
             foreach (var point in points)
             {
-                combo[point.Key] = payloads[point.Value.PayloadSet][i];
+                combo[point.Key] = payloads[point.Value.ResolutionKey][i];
                 indices[point.Key] = i;
             }
             combos.Add(new FuzzCombination(combo, indices));
@@ -409,9 +610,10 @@ public class RequestFuzzer
         List<KeyValuePair<string, FuzzerInjectionPoint>> points,
         Dictionary<string, string[]> payloads)
     {
-        var sets = points.Select(p => payloads[p.Value.PayloadSet]).ToList();
+        var sets = points.Select(p => payloads[p.Value.ResolutionKey]).ToList();
         var names = points.Select(p => p.Key).ToList();
         var combos = new List<FuzzCombination>();
+        if (sets.Any(s => s.Length == 0)) return combos;
         var idxArr = new int[sets.Count];
 
         while (true)
@@ -424,6 +626,7 @@ public class RequestFuzzer
                 indices[names[i]] = idxArr[i];
             }
             combos.Add(new FuzzCombination(combo, indices));
+            if (combos.Count > 100_000) break;
 
             int carry = sets.Count - 1;
             while (carry >= 0)
@@ -458,28 +661,110 @@ public class RequestFuzzer
         };
     }
 
-    private async Task<BaselineData> SendBaselineRequest(FuzzerOptions options, FuzzerTemplateData template)
+    /// <summary>Auto-substitute {{CALLBACK}} / §CALLBACK§ with the live callback URL (docs contract).</summary>
+    private FuzzerTemplateData ApplyCallbackMarkerSubstitution(FuzzerTemplateData template)
+    {
+        var detector = _ctx.CallbackDetector;
+        if (detector == null) return template;
+
+        var hasMarker = CallbackDetector.ContainsCallbackMarker(template.Url)
+            || CallbackDetector.ContainsCallbackMarker(template.Body)
+            || template.Headers.Values.Any(CallbackDetector.ContainsCallbackMarker);
+        if (!hasMarker) return template;
+
+        if (!detector.Active)
+            detector.Start();
+
+        var headers = new Dictionary<string, string>(template.Headers, StringComparer.OrdinalIgnoreCase);
+        foreach (var key in headers.Keys.ToList())
+            headers[key] = detector.SubstituteMarkers(headers[key]);
+
+        _log($"RequestFuzzer: substituted CALLBACK → {detector.CallbackUrl}", "#888888");
+        return new FuzzerTemplateData
+        {
+            Url = detector.SubstituteMarkers(template.Url),
+            Method = template.Method,
+            Headers = headers,
+            Body = template.Body != null ? detector.SubstituteMarkers(template.Body) : null,
+            HasJson = template.HasJson
+        };
+    }
+
+    // ─────────────── Sending ───────────────
+
+    private sealed record RenderedRequest(string Url, string Method, Dictionary<string, string> Headers, string? Body);
+
+    private static RenderedRequest RenderCombination(FuzzPlan plan, FuzzCombination combo) =>
+        Render(plan, seg =>
+        {
+            if (!plan.PointMap.TryGetValue(seg.Marker!, out var point) || !combo.Payloads.TryGetValue(seg.Marker!, out var value))
+                return null;
+            return combo.Indices.TryGetValue(seg.Marker!, out var idx) && idx >= 0
+                ? FuzzCompiledTemplate.Encode(value, seg.Location, point.Encoding)
+                : value;
+        });
+
+    private static RenderedRequest Render(FuzzPlan plan, Func<FuzzCompiledTemplate.Segment, string?> valueFor)
+    {
+        var t = plan.Template;
+        var url = FuzzCompiledTemplate.Render(t.Url, valueFor);
+        var method = FuzzCompiledTemplate.Render(t.Method, valueFor);
+        var headers = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var (name, value) in t.Headers)
+            headers[name] = FuzzCompiledTemplate.Render(value, valueFor);
+        var body = t.Body != null ? FuzzCompiledTemplate.Render(t.Body, valueFor) : null;
+        if (plan.HasJson && body != null)
+            headers.TryAdd("Content-Type", "application/json");
+        return new RenderedRequest(url, method, headers, body);
+    }
+
+    /// <summary>Every marker gets its base value (or <c>test</c>); <paramref name="overrideValue"/> replaces the base of configured positions.</summary>
+    private static RenderedRequest RenderBase(FuzzPlan plan, string? overrideValue)
+    {
+        var points = plan.PointMap;
+        return Render(plan, seg =>
+        {
+            if (points.TryGetValue(seg.Marker!, out var point))
+            {
+                if (overrideValue != null)
+                    return FuzzCompiledTemplate.Encode(overrideValue, seg.Location, point.Encoding);
+                if (point.BaseValue != null)
+                    return point.BaseValue;
+            }
+            return seg.Location == FuzzLocation.Method ? "GET" : DefaultBaseValue;
+        });
+    }
+
+    private static RenderedRequest ForTransport(FuzzerOptions options, RenderedRequest req)
+    {
+        if (!string.Equals(options.Transport, "direct", StringComparison.OrdinalIgnoreCase))
+            return req;
+        var headers = new Dictionary<string, string>(req.Headers, StringComparer.OrdinalIgnoreCase);
+        RequestEditorHttp.SyncContentLength(headers, req.Method, req.Body);
+        return req with { Headers = headers };
+    }
+
+    private Task<string> FetchAsync(FuzzerOptions options, RenderedRequest req) =>
+        _ctx.Fetch(req.Url, req.Method, req.Headers, req.Body, options.TimeoutMs, options.Redirect,
+            serverSide: string.Equals(options.Transport, "direct", StringComparison.OrdinalIgnoreCase),
+            includeBrowserCookies: options.UseBrowserCookies);
+
+    private async Task<BaselineData> SendBaselineRequest(FuzzerOptions options, FuzzPlan plan, FuzzCalibration calibration)
     {
         var sw = Stopwatch.StartNew();
         try
         {
-            var cleanUrl = SubstituteMarkersWithDefault(template.Url, "test");
-            var cleanMethod = SubstituteMarkersWithDefault(template.Method, "GET");
-            var cleanBody = template.Body != null ? SubstituteMarkersWithDefault(template.Body, "test") : null;
-            var cleanHeaders = new Dictionary<string, string>();
-            foreach (var kv in template.Headers)
-                cleanHeaders[kv.Key] = SubstituteMarkersWithDefault(kv.Value, "test");
-
-            if (template.HasJson && cleanBody != null)
-                cleanHeaders.TryAdd("Content-Type", "application/json");
-
-            var responseJson = await _ctx.Fetch(cleanUrl, cleanMethod, cleanHeaders, cleanBody, options.TimeoutMs, options.Redirect);
+            var req = ForTransport(options, RenderBase(plan, null));
+            var responseJson = await FetchAsync(options, req);
             sw.Stop();
 
             using var doc = JsonDocument.Parse(responseJson);
             var root = doc.RootElement;
             var status = root.GetProperty("status").GetInt32();
             var body = ReadFetchBody(root);
+            var headers = ReadFetchHeaders(root);
+            calibration.Add(status, body, ContentTypeOf(headers),
+                plan.Points.Select(p => p.Value.BaseValue ?? DefaultBaseValue), (int)sw.ElapsedMilliseconds);
 
             return new BaselineData
             {
@@ -496,36 +781,49 @@ public class RequestFuzzer
         }
     }
 
-    private async Task<FuzzRequestResult> SendFuzzRequest(
-        FuzzerOptions options, FuzzerTemplateData template,
-        FuzzCombination combo, int index, BaselineData baseline)
+    private async Task SendCalibrationRequest(FuzzerOptions options, FuzzPlan plan, FuzzCalibration calibration)
     {
-        var payloads = combo.Payloads;
+        var value = "trw" + Guid.NewGuid().ToString("N")[..8];
         var sw = Stopwatch.StartNew();
         try
         {
-            var url = SubstituteMarkers(template.Url, payloads);
-            var method = SubstituteMarkers(template.Method, payloads);
-            var body = template.Body != null ? SubstituteMarkers(template.Body, payloads) : null;
-            var headers = new Dictionary<string, string>();
-            foreach (var kv in template.Headers)
-                headers[kv.Key] = SubstituteMarkers(kv.Value, payloads);
+            var responseJson = await FetchAsync(options, ForTransport(options, RenderBase(plan, value)));
+            sw.Stop();
+            using var doc = JsonDocument.Parse(responseJson);
+            var root = doc.RootElement;
+            calibration.Add(root.GetProperty("status").GetInt32(), ReadFetchBody(root),
+                ContentTypeOf(ReadFetchHeaders(root)), [value], (int)sw.ElapsedMilliseconds);
+        }
+        catch (Exception ex)
+        {
+            _log($"  Calibration request failed: {ex.Message}", "#CCCC00");
+        }
+    }
 
-            if (template.HasJson && body != null)
-                headers.TryAdd("Content-Type", "application/json");
+    private async Task<FuzzRequestResult> SendFuzzRequest(
+        FuzzerOptions options, FuzzPlan plan, FuzzCombination combo, int index,
+        BaselineData baseline, FuzzResponseClassifier classifier)
+    {
+        var payloads = combo.Payloads;
+        var req = ForTransport(options, RenderCombination(plan, combo));
 
-            var responseJson = await _ctx.Fetch(url, method, headers, body, options.TimeoutMs, options.Redirect);
+        var sw = Stopwatch.StartNew();
+        try
+        {
+            var responseJson = await FetchAsync(options, req);
             sw.Stop();
 
             using var doc = JsonDocument.Parse(responseJson);
             var root = doc.RootElement;
             var status = root.GetProperty("status").GetInt32();
-            var statusText = root.GetProperty("statusText").GetString();
+            var statusText = root.TryGetProperty("statusText", out var st) ? st.GetString() : null;
             var responseBody = ReadFetchBody(root);
+            var responseHeaders = ReadFetchHeaders(root);
+            var contentType = ContentTypeOf(responseHeaders);
             var location = RedirectAnalysis.TryGetLocationFromFetchJson(responseJson);
 
-            var (flags, flagDetails) = AnalyzeResponse(status, statusText, responseBody, location, url,
-                (int)sw.ElapsedMilliseconds, payloads, baseline, options);
+            var (flags, flagDetails) = AnalyzeResponse(status, statusText, responseBody, location, req.Url,
+                (int)sw.ElapsedMilliseconds, combo, baseline, options);
 
             var snippetLen = options.BodySnippetLength;
             var snippet = snippetLen > 0 && responseBody.Length > 0
@@ -537,7 +835,7 @@ public class RequestFuzzer
                 ? PrepareResultBody(responseBody, maxBody)
                 : null;
 
-            return new FuzzRequestResult
+            var result = new FuzzRequestResult
             {
                 Index = index,
                 Payloads = payloads,
@@ -550,20 +848,24 @@ public class RequestFuzzer
                 BodySnippet = snippet,
                 Flags = flags,
                 FlagDetails = flagDetails,
-                InjectedUrl = url,
-                InjectedBody = body,
+                InjectedUrl = req.Url,
+                InjectedBody = req.Body,
+                InjectedMethod = req.Method,
+                InjectedHeaders = req.Headers,
+                ResponseHeaders = responseHeaders,
+                ContentType = contentType,
                 Location = location,
             };
+            classifier.Classify(result, responseBody, contentType, req.Url, options.Redirect);
+            return result;
         }
         catch (Exception ex)
         {
             sw.Stop();
             // A thrown fetch is a CLIENT-side failure (illegal header value, non-ISO-8859-1 header,
             // request aborted/timed out, network/CORS error) — the request usually never reached the
-            // server, so it is NOT a server bug. Record it as an error (counted in Errors) but do not
-            // raise a flag; flagging these produced noisy false positives. Real server errors come back
-            // as a normal response with status >= 500 and are flagged in AnalyzeResponse.
-            return new FuzzRequestResult
+            // server, so it is NOT a server bug. It is kept as a "retest" row instead of a flag.
+            var result = new FuzzRequestResult
             {
                 Index = index,
                 Payloads = payloads,
@@ -572,13 +874,20 @@ public class RequestFuzzer
                 Error = ex.Message,
                 Flags = FuzzFlag.None,
                 FlagDetails = [],
+                InjectedUrl = req.Url,
+                InjectedBody = req.Body,
+                InjectedMethod = req.Method,
+                InjectedHeaders = req.Headers,
             };
+            classifier.Classify(result, "", null, req.Url, options.Redirect);
+            return result;
         }
     }
 
+    /// <summary>Legacy per-row flags (kept for the <c>flags</c> / <c>flagged</c> API fields).</summary>
     private static (FuzzFlag flags, List<string> details) AnalyzeResponse(
         int status, string? statusText, string body, string? location, string requestUrl,
-        int durationMs, Dictionary<string, string> payloads, BaselineData baseline,
+        int durationMs, FuzzCombination combo, BaselineData baseline,
         FuzzerOptions options)
     {
         var flags = FuzzFlag.None;
@@ -619,8 +928,10 @@ public class RequestFuzzer
             }
         }
 
-        foreach (var kv in payloads)
+        foreach (var kv in combo.Payloads)
         {
+            // Only active positions: inactive Sniper positions carry their base value.
+            if (!combo.Indices.TryGetValue(kv.Key, out var idx) || idx < 0) continue;
             if (kv.Value.Length >= 4 && body.Contains(kv.Value, StringComparison.OrdinalIgnoreCase))
             {
                 flags |= FuzzFlag.Reflection;
@@ -632,10 +943,9 @@ public class RequestFuzzer
             }
         }
 
-        var bodyLower = body.ToLowerInvariant();
-        foreach (var pattern in ErrorPatterns)
+        foreach (var pattern in FuzzResponseClassifier.ErrorPatterns)
         {
-            if (bodyLower.Contains(pattern.ToLowerInvariant()))
+            if (body.Contains(pattern, StringComparison.OrdinalIgnoreCase))
             {
                 flags |= FuzzFlag.ErrorPattern;
                 details.Add($"Error pattern detected: \"{pattern}\"");
@@ -665,32 +975,6 @@ public class RequestFuzzer
         return (flags, details);
     }
 
-    /// <summary>
-    /// Extract the marker name from a match that can be either §NAME§ or {{NAME}}.
-    /// </summary>
-    private static string GetMarkerName(Match match) =>
-        match.Groups[1].Success ? match.Groups[1].Value : match.Groups[2].Value;
-
-    /// <summary>
-    /// Replace §MARKER§ and {{MARKER}} patterns with corresponding payload values.
-    /// </summary>
-    private static string SubstituteMarkers(string input, Dictionary<string, string> payloads)
-    {
-        return MarkerRegex.Replace(input, match =>
-        {
-            var name = GetMarkerName(match);
-            return payloads.TryGetValue(name, out var val) ? val : match.Value;
-        });
-    }
-
-    /// <summary>
-    /// Replace all markers with a default value (used for baseline requests).
-    /// </summary>
-    private static string SubstituteMarkersWithDefault(string input, string defaultValue)
-    {
-        return MarkerRegex.Replace(input, defaultValue);
-    }
-
     /// <summary>Read fetch() JSON <c>body</c> whether encoded as string, null, or unexpected kind.</summary>
     private static string ReadFetchBody(JsonElement root)
     {
@@ -703,6 +987,26 @@ public class RequestFuzzer
             _ => b.GetRawText()
         };
     }
+
+    private static Dictionary<string, string>? ReadFetchHeaders(JsonElement root)
+    {
+        if (!root.TryGetProperty("headers", out var h) || h.ValueKind != JsonValueKind.Object)
+            return null;
+        var dict = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var p in h.EnumerateObject())
+        {
+            dict[p.Name] = p.Value.ValueKind switch
+            {
+                JsonValueKind.String => p.Value.GetString() ?? "",
+                JsonValueKind.Array => string.Join(", ", p.Value.EnumerateArray().Select(v => v.ValueKind == JsonValueKind.String ? v.GetString() : v.GetRawText())),
+                _ => p.Value.GetRawText(),
+            };
+        }
+        return dict;
+    }
+
+    private static string? ContentTypeOf(Dictionary<string, string>? headers) =>
+        headers != null && headers.TryGetValue("Content-Type", out var ct) ? ct : null;
 
     /// <summary>Truncate and strip NULs so large/binary fragments do not break JSON APIs.</summary>
     private static string PrepareResultBody(string responseBody, int maxLen)

@@ -613,4 +613,18 @@ public static class FuzzerPayloads
 
     /// <summary>All built-in payload set names.</summary>
     public static IReadOnlyList<string> AvailableNames => BuiltIn.Keys.ToList().AsReadOnly();
+
+    private static readonly System.Text.RegularExpressions.Regex DestructivePattern = new(
+        @"\b(DROP\s+(TABLE|DATABASE|SCHEMA)|TRUNCATE\s+TABLE|DELETE\s+FROM|ALTER\s+TABLE|INSERT\s+INTO|UPDATE\s+\w+\s+SET|xp_cmdshell|SHUTDOWN)\b|dropDatabase\(|\bFLUSHALL\b|\brm\s+-rf\b",
+        System.Text.RegularExpressions.RegexOptions.IgnoreCase | System.Text.RegularExpressions.RegexOptions.Compiled);
+
+    /// <summary>
+    /// True for payloads that can change or destroy data if the injection works (DROP TABLE,
+    /// xp_cmdshell, DELETE FROM …). The fuzzer only sends these from built-in sets at safetyMode aggressive.
+    /// </summary>
+    public static bool IsDestructive(string payload) => DestructivePattern.IsMatch(payload);
+
+    /// <summary>Number of destructive payloads in a built-in set (small profile).</summary>
+    public static int CountDestructive(string name) =>
+        BuiltIn.TryGetValue(name, out var set) ? set.Count(IsDestructive) : 0;
 }

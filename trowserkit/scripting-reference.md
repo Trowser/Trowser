@@ -2611,24 +2611,33 @@ Intruder-style fuzzing via `fetch()` in the WebView: real cookies, session, and 
 | Method | Returns | Description |
 |--------|---------|-------------|
 | `RunFuzzerTest(FuzzerOptions options)` | `Task<FuzzerResult>` | Run a fuzz campaign from the script |
+| `RunFuzzerTest(FuzzerOptions options, IProgress<FuzzRequestResult>? progress, CancellationToken ct)` | `Task<FuzzerResult>` | Same, reporting each row as it completes; cancelling returns the rows so far with `StoppedEarly` |
+| `FuzzPayloads(string id)` | `string[]` | Payloads of a library set: `starter/quick-check`, `user/my-ids`, a built-in name, `ext/<folder>/<path>`, `corpora/<path>` |
+| `ListFuzzPayloads()` | `List<PayloadSetInfo>` | Every set (id, source, name, description, tags, count, samples, editable) |
+| `SaveFuzzPayloads(string name, IEnumerable<string> payloads, string? description = null, IEnumerable<string>? tags = null, bool overwrite = false)` | `PayloadSetInfo` | Save to My payloads (`%APPDATA%\Trowser\Payloads`, kept across restarts) |
+| `DeleteFuzzPayloads(string id, out string? error)` | `bool` | Delete a `user/…` set |
+| `AddFuzzPayloadFolder(string path, string? label = null)` | `PayloadExtraFolder` | Register a wordlist folder (e.g. a SecLists checkout), read in place as `ext/<label>/…`. Script and GUI only |
+| `RemoveFuzzPayloadFolder(string label)` | `bool` | Unregister it (files are not touched) |
+
+`RequestFuzzer.Preview(options)` returns what a run would send (positions, counts, notes, baseline and first request) without sending anything.
 
 | Method | Description |
 |--------|-------------|
-| `PrintFuzzerReport(FuzzerResult result, bool includeDetails = true)` | Log a colorized report |
+| `PrintFuzzerReport(FuzzerResult result, bool includeDetails = true)` | Log a colorized report (clusters with sample rows) |
 
 ### Types (namespace `Trowser.Robustness`)
 
-**FuzzerOptions** — `Request`, `InjectionPoints`, `PayloadSets`, `AttackType` (`Sniper`, `BatteringRam`, `Pitchfork`, `ClusterBomb`), `MaxConcurrency`, `UseBrowserCookies`, `StopOnStatus`, `AcceptableResponseStatuses` (HTTP codes that skip status/length anomaly vs baseline; 5xx, reflection, timing, error-pattern unchanged), `MaxRequests`, `TimeoutMs`, `DelayMs`, `BodySnippetLength`, `MaxResponseBodyLength`, `PayloadGenerators`.
+**FuzzerOptions** — `Request`, `InjectionPoints`, `PayloadSets`, `AttackType` (`Sniper`, `BatteringRam`, `Pitchfork`, `ClusterBomb`), `MaxConcurrency`, `Transport` (`browser` / `direct`), `UseBrowserCookies`, `Calibrate`, `TimingDeltaMs`, `GrepMatch`, `GrepExtract`, `StopOnStatus`, `AcceptableResponseStatuses` (expected rejections; 5xx, reflection, timing, error-pattern unchanged), `MaxRequests`, `TimeoutMs`, `DelayMs`, `BodySnippetLength`, `MaxResponseBodyLength`, `PayloadGenerators`, `AllowDestructive` (needed for sets tagged `destructive` and for the destructive payloads inside built-ins such as `DROP TABLE` in `sqli-basic`; without it they are skipped and listed in `Notes`), `AutoMark` (mark every query/form/JSON value as `P1`, `P2` … with base values), `DefaultPayloadSet` / `DefaultExtraPayloadSets` / `DefaultEncoding` (for positions without their own; the set falls back to a same-named `PayloadSets` entry, the first entry, then `starter/quick-check`).
 
-**FuzzerRequestTemplate** — `Url`, `Method`, `Headers`, `Body` (string), optional `Json` (object — serialized to JSON body). Place markers in URL, method, headers, or body as `§NAME§` or `{{NAME}}` (ASCII-safe).
+**FuzzerRequestTemplate** — `Url`, `Method`, `Headers`, `Body` (string), optional `Json` (object — serialized to JSON body). Place markers in URL, method, headers, or body as `§NAME§`, `{{NAME}}` (ASCII-safe), or bare `FUZZ` / `FUZZ2`.
 
-**FuzzerInjectionPoint** — `PayloadSet` (name of a built-in set or a key in `PayloadSets`).
+**FuzzerInjectionPoint** — `PayloadSet` (library id, built-in name, or a key in `PayloadSets`; empty = default as above), `ExtraPayloadSets` (merged after it), `BaseValue` (sent by the baseline and by inactive sniper positions; default `test`), `Encoding` (`FuzzEncoding.Raw` default, or `Auto` to escape for the detected context).
 
-**PayloadSets** — map set name → list of strings, or a single element `"built-in"` to pull the named built-in set (same 17 sets as the REST API: `json-breaking`, `sqli-basic`, `xss-basic`, `ssti`, `path-traversal`, `boundary`, `auth-bypass`, `content-type`, `header-injection`, `unicode-edge`, `java-spring`, `integer-overflow`, `nosql-injection`, `xxe`, `ssrf`, `jwt-manipulation`, `http-method`).
+**PayloadSets** — map set name → list of strings, or a single element `"built-in"` to pull the named built-in set (same 20 sets as the REST API).
 
 **FuzzerPayloadGenerator** — optional `PayloadGenerators` entries: `Type` (`range`, `pattern`, `combine`), `From`/`To`/`Step`, `Template` (e.g. `user{N}@test.com`), `BaseSet`, `Encodings`.
 
-**FuzzerResult** — `Completed`, `Flagged`, `Results`, `Timing`, `StatusDistribution`, `Format(includeDetails?)`. Each `FuzzRequestResult` includes `InjectedUrl`, `InjectedBody`, `FlagDetails`, `Flagged`.
+**FuzzerResult** — `Completed`, `Flagged`, `Interesting`, `Clusters` (`FuzzResponseCluster`: `Category`, `Severity`, `Status`, `Count`, `Collapsed`, `Label`, `RequestIndices`), `Positions`, `CalibrationSummary`, `Results`, `Timing`, `StatusDistribution`, `Format(includeDetails?)`. Each `FuzzRequestResult` includes `Category`, `Reasons`, `Interesting`, `ClusterId`, `Extract`, `InjectedUrl`, `InjectedBody`, `InjectedMethod`, `InjectedHeaders`, `ResponseHeaders`, `FlagDetails`, `Flagged`.
 
 ### Example
 
@@ -2642,19 +2651,21 @@ var result = await RunFuzzerTest(new FuzzerOptions
     },
     InjectionPoints = new Dictionary<string, FuzzerInjectionPoint>
     {
-        ["PAYLOAD"] = new FuzzerInjectionPoint { PayloadSet = "sqli-basic" }
-    },
-    PayloadSets = new Dictionary<string, List<string>>
-    {
-        ["sqli-basic"] = new List<string> { "built-in" }
+        ["PAYLOAD"] = new FuzzerInjectionPoint { PayloadSet = "starter/quick-check", BaseValue = "shoes", Encoding = FuzzEncoding.Auto }
     },
     AttackType = FuzzerAttackType.Sniper,
-    MaxConcurrency = 4,
-    MaxRequests = 40,
+    MaxConcurrency = 1,
+    Calibrate = true,
+    MaxRequests = 100,
     TimeoutMs = 10000,
     AcceptableResponseStatuses = new List<int> { 400, 403, 412, 422 },
 });
 PrintFuzzerReport(result);
+foreach (var c in result.Clusters.Where(c => !c.Collapsed))
+    Log(c.Label);
+
+// Keep a list for later runs (also visible in the Request Editor's Fuzz tab)
+SaveFuzzPayloads("project/ids", new[] { "1", "2", "1001" }, overwrite: true);
 ```
 
 The **RequestFuzzer** quicktest discovers JSON writes and GET query calls from `GetNetworkLog()` and sends single-fault probes in the browser session. Default `fuzzLevel` is `standard`: unexpected JSON field, duplicate JSON key, type/null/omit, a short naughty-string set, and a Content-Type matrix (`multipart/mixed`, `text/plain`, XML, and others) plus forwarding and `Range` headers. Set `fuzzLevel` to `aggressive` to add technology-scoped injection (`injectionTechnologies`). The test fails only on HTTP 5xx and dropped connections, and prints a `curl.exe` line for each.

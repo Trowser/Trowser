@@ -1,5 +1,6 @@
 using System.Net;
 using System.Net.Http;
+using System.Text;
 using Trowser.Security;
 
 namespace Trowser;
@@ -10,7 +11,7 @@ namespace Trowser;
 /// </summary>
 internal static class RequestEditorHttp
 {
-    private static readonly HashSet<string> ManagedByHttpClient = new(StringComparer.OrdinalIgnoreCase)
+    internal static readonly HashSet<string> ManagedByHttpClientHeaders = new(StringComparer.OrdinalIgnoreCase)
     {
         "Content-Length",
         "Transfer-Encoding"
@@ -58,7 +59,7 @@ internal static class RequestEditorHttp
 
             var value = CookieHeaderSanitizer.SanitizeHeaderValue(kv.Value);
 
-            if (ManagedByHttpClient.Contains(name))
+            if (ManagedByHttpClientHeaders.Contains(name))
             {
                 skipped.Add(name);
                 continue;
@@ -103,6 +104,34 @@ internal static class RequestEditorHttp
         }
 
         return skipped;
+    }
+
+    /// <summary>
+    /// After the body changes, align <c>Content-Length</c> with UTF-8 bytes for HttpClient sends.
+    /// Removes the header when there is no body.
+    /// </summary>
+    public static void SyncContentLength(Dictionary<string, string> headers, string method, string? body)
+    {
+        var m = (method ?? "GET").Trim().ToUpperInvariant();
+        if (m is "GET" or "HEAD" or "TRACE" or "CONNECT")
+        {
+            RemoveContentLength(headers);
+            return;
+        }
+
+        if (body == null)
+            RemoveContentLength(headers);
+        else
+            headers["Content-Length"] = Encoding.UTF8.GetByteCount(body).ToString();
+    }
+
+    private static void RemoveContentLength(Dictionary<string, string> headers)
+    {
+        foreach (var key in headers.Keys.ToList())
+        {
+            if (key.Equals("Content-Length", StringComparison.OrdinalIgnoreCase))
+                headers.Remove(key);
+        }
     }
 
     public static SocketsHttpHandler CreateHandler(

@@ -49,6 +49,7 @@
     <EmbeddedResource Include="Resources\trowser.png" LogicalName="Trowser.Resources.trowser.png" />
     <EmbeddedResource Include="Resources\Quicktests\**\*.csx" />
     <EmbeddedResource Include="Resources\nuclei\**\*.yaml" />
+    <EmbeddedResource Include="Resources\Payloads\*.txt;Resources\Payloads\*.json;Resources\Payloads\README.md" LogicalName="Trowser.Resources.Payloads.%(Filename)%(Extension)" />
     <EmbeddedResource Include="Resources\UserQuicktests\README.md" LogicalName="Trowser.Resources.UserQuicktests.README.md" />
     <EmbeddedResource Include="Resources\UserQuicktests\ExampleQuicktest.csx" LogicalName="Trowser.Resources.UserQuicktests.ExampleQuicktest.csx" />
     <EmbeddedResource Include="Resources\UserQuicktests\Laws\ExampleLaw.csx" LogicalName="Trowser.Resources.UserQuicktests.Laws.ExampleLaw.csx" />

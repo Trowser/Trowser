@@ -1,0 +1,18 @@
+#! name: ssti-detect
+#! description: Arithmetic probes per template engine; a 49 (or 7777777) in the response points to evaluation. Non-destructive.
+#! tags: detect, starter, ssti
+{{7*7}}
+${7*7}
+#{7*7}
+<%= 7*7 %>
+${{7*7}}
+{{7*'7'}}
+@(7*7)
+*{7*7}
+[[${7*7}]]
+{7*7}
+{{=7*7}}
+[=7*7]
+#set($x=7*7)${x}
+${7*7}{{7*7}}<%=7*7%>
+{% raw %}{{7*7}}{% endraw %}

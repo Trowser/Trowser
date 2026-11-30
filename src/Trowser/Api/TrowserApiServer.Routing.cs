@@ -1745,7 +1745,15 @@ public partial class TrowserApiServer
                 break;
 
             case "/api/fuzz/payloads" when method == "GET":
-                await HandleGetFuzzPayloads(response);
+                await HandleGetFuzzPayloads(request, response);
+                break;
+
+            case "/api/fuzz/payloads/save" when method == "POST":
+                await HandlePostFuzzPayloadsSave(request, response);
+                break;
+
+            case "/api/fuzz/payloads/delete" when method == "POST":
+                await HandlePostFuzzPayloadsDelete(request, response);
                 break;
 
             case "/api/wait-for-navigation" when method == "POST":

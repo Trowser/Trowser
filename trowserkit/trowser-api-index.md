@@ -3,7 +3,7 @@
 Quick-scan table of contents for all Trowser REST endpoints and MCP tools.
 No arguments — just method, path, and one-line purpose.
 
-> **Auto-generated** from `TrowserApiServer*.cs` and `McpHandler.ToolDefinitions.cs` on 2026-11-25.
+> **Auto-generated** from `TrowserApiServer*.cs` and `McpHandler.ToolDefinitions.cs` on 2026-11-29.
 > Do not edit by hand — run `scripts/generate-api-index.ps1` after API changes.
 > Full details: [trowser-api-reference.md](trowser-api-reference.md) · Doc map: [DOCUMENTATION.md](../DOCUMENTATION.md)
 
@@ -415,7 +415,9 @@ No arguments — just method, path, and one-line purpose.
 | Method | Endpoint | Purpose |
 |--------|----------|---------|
 | POST | `/api/fuzz` | Browser-context request fuzzer (Intruder-style). |
-| GET | `/api/fuzz/payloads` | List built-in payload sets with sample payloads and counts. |
+| GET | `/api/fuzz/payloads` | List the fuzz payload library (starter/…, user/…, built-ins, ext/…, corpora/…) with counts and samples; ?id=<set id>&lim… |
+| POST | `/api/fuzz/payloads/delete` | Delete a set from My payloads: { "id": "user/my-ids" }. |
+| POST | `/api/fuzz/payloads/save` | Save a payload set to My payloads (user/<name>, kept across restarts): { "name": "my-ids", "payloads": ["1", "2"], "description"?, "tags"?, "overwrite"? }. |
 | POST | `/api/interrupter` | Run TrowserInterrupter fault-injection test: auto-discovers APIs (including form POSTs), injects faults, reloads, checks… |
 | POST | `/api/monkey-test` | Run monkey testing for robustness (gremlins.js). Requires safetyMode: active — may trigger server-side actions. |
 | POST | `/api/monkey-trowser` | Run Monkey Trowser smart robustness test. |
@@ -654,7 +656,10 @@ No arguments — just method, path, and one-line purpose.
 | `browser_find_clear` | POST /api/find/clear | Remove all text search highlights previously added by browser_find with highlight=true. |
 | `browser_firewall_test` | POST /api/security/firewall-test | Live-verify client defenses (CSP, SRI, iframe sandbox, Permissions-Policy) by injecting bypass techniques — not static header analysis. |
 | `browser_force_navigate` | POST /api/force-navigate | Recover from a frozen page (infinite loop, DoS script, resource exhaustion) when normal navigation and MCP are stuck. |
-| `browser_fuzz` | POST /api/fuzz | Browser-context request fuzzer (Intruder-style): §MARKER§/{{MARKER}} templates, payload sets, |
+| `browser_fuzz` | POST /api/fuzz | Browser-context request fuzzer (Intruder-style): §MARKER§/{{MARKER}}/FUZZ templates, payload sets from the payload libra… |
+| `browser_fuzz_payloads` | GET /api/fuzz/payloads | List the fuzz payload library, or get the payloads of one set (REST: GET /api/fuzz/payloads). Sources: starter/… |
+| `browser_fuzz_payloads_delete` | POST /api/fuzz/payloads/delete | Delete a set from My payloads (user/… ids only; starter and built-in sets cannot be deleted). |
+| `browser_fuzz_payloads_save` | POST /api/fuzz/payloads/save | Save a payload set to My payloads (user/<name>) so it can be reused by browser_fuzz and the |
 | `browser_gadget_radar` | POST /api/security/gadget-radar | Runtime gadget radar: missing-global reads (Shadow-safe) and optional perturbing proto-read traps. |
 | `browser_go_back` | POST /api/go-back | Navigate back in browser history. Fails if there is no history to go back to. |
 | `browser_go_forward` | POST /api/go-forward | Navigate forward in browser history. Fails if there is no history to go forward to. |

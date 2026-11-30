@@ -1103,6 +1103,41 @@ public partial class AutomationContext
         return await GetRequestFuzzer().RunAsync(options);
     }
 
+    /// <summary>Run the fuzzer with a row-by-row progress callback; cancelling returns the rows completed so far.</summary>
+    public async Task<FuzzerResult> RunFuzzerTest(FuzzerOptions options, IProgress<FuzzRequestResult>? progress, CancellationToken cancellationToken)
+    {
+        return await GetRequestFuzzer().RunAsync(options, progress, cancellationToken);
+    }
+
+    /// <summary>The fuzz payload library (starter sets, %APPDATA%\Trowser\Payloads, built-ins, extra folders, corpora).</summary>
+    public PayloadLibrary PayloadLibrary => PayloadLibrary.Default;
+
+    /// <summary>All payload sets in picker order, with a few sample payloads each.</summary>
+    public List<PayloadSetInfo> ListFuzzPayloads() => PayloadLibrary.List();
+
+    /// <summary>
+    /// Payloads of one set: <c>starter/quick-check</c>, <c>user/my-ids</c>, a built-in name such as
+    /// <c>sqli-basic</c>, <c>ext/&lt;folder&gt;/&lt;path&gt;</c>, or <c>corpora/&lt;path&gt;</c>.
+    /// </summary>
+    public string[] FuzzPayloads(string id) => PayloadLibrary.Get(id);
+
+    /// <summary>Save a payload set to My payloads (<c>user/&lt;name&gt;</c>); kept across restarts.</summary>
+    public PayloadSetInfo SaveFuzzPayloads(string name, IEnumerable<string> payloads, string? description = null,
+        IEnumerable<string>? tags = null, bool overwrite = false) =>
+        PayloadLibrary.Save(name, payloads, description, tags, overwrite);
+
+    /// <summary>Delete a set from My payloads (<c>user/…</c> only).</summary>
+    public bool DeleteFuzzPayloads(string id, out string? error) => PayloadLibrary.Delete(id, out error);
+
+    /// <summary>
+    /// Register a wordlist folder (e.g. a SecLists checkout), read in place as <c>ext/&lt;label&gt;/…</c>.
+    /// Script and GUI only: over REST/MCP it would let any API caller read local files.
+    /// </summary>
+    public PayloadExtraFolder AddFuzzPayloadFolder(string path, string? label = null) => PayloadLibrary.AddExtraFolder(path, label);
+
+    /// <summary>Unregister a wordlist folder added with <see cref="AddFuzzPayloadFolder"/> (files are not touched).</summary>
+    public bool RemoveFuzzPayloadFolder(string label) => PayloadLibrary.RemoveExtraFolder(label);
+
     private CsrfChecker GetCsrfChecker() => new CsrfChecker(this, _logColored);
 
     public async Task<CsrfResult> RunCsrfTest(int maxEndpoints = 5, int maxUnprotected = 10, bool includeGet = false,
@@ -1712,13 +1747,15 @@ public partial class AutomationContext
                 _logColored(line, "#569CD6");
             else if (trimmed.StartsWith("STOPPED EARLY"))
                 _logColored(line, "#F44747");
-            else if (trimmed.StartsWith("NO FLAGS"))
+            else if (trimmed.StartsWith("NOTHING INTERESTING"))
                 _logColored(line, "#4EC9B0");
-            else if (trimmed.StartsWith("FLAGGED"))
+            else if (trimmed.StartsWith("CLUSTERS"))
                 _logColored(line, "#CCCC00");
-            else if (trimmed.Contains("FLAGGED"))
+            else if (trimmed.StartsWith("[c") && (trimmed.Contains("server error") || trimmed.Contains("stack trace") || trimmed.Contains("open redirect")))
+                _logColored(line, "#F44747");
+            else if (trimmed.StartsWith("[c") && !trimmed.Contains("baseline-like") && !trimmed.Contains("expected rejection"))
                 _logColored(line, "#CCCC00");
-            else if (trimmed.StartsWith("Payload") || trimmed.StartsWith("Body:"))
+            else if (trimmed.StartsWith("#") || trimmed.StartsWith("Note:") || trimmed.StartsWith("Baseline:"))
                 _logColored(line, "#888888");
             else
                 _logColored(line, "#CCCCCC");

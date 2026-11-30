@@ -1,0 +1,21 @@
+#! name: types
+#! description: JSON type confusion for JSON non-string positions (mark the value including its quotes). Non-destructive.
+#! tags: detect, starter, json
+null
+true
+false
+0
+-1
+1.5
+""
+"1"
+"true"
+"null"
+[]
+{}
+[1]
+["a"]
+[[]]
+[{}]
+{"a":1}
+[null]

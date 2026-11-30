@@ -12,6 +12,7 @@ using System.Windows.Threading;
 using Microsoft.Win32;
 using Trowser.Automation;
 using Trowser.EndpointProbe;
+using Trowser.Robustness;
 using Trowser.Security;
 
 namespace Trowser;
@@ -20,7 +21,7 @@ namespace Trowser;
 /// Modeless dialog for composing and sending arbitrary HTTP requests.
 /// Compose tab: browser navigation and HttpClient. Raw tab: HTTP/1.x bytes on TCP/TLS.
 /// </summary>
-public class RequestEditorDialog : Window
+public partial class RequestEditorDialog : Window
 {
     private readonly AutomationContext _context;
 
@@ -317,6 +318,7 @@ public class RequestEditorDialog : Window
 
         _tabs.Items.Add(CreateTabItem("Compose", composePanel));
         _tabs.Items.Add(CreateTabItem("Raw", rawPanel));
+        _tabs.Items.Add(CreateTabItem("Fuzz", BuildFuzzPanel()));
         _tabs.SelectionChanged += Tabs_SelectionChanged;
         root.Children.Add(_tabs);
 
@@ -649,8 +651,10 @@ public class RequestEditorDialog : Window
         {
             if (index == RawTabIndex)
                 CopyComposeToRaw();
-            else if (index == ComposeTabIndex)
+            else if (index == ComposeTabIndex && _lastTabIndex == RawTabIndex)
                 CopyRawToCompose();
+            else if (index == FuzzTabIndex && FuzzEditorIsEmpty)
+                LoadFuzzFromCompose();
             _lastTabIndex = index;
         }
         finally
@@ -1366,7 +1370,13 @@ public class RequestEditorDialog : Window
         try
         {
             _responseSection.Visibility = Visibility.Collapsed;
-            if (req.IsRaw)
+            if (req.IsFuzz)
+            {
+                RestoreFuzzState(req.Fuzz);
+                _tabs.SelectedIndex = FuzzTabIndex;
+                _lastTabIndex = FuzzTabIndex;
+            }
+            else if (req.IsRaw)
             {
                 _rawTargetUrl.Text = req.Url;
                 _rawRequestLine.Text = string.IsNullOrWhiteSpace(req.RequestLine)
@@ -1421,6 +1431,25 @@ public class RequestEditorDialog : Window
 
     private SavedHttpRequest BuildCurrentRequest(string name)
     {
+        if (_tabs.SelectedIndex == FuzzTabIndex)
+        {
+            var setup = CurrentFuzzSetup();
+            var split = FuzzEditorTemplate.SplitText(setup.Template);
+            var fuzzHeaders = new Dictionary<string, string>();
+            if (split != null)
+                foreach (var h in split.Value.Headers) fuzzHeaders[h.Key] = h.Value;
+            return new SavedHttpRequest
+            {
+                Name = name,
+                EditorTab = "fuzz",
+                Url = split?.Url ?? "",
+                Method = split?.Method ?? "GET",
+                Headers = fuzzHeaders.Count > 0 ? fuzzHeaders : null,
+                Body = split?.Body,
+                Fuzz = setup,
+            };
+        }
+
         if (_tabs.SelectedIndex == RawTabIndex)
         {
             return RequestEditorMapping.FromRaw(
@@ -1556,6 +1585,13 @@ public class RequestEditorDialog : Window
 
     private string BuildDefaultName()
     {
+        if (_tabs.SelectedIndex == FuzzTabIndex)
+        {
+            var split = FuzzEditorTemplate.SplitText(GetFuzzText());
+            return "Fuzz " + RequestEditorMapping.DefaultName(split?.Method ?? "GET",
+                FuzzMarkerParser.Clear(split?.Url ?? ""), requestLine: null);
+        }
+
         if (_tabs.SelectedIndex == RawTabIndex)
             return RequestEditorMapping.DefaultName(
                 MethodFromRequestLine(_rawRequestLine.Text),

@@ -1,0 +1,10 @@
+{
+  "name": "special-chars",
+  "description": "Single characters and pairs that break parsers, including CR, LF, TAB and NUL (JSON file because .txt cannot hold those). Non-destructive.",
+  "tags": ["detect", "starter"],
+  "payloads": [
+    "'", "\"", "\\", ";", "|", "&", "<", ">", "{", "}", "[", "]", "(", ")", "%", "#", "?", "/", "`", "~", "!", "@", "$", "^", "*", "=", "+", ",", ":",
+    "''", "\"\"", "\\\\", "%%", "{{", "}}", "<>", "&&", "||", "//", "/*", "*/", "--", "%25", "%00",
+    "\r", "\n", "\r\n", "\t", "\u0000", "\u001b", "\u007f", " ", "  "
+  ]
+}

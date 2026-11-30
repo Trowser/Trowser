@@ -52,6 +52,7 @@ public class EndpointProbeDialog : Window
     /// <summary>Raised when the user wants to load a captured endpoint into the HTTP Request Editor.</summary>
     public event Action<EndpointProbeItem>? OpenInRequestEditorRequested;
 
+
     /// <summary>Raised when the user wants to paste a captured endpoint into the AI Assistant chat.</summary>
     public event Action<EndpointProbeItem>? SendToChatRequested;
 

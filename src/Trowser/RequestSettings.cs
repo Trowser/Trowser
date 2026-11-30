@@ -96,7 +96,7 @@ public class SavedHttpRequest
 {
     public string Name { get; set; } = "";
 
-    /// <summary>"compose" or "raw". Missing values are compose (requests saved before the Raw tab).</summary>
+    /// <summary>"compose", "raw" or "fuzz". Missing values are compose (requests saved before the Raw tab).</summary>
     public string? EditorTab { get; set; }
 
     public string Url { get; set; } = "";
@@ -116,7 +116,66 @@ public class SavedHttpRequest
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public string? HeaderText { get; set; }
 
+    /// <summary>Fuzz tab only: template text with § positions plus payload and run settings.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public SavedFuzzSetup? Fuzz { get; set; }
+
     public bool IsRaw => string.Equals(EditorTab, "raw", StringComparison.OrdinalIgnoreCase);
+
+    public bool IsFuzz => string.Equals(EditorTab, "fuzz", StringComparison.OrdinalIgnoreCase) && Fuzz != null;
+}
+
+/// <summary>A Fuzz tab setup stored with a saved request.</summary>
+public class SavedFuzzSetup
+{
+    public string Template { get; set; } = "";
+    public Trowser.Robustness.FuzzEditorSettings Settings { get; set; } = new();
+}
+
+/// <summary>Last Fuzz tab state (%APPDATA%\Trowser\fuzz-gui.json), restored when the editor opens.</summary>
+public static class FuzzGuiState
+{
+    private static readonly JsonSerializerOptions JsonOptions = new()
+    {
+        WriteIndented = true,
+        PropertyNamingPolicy = JsonNamingPolicy.CamelCase
+    };
+
+    private static string FilePath
+    {
+        get
+        {
+            var dir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "Trowser");
+            Directory.CreateDirectory(dir);
+            return Path.Combine(dir, "fuzz-gui.json");
+        }
+    }
+
+    public static SavedFuzzSetup? Load()
+    {
+        try
+        {
+            if (!File.Exists(FilePath)) return null;
+            return JsonSerializer.Deserialize<SavedFuzzSetup>(File.ReadAllText(FilePath), JsonOptions);
+        }
+        catch (Exception ex)
+        {
+            TrowserLog.Error("Failed to load Fuzz tab state", ex);
+            return null;
+        }
+    }
+
+    public static void Save(SavedFuzzSetup state)
+    {
+        try
+        {
+            File.WriteAllText(FilePath, JsonSerializer.Serialize(state, JsonOptions));
+        }
+        catch (Exception ex)
+        {
+            TrowserLog.Error("Failed to save Fuzz tab state", ex);
+        }
+    }
 }
 
 /// <summary>

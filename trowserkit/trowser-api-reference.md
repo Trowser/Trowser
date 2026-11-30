@@ -5035,48 +5035,134 @@ Fault-injection testing: auto-discovers API endpoints from the network log (raw 
 Response includes `finalUrl` (page URL after restoration), `loginRedirectDetected` (true if redirected to login/auth page), and `restoreError` (if restoration failed).
 
 ### POST /api/fuzz
-Browser-context request fuzzer (Intruder-style). Takes a request template with `§MARKER§` injection points, iterates through payload sets using configurable attack strategies, and flags anomalous responses. Runs `fetch()` inside the browser — real cookies, CSRF tokens, session state.
+Browser-context request fuzzer (Intruder-style). Takes a request template with injection points, iterates through payload sets using configurable attack strategies, and groups the responses so the interesting ones stand out. Runs `fetch()` inside the browser by default — real cookies, CSRF tokens, session state. The Request Editor's **Fuzz** tab is a GUI for the same engine.
 
-**Safety gate:** Requires `"safetyMode": "active"` — sends potentially malicious payloads to the target server.
+**Safety gate:** Requires `"safetyMode": "active"` — sends potentially malicious payloads to the target server (not needed with `dryRun`). Payload sets tagged `destructive` need `"aggressive"`, and so do the individual destructive payloads inside built-in sets (`DROP TABLE`, `xp_cmdshell`, `DELETE FROM` … in `sqli-basic`, `boundary`): below `aggressive` they are skipped and `notes` says how many.
 
 | Field | Default | Description |
 |-------|---------|-------------|
 | `safetyMode` | *(required)* | `"active"` — acknowledge server-side risk. (`confirmBackend: true` accepted as legacy alias) |
-| `request` | *(required)* | `{url, method?, headers?, body? or json?}` — template with `§MARKER§` injection points |
-| `injectionPoints` | *(required)* | Map of marker names to config: `{"PAYLOAD": {"payloadSet": "sqli-basic"}}` |
-| `payloadSets` | *(none)* | Custom sets: `{"name": ["payload1", ...]}` or `{"name": ["built-in"]}` for built-in |
+| `request` | *(required)* | `{url, method?, headers?, body? or json?}` — template with injection points (see marker syntax) |
+| `injectionPoints` | *(auto)* | Map of marker names to config: `{"ID": {"payloadSet": "starter/quick-check", "baseValue": "42", "encoding": "auto"}}`. `payloadSet` may be an array of ids (merged, duplicates removed). A plain string value is the set id. When omitted, every marker in the template becomes a position. |
+| `autoMark` | `false` | Mark every query value, form value and JSON leaf value as a position — the API version of the Fuzz tab's **Auto §**. Positions are named `P1`, `P2` … (numbering continues after existing `P<n>` markers) with the original text as `baseValue`; encoding defaults to `auto`. A query or body that already contains markers is left as written. Combine with `dryRun` to see what was marked |
+| `dryRun` | `false` | Return the plan without sending anything and without the safety gate: `totalRequests`, `willSend` (after `maxRequests`), `calibrationRequests`, `positions`, `notes`, `baselineRequest {url, body}`, `firstRequest {method, url, body}` |
+| `payloadSet` | *(none)* | Default set id for positions without their own (handy with bare `FUZZ` and `autoMark`) |
+| `encoding` | `raw` | Default encoding for positions: `raw` (payload spliced as-is) or `auto` (escaped for the detected context, see below). With `autoMark` the default is `auto` |
+| `payloadSets` | *(none)* | Inline custom sets: `{"name": ["payload1", ...]}` or `{"name": ["built-in"]}`; take precedence over library ids |
 | `attackType` | `sniper` | `sniper`, `battering-ram`, `pitchfork`, `cluster-bomb` |
-| `maxConcurrency` | 5 | Max concurrent requests (1-20) |
+| `transport` | `browser` | `browser` (fetch in the page) or `direct` (HttpClient, browser cookie jar merged unless `useBrowserCookies: false`; no CORS) |
+| `maxConcurrency` | 5 | Max concurrent requests (1-20). Use 1 for timing comparisons |
 | `useBrowserCookies` | true | Use browser cookies and session state |
+| `calibrate` | `false` | Send 2 extra requests with random benign values after the baseline to learn the normal response shape (status, length band, content type). The Fuzz tab turns this on |
+| `timingDeltaMs` | 2000 | A response this much slower than the slowest baseline/calibration response gets a `timing` reason |
+| `grepMatch` | *(none)* | Regex; a match in the response body adds a `grep-match` reason (Burp grep-match) |
+| `grepExtract` | *(none)* | Regex; group 1 (or the whole match) is returned per row as `extract` |
+| `resultsView` | `all` | `all` or `interesting` (omit baseline-like rows and expected rejections from `results`; `clusters` always cover everything) |
 | `stopOnStatus` | *(none)* | Early termination on these status codes |
-| `acceptableResponseStatuses` | *(none)* | Status codes that skip status/length anomaly vs baseline (e.g. `[400,403,412]`); 5xx/reflection/timing/error-pattern unchanged |
-| `maxRequests` | 1000 | Safety cap on total requests |
+| `acceptableResponseStatuses` | *(none)* | Expected rejections (e.g. `[400,403,412]`): no status/length anomaly, category `expected-rejection`; 5xx/reflection/timing/error-pattern unchanged |
+| `maxRequests` | 1000 | Safety cap on total requests (baseline and calibration not counted) |
 | `availabilitySafeDefaults` | `false` | When `true`: `maxRequests=50`, `maxConcurrency=3`, `delayMs=100` unless explicitly overridden |
 | `timeoutMs` | 10000 | Per-request timeout |
 | `delayMs` | 0 | Delay between request batches |
 | `bodySnippetLength` | 500 | Max body snippet in results (0 to exclude) |
+| `maxResponseBodyLength` | 131072 | Max response body chars per row (0 to omit `body`) |
 | `redirect` | `follow` | Fetch redirect mode: `follow` (default) or **`manual`** — capture 3xx + Location without following (required for open-redirect fuzzing) |
 | `payloadGenerators` | *(none)* | Generators: `{"setName": [{"type": "range"/"pattern"/"combine", ...}]}` |
+| `payloadProfile` | `small` | `big` merges external corpora into the built-in sets |
+
+**Payload sets** come from the payload library (`GET /api/fuzz/payloads`):
+
+| Id form | Source |
+|---------|--------|
+| `starter/<name>` | Small non-destructive sets shipped with Trowser: `quick-check` (one probe per bug class — a good first pass), `special-chars`, `boundaries`, `types` (JSON type confusion), `sqli-detect`, `xss-detect`, `ssti-detect`, `path-traversal-detect` |
+| `user/<path>` | My payloads: `.txt` / `.json` files in `%APPDATA%\Trowser\Payloads\` (sub-folders allowed). Kept across restarts; files dropped in show up without a restart |
+| `sqli-basic` … | Built-in sets (unchanged names, below) |
+| `ext/<label>/<path>` | Folders registered in the Fuzz tab (**Add folder…**, e.g. a SecLists checkout) or by script (`AddFuzzPayloadFolder`), read in place. Deliberately not registrable over REST/MCP: that would let any API caller (or a prompt-injected agent) read local files through the payload listing |
+| `corpora/<path>` | Any file under the corpora root (`scripts/fetch-corpora.ps1`, `corpora/` beside the exe, or `TROWSER_CORPORA`) |
+
+A bare name resolves to a built-in first (existing calls behave as before), then to a unique starter or user set with that name; an ambiguous name is an error listing the candidates.
+
+**Which set a position gets** when it has no `payloadSet` of its own (auto-detected marker, bare `FUZZ`, `autoMark`, or an `injectionPoints` entry without `payloadSet`), first match wins:
+
+1. the `payloadSets` entry **with the same name as the marker** (`§P1§` ↔ `payloadSets.P1`);
+2. the top-level `payloadSet`;
+3. the first `payloadSets` entry;
+4. a built-in set named like the marker (`§ssrf§`);
+5. **`starter/quick-check`** (was `sqli-basic` before; one probe per bug class instead of one class).
+
+Every defaulted position is listed in `notes` (`FUZZ: no payloadSet given, using starter/quick-check.`), and an inline `payloadSets` entry that no position uses is reported too, so a misnamed set does not go unnoticed.
 
 **Built-in payload sets (20):** `json-breaking`, `sqli-basic`, `xss-basic`, **`xss-bypass`** (ordered event-handler / attribute-breakout vectors — same catalog as `trace-input` `autoBypass`), `ssti`, `path-traversal`, `boundary`, `auth-bypass`, `content-type`, `header-injection`, `unicode-edge`, `java-spring`, `integer-overflow`, `nosql-injection`, `ldap-injection`, `xxe`, `ssrf`, **`open-redirect`**, `jwt-manipulation`, `http-method`
 
-**Marker syntax:** Both `§MARKER§` and `{{MARKER}}` are supported (ASCII-safe alternative for shells that struggle with §).
+**Marker syntax:** `§MARKER§`, `{{MARKER}}` (ASCII-safe alternative for shells that struggle with §), and bare `FUZZ`, `FUZZ2`, … (case-sensitive, whole word; recognized by `/api/fuzz` only, not by the security scanners' templates). `CALLBACK` is always the OOB callback URL, never a position.
+
+**Base values:** the baseline sends each position's `baseValue` (default `test`); with `sniper`, the positions that are not being fuzzed also send their base value.
+
+**Encoding `auto`** escapes per detected location: URL path, query and form values are percent-encoded; inside a JSON string the payload is JSON-escaped; at a JSON non-string position a payload that is not valid JSON is sent as a JSON string; CR/LF are removed from header values. `raw` keeps the payload exactly as written (structure breaking, header injection).
 
 **Payload generators:** Add `payloadGenerators` for programmatic payloads:
 - Range: `{"type": "range", "from": 1, "to": 1000}` — numeric brute-forcing
 - Pattern: `{"type": "pattern", "template": "user{N}@test.com", "from": 1, "to": 100}`
-- Combine: `{"type": "combine", "baseSet": "xss-basic", "encodings": ["url-encode", "base64"]}` — encoding transforms
+- Combine: `{"type": "combine", "baseSet": "xss-basic", "encodings": ["url-encode", "base64"]}` — encoding transforms (`baseSet` may be a library id)
 
 **Attack types:**
-- **sniper:** One injection point at a time, others keep original values
+- **sniper:** One injection point at a time, others keep their base values
 - **battering-ram:** Same payload in all points simultaneously
 - **pitchfork:** Parallel iteration (payload sets advance in lockstep)
 - **cluster-bomb:** Cartesian product of all payload sets
 
-**Response** includes per-request `payloads` (marker→value), `payloadIndices` (marker→index within payload set for reliable correlation), `injectedUrl`, `injectedBody`, **`location`** (when `redirect: manual`), `flags` (includes **`OpenRedirect`** when Location points off-site), and `flagDetails`. Reflection flags may include context notes (e.g. `javascript:` URI reflected in text content, not a URL attribute).
+**Classification.** Every response gets a `category` and `reasons`. Most severe first: `server-error` (5xx), `error-pattern` (stack trace / DB error not already on the baseline), `open-redirect`, `reflected-unescaped` (payload with `< > " '` echoed verbatim), `timing`, `grep-match`, `status-change`, `length-change`, `content-type-change` (all versus the baseline/calibration), `retest` (client-side failure such as a timeout or refused connection — the request may not have reached the server), `expected-rejection`, `baseline-like`. Lengths are compared after subtracting echoed input, so a page that repeats the search term is not "different" for every payload.
+
+**Response:** `totalRequests`, `completed`, `errors`, `flagged`, **`interesting`**, `stoppedEarly`, `stopReason`, **`calibrationRequests`**, **`calibration`** (learned baseline summary), **`positions`** (`name`, `location`: `url-path`/`query`/`header`/`form`/`json-string`/`json-value`/`body`/`method`, `encoding`, `baseValue`, `payloadSet`, `payloadCount`), **`notes`**, `statusDistribution`, `timing`, **`clusters`** (`id`, `category`, `severity` 0–3, `status`, `count`, `collapsed` — true for baseline-like and expected rejections, `label` such as `500 · server error · 7 requests · position email`, `positions`, `reasons`, `requestIndices`, `minLength`, `maxLength`; ordered by severity, then rarity), `resultsView`, `results`, and `summary` (text report with clusters). Each row has `payloads` (marker→value), `payloadIndices` (marker→index, −1 for an inactive sniper position), `status`, `contentType`, `injectedUrl`, `injectedBody`, **`location`** (when `redirect: manual`), **`category`**, **`interesting`**, **`reasons`**, **`clusterId`**, **`extract`**, `error`, and the legacy `flags` / `flagDetails` (includes **`OpenRedirect`** when Location points off-site).
+
+**REST ↔ MCP:** `browser_fuzz` takes the same arguments. By default it returns the text report (summary, positions, notes, and the clusters with up to three sample rows each). With **`format: "json"`** it returns exactly the REST JSON above — `clusters`, `results`, `resultsView`, `positions`, `notes` — and `dryRun: true` returns the same plan as REST.
+
+**Script API** (C# scripts, no separate safety gate; namespace `Trowser.Robustness`): `RunFuzzerTest(FuzzerOptions)` and `RunFuzzerTest(options, IProgress<FuzzRequestResult>?, CancellationToken)`; `RequestFuzzer.Preview(options)` is the dry run. `FuzzerOptions` mirrors the REST fields (`AutoMark`, `DefaultPayloadSet`, `DefaultEncoding`, `Calibrate`, `AllowDestructive` …). Payload library: `ListFuzzPayloads()`, `FuzzPayloads(id)`, `SaveFuzzPayloads(name, payloads, description?, tags?, overwrite?)`, `DeleteFuzzPayloads(id, out error)`, and — script and GUI only — `AddFuzzPayloadFolder(path, label?)` / `RemoveFuzzPayloadFolder(label)`. Details in [scripting-reference.md](scripting-reference.md#request-fuzzer-browser-context).
+
+```json
+{
+  "safetyMode": "active",
+  "request": { "url": "https://app.example.test/api/users?id=FUZZ", "method": "GET" },
+  "payloadSet": "starter/quick-check",
+  "encoding": "auto",
+  "calibrate": true,
+  "maxConcurrency": 1,
+  "resultsView": "interesting"
+}
+```
+
+Fuzz every parameter of a captured request without writing markers (check the plan first with `"dryRun": true`):
+
+```json
+{
+  "safetyMode": "active",
+  "request": { "url": "https://app.example.test/api/users?id=7&sort=asc", "method": "POST", "json": { "name": "bob", "age": 30 } },
+  "autoMark": true,
+  "payloadSet": "starter/quick-check",
+  "calibrate": true,
+  "maxConcurrency": 1,
+  "resultsView": "interesting"
+}
+```
 
 ### GET /api/fuzz/payloads
-List built-in payload sets with sample payloads and counts.
+Without parameters: list the payload library. Returns `payloadSets` (built-ins as before: `{name: {count, samples}}`), **`library`** (every set in picker order: `id`, `source` — `starter`/`user`/`built-in`/`ext`/`corpora`, `name`, `description`, `tags`, `count` — `-1` when a large external file has not been read yet, `samples`, `editable`, `error`), `userFolder`, and `corporaAvailable`. `?source=user` filters the list. Folders are rescanned on every call.
+
+With `?id=<set id>&limit=N` (default 1000): return one set — `id`, `source`, `name`, `description`, `tags`, `editable`, `count`, `truncated`, `payloads`. Unknown id → 404. MCP: `browser_fuzz_payloads` with `id`, `limit`, `source`.
+
+**File formats** (for `%APPDATA%\Trowser\Payloads\` and registered folders):
+
+- **`.txt`** — SecLists / PayloadsAllTheThings Intruder / Burp / ffuf wordlists: one payload per line, UTF-8 with or without BOM, CRLF or LF. Only the BOM and `\r` are stripped (spaces are payload). Blank lines are skipped unless the file starts with `#! keep-empty: true`. A line that is `#` alone or starts with `# ` is a comment; `#"><script>` and `//evil.com` are payloads. Optional header lines at the top: `#! name:`, `#! description:`, `#! tags: detect, xss`. Tag `destructive` means the set needs safety mode `aggressive`.
+- **`.json`** — a string array, or `{"name", "description", "tags": [], "payloads": []}`. Use it for payloads containing newlines.
+- Duplicates are removed (order kept). Limits: 10 MB per file, 100,000 payloads per set. CSV is import-only (Fuzz tab → **Add file…** asks for the column and saves `.txt`).
+
+### POST /api/fuzz/payloads/save
+Save a payload set to My payloads: `{ "name": "project/ids", "payloads": ["1", "2"], "description"?: "…", "tags"?: ["detect"], "overwrite"?: false }`. Returns `id` (`user/project/ids`), `name`, `count`, `tags`. The name may contain letters, digits, space, `_ - .` and up to three sub-folders; `..`, drive letters and absolute paths are rejected, and an existing set needs `overwrite: true`. The route takes payload **content only, never a file path**, so it cannot read local files. Lists that cannot round-trip through `.txt` (newlines, comment-like lines) are stored as `.json`. MCP: `browser_fuzz_payloads_save`.
+
+### POST /api/fuzz/payloads/delete
+Delete a set from My payloads: `{ "id": "user/project/ids" }`. Starter, built-in, extra-folder and corpora sets cannot be deleted (400); unknown user ids → 404. MCP: `browser_fuzz_payloads_delete`.
+
+The payload library routes do not contact the target and are allowed in `--safe` mode.
 
 ---
 
@@ -5595,7 +5681,10 @@ SSO/MFA handoff — human completes login in GUI, Trowser auto-captures on cooki
 | `browser_monkey_test` | Random monkey testing (requires `safetyMode: "active"`) |
 | `browser_monkey_trowser` | Monkey Trowser; optional `scope` for this run only (requires `safetyMode: "active"`) |
 | `browser_interrupter` | Fault-injection testing: ranked discovery (default `maxEndpoints` 20), `mergeAttackSurface`, `minRelevanceScore` / `minScore`, sibling-host discovery, customFaults, actions, mutate-response, cooldown (requires `safetyMode: "active"`) |
-| `browser_fuzz` | Browser-context request fuzzer: §MARKER§ injection points, built-in payload sets (sqli, xss, ssti, **open-redirect**, etc.), attack types (sniper/battering-ram/pitchfork/cluster-bomb), anomaly detection; use **`redirect: manual`** for open-redirect testing (requires `safetyMode: "active"`) |
+| `browser_fuzz` | Browser-context request fuzzer: §MARKER§ / `FUZZ` positions or `autoMark: true` (every query/form/JSON value), payload sets from the library (default `starter/quick-check`), attack types (sniper/battering-ram/pitchfork/cluster-bomb), clustered results; `dryRun` previews, `format: "json"` returns the REST JSON; use **`redirect: manual`** for open-redirect testing (requires `safetyMode: "active"`) |
+| `browser_fuzz_payloads` | List the payload library (starter/…, user/…, built-ins, ext/…, corpora/…) or get one set by `id` (REST: `GET /api/fuzz/payloads`) |
+| `browser_fuzz_payloads_save` | Save a payload list to My payloads as `user/<name>`; content only, never a path |
+| `browser_fuzz_payloads_delete` | Delete a `user/…` set |
 | `browser_security_csrf` | CSRF assessment: missing/invalid token tests, Referer bypass, JSON API probes, **SameSite cookie context**, **custom-header simple-request probes** (`safetyMode: "active"`; blocked in safe mode) |
 | `browser_security_path_traversal` | Path traversal: **query** mode (fuzz query params from log or `urls`) or **path** mode (`mode`, `basePath`, `pathBases`; requires `safetyMode: "active"`; blocked in safe mode) |
 | `browser_security_ssrf_scan` | SSRF scanner: internal IPs, cloud metadata, protocol handlers, callback probes; discovery, **`endpointHints`**, or request template mode; uses `redirect: manual` on redirect-like params (requires `safetyMode: "active"`; blocked in safe mode) |

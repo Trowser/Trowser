@@ -1388,6 +1388,10 @@ private async Task<object> ToolInterrupter(JsonElement args)
 
 private async Task<object> ToolFuzz(JsonElement args)
     {
+        // JSON output and dry runs share the REST builder, so clusters/resultsView/positions match field for field.
+        if (GetBool(args, "dryRun") || string.Equals(GetString(args, "format"), "json", StringComparison.OrdinalIgnoreCase))
+            return await RenderHostSafe(args, h => h.BuildFuzzAsync);
+
         if (SafetyGate.RequireActive(args, "Request fuzzer") is { } gateError)
             return ErrorContent(gateError);
 
@@ -1415,6 +1419,15 @@ private async Task<object> ToolFuzz(JsonElement args)
 
         return TextContent(result.Format(includeDetails: true));
     }
+
+    private Task<object> ToolFuzzPayloads(JsonElement args) =>
+        RenderHostSafe(args, h => h.BuildFuzzPayloadsAsync);
+
+    private Task<object> ToolFuzzPayloadsSave(JsonElement args) =>
+        RenderHostSafe(args, h => h.BuildFuzzPayloadsSaveAsync);
+
+    private Task<object> ToolFuzzPayloadsDelete(JsonElement args) =>
+        RenderHostSafe(args, h => h.BuildFuzzPayloadsDeleteAsync);
 
 private async Task<object> ToolConsole(JsonElement args)
     {

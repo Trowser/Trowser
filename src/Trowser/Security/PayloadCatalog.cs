@@ -117,10 +117,9 @@ public static class PayloadCatalog
             if (!File.Exists(path)) return Array.Empty<string>();
             try
             {
-                return File.ReadAllLines(path)
-                    .Select(l => l.TrimEnd('\r'))
-                    .Where(l => l.Length > 0 && !l.StartsWith('#') && !l.StartsWith("//"))
-                    .ToArray();
+                // Shared wordlist reader: only "#" / "# …" are comments, so payloads such as
+                // "//evil.com" (protocol-relative redirect) and "#\"><script>" are kept.
+                return PayloadFileFormat.Read(path).Payloads.ToArray();
             }
             catch
             {

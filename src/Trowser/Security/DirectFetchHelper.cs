@@ -208,6 +208,8 @@ public static class DirectFetchHelper
                     continue;
                 if (kv.Key.Equals("Cookie", StringComparison.OrdinalIgnoreCase))
                     continue;
+                if (RequestEditorHttp.ManagedByHttpClientHeaders.Contains(kv.Key))
+                    continue;
                 if (!msg.Headers.TryAddWithoutValidation(kv.Key,
                         CookieHeaderSanitizer.SanitizeHeaderValue(kv.Value)))
                 {

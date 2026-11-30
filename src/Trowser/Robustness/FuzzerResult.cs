@@ -76,6 +76,49 @@ public class FuzzerOptions
 
     /// <summary>Payload corpus breadth for built-in payload sets (default small — current behavior).</summary>
     public PayloadProfile PayloadProfile { get; init; } = PayloadProfile.Small;
+
+    /// <summary><c>browser</c> (default): fetch() in the page. <c>direct</c>: HttpClient, browser cookie jar merged unless <see cref="UseBrowserCookies"/> is false.</summary>
+    public string Transport { get; init; } = "browser";
+
+    /// <summary>
+    /// Send two extra requests with benign random values after the baseline to learn the normal
+    /// response shape (ffuf <c>-ac</c>). Default false for the API; the Request Editor turns it on.
+    /// </summary>
+    public bool Calibrate { get; init; }
+
+    /// <summary>A response this much slower than the slowest calibration response is a timing reason (default 2000 ms).</summary>
+    public int TimingDeltaMs { get; init; } = 2000;
+
+    /// <summary>Optional regex; a match in the response body is a <c>grep-match</c> reason (Burp grep-match).</summary>
+    public string? GrepMatch { get; init; }
+
+    /// <summary>Optional regex; group 1 (or the whole match) is stored as <see cref="FuzzRequestResult.Extract"/>.</summary>
+    public string? GrepExtract { get; init; }
+
+    /// <summary>Allow payload sets tagged <c>destructive</c> (set from safetyMode aggressive by the callers).</summary>
+    public bool AllowDestructive { get; init; }
+
+    /// <summary>
+    /// Payload set for positions without their own (auto-detected markers, bare FUZZ, autoMark).
+    /// Null = see <see cref="RequestFuzzer.DefaultSetFor"/>: same-named inline set, first inline set, <c>starter/quick-check</c>.
+    /// </summary>
+    public string? DefaultPayloadSet { get; init; }
+
+    /// <summary>More set ids merged after <see cref="DefaultPayloadSet"/>.</summary>
+    public List<string>? DefaultExtraPayloadSets { get; init; }
+
+    /// <summary>Encoding for positions added automatically. Null = <c>auto</c> with <see cref="AutoMark"/>, else <c>raw</c>.</summary>
+    public FuzzEncoding? DefaultEncoding { get; init; }
+
+    /// <summary>
+    /// Mark every query value, form value and JSON leaf value as a position (GUI "Auto §"),
+    /// named P1, P2 … with the original value as base value. Parts that already contain markers are left alone.
+    /// </summary>
+    public bool AutoMark { get; init; }
+
+    /// <summary>Library used to resolve payload set ids (defaults to <see cref="PayloadLibrary.Default"/>).</summary>
+    [System.Text.Json.Serialization.JsonIgnore]
+    public PayloadLibrary? Library { get; init; }
 }
 
 /// <summary>
@@ -95,8 +138,22 @@ public class FuzzerRequestTemplate
 /// </summary>
 public class FuzzerInjectionPoint
 {
-    /// <summary>Name of the payload set to use (references key in PayloadSets or a built-in name).</summary>
+    /// <summary>Payload set id: a key in PayloadSets, a built-in name, or a library id (<c>starter/quick-check</c>, <c>user/…</c>).</summary>
     public string PayloadSet { get; init; } = "";
+
+    /// <summary>More payload set ids merged after <see cref="PayloadSet"/> (duplicates removed).</summary>
+    public List<string>? ExtraPayloadSets { get; init; }
+
+    /// <summary>Original value of the position: used by the baseline and by inactive Sniper positions (fallback <c>test</c>).</summary>
+    public string? BaseValue { get; init; }
+
+    /// <summary><c>raw</c> (default) splices payloads as-is; <c>auto</c> escapes for the detected context.</summary>
+    public FuzzEncoding Encoding { get; init; } = FuzzEncoding.Raw;
+
+    internal IEnumerable<string> AllSetIds =>
+        ExtraPayloadSets is { Count: > 0 } extra ? new[] { PayloadSet }.Concat(extra) : [PayloadSet];
+
+    internal string ResolutionKey => string.Join("\u0001", AllSetIds);
 }
 
 /// <summary>
@@ -202,7 +259,35 @@ public class FuzzRequestResult
     /// <summary>Location header when redirect mode is manual.</summary>
     public string? Location { get; init; }
 
+    /// <summary>Method and headers actually sent (after substitution).</summary>
+    public string? InjectedMethod { get; init; }
+    public Dictionary<string, string>? InjectedHeaders { get; init; }
+
+    /// <summary>Response headers (when the transport returns them).</summary>
+    public Dictionary<string, string>? ResponseHeaders { get; init; }
+    public string? ContentType { get; init; }
+
+    /// <summary>Classifier category (<see cref="FuzzCategory"/>).</summary>
+    public string Category { get; set; } = FuzzCategory.BaselineLike;
+    public List<string> Reasons { get; set; } = new();
+    public FuzzResponseSignature? Signature { get; set; }
+    public string? ClusterId { get; set; }
+
+    /// <summary>Value captured by <see cref="FuzzerOptions.GrepExtract"/>.</summary>
+    public string? Extract { get; set; }
+
+    /// <summary>True unless the response looks like the baseline or an expected rejection.</summary>
+    public bool Interesting => FuzzCategory.Severity(Category) > 0;
+
     public bool Flagged => Flags != FuzzFlag.None;
+
+    /// <summary>Payload values of active positions (index ≥ 0).</summary>
+    public IEnumerable<string> ActivePayloadValues() =>
+        Payloads.Where(kv => PayloadIndices.TryGetValue(kv.Key, out var i) && i >= 0).Select(kv => kv.Value);
+
+    /// <summary>Names of active positions (index ≥ 0).</summary>
+    public IEnumerable<string> ActivePositions() =>
+        PayloadIndices.Where(kv => kv.Value >= 0).Select(kv => kv.Key);
 
     private static string FormatActivePayloads(Dictionary<string, string> payloads, Dictionary<string, int> indices)
     {
@@ -235,16 +320,37 @@ public class FuzzerResult
     public List<FuzzRequestResult> Results { get; init; } = new();
     public FuzzerOptions Options { get; init; } = new();
 
+    /// <summary>Responses grouped by category and status, most severe and rarest first.</summary>
+    public List<FuzzResponseCluster> Clusters { get; init; } = new();
+
+    /// <summary>Requests sent before fuzzing (baseline plus calibration).</summary>
+    public int CalibrationRequests { get; init; }
+    public string? CalibrationSummary { get; init; }
+
+    /// <summary>Detected position per marker (name → location label, encoding, base value).</summary>
+    public List<FuzzPositionInfo> Positions { get; init; } = new();
+
+    /// <summary>Notes such as payload sets with duplicates removed.</summary>
+    public List<string> Notes { get; init; } = new();
+
+    public int Interesting => Results.Count(r => r.Interesting);
+
     public string Format(bool includeDetails = true)
     {
         var lines = new List<string>();
 
         lines.Add("=== Request Fuzzer Report ===");
         lines.Add($"Time: {Timestamp:yyyy-MM-dd HH:mm:ss}");
-        lines.Add($"Duration: {DurationSeconds:F1}s | Requests: {TotalRequests} | Attack: {AttackType}");
-        lines.Add($"Completed: {Completed} | Errors: {Errors} | Flagged: {Flagged}");
+        lines.Add($"Duration: {DurationSeconds:F1}s | Requests: {TotalRequests} (+{CalibrationRequests} baseline/calibration) | Attack: {AttackType}");
+        lines.Add($"Completed: {Completed} | Errors: {Errors} | Interesting: {Interesting} | Flagged: {Flagged}");
         if (StoppedEarly)
             lines.Add($"STOPPED EARLY: {StopReason}");
+        if (CalibrationSummary != null)
+            lines.Add($"Baseline: {CalibrationSummary}");
+        if (Positions.Count > 0)
+            lines.Add("Positions: " + string.Join(", ", Positions.Select(p => $"{p.Name} ({p.Location}, {p.Encoding})")));
+        foreach (var note in Notes)
+            lines.Add($"Note: {note}");
         lines.Add("");
 
         if (StatusDistribution.Count > 0)
@@ -262,32 +368,34 @@ public class FuzzerResult
             lines.Add("");
         }
 
-        var flaggedResults = Results.Where(r => r.Flagged).ToList();
-        if (flaggedResults.Count > 0 && includeDetails)
+        if (Clusters.Count > 0)
         {
-            lines.Add($"FLAGGED RESULTS ({flaggedResults.Count}):");
-            foreach (var r in flaggedResults.Take(50))
+            lines.Add($"CLUSTERS ({Clusters.Count}):");
+            var byIndex = Results.ToDictionary(r => r.Index);
+            foreach (var c in Clusters)
             {
-                var payloadStr = string.Join(", ", r.Payloads.Select(kv => $"{kv.Key}={Truncate(FuzzText.Clean(kv.Value), 60)}"));
-                lines.Add($"  [{r.Index}] {r.Status} {r.StatusText} ({r.DurationMs}ms, {r.ResponseLength}b)");
-                lines.Add($"       Payloads: {payloadStr}");
-                foreach (var detail in r.FlagDetails)
-                    lines.Add($"       {detail}");
-                if (r.InjectedUrl != null)
-                    lines.Add($"       URL: {Truncate(FuzzText.Clean(r.InjectedUrl), 120)}");
-                if (r.InjectedBody != null)
-                    lines.Add($"       Body: {Truncate(FuzzText.Clean(r.InjectedBody), 120)}");
-                else if (r.BodySnippet != null && r.BodySnippet.Length > 0)
-                    lines.Add($"       Response: {Truncate(FuzzText.Clean(r.BodySnippet), 120)}");
-                lines.Add("");
+                lines.Add($"  [{c.Id}] {c.Label}");
+                if (c.Collapsed || !includeDetails) continue;
+                foreach (var reason in c.Reasons)
+                    lines.Add($"       {FuzzText.Clean(reason)}");
+                foreach (var idx in c.RequestIndices.Take(3))
+                {
+                    if (!byIndex.TryGetValue(idx, out var r)) continue;
+                    var payloadStr = string.Join(", ", r.Payloads
+                        .Where(kv => r.PayloadIndices.TryGetValue(kv.Key, out var i) && i >= 0)
+                        .Select(kv => $"{kv.Key}={Truncate(FuzzText.Clean(kv.Value), 60)}"));
+                    lines.Add($"       #{r.Index} {r.Status} ({r.DurationMs}ms, {r.ResponseLength}b) {payloadStr}");
+                    if (r.Extract != null)
+                        lines.Add($"          extract: {Truncate(r.Extract, 100)}");
+                }
+                if (c.Count > 3)
+                    lines.Add($"       … {c.Count - 3} more");
             }
-            if (flaggedResults.Count > 50)
-                lines.Add($"  ... and {flaggedResults.Count - 50} more flagged result(s)");
+            lines.Add("");
         }
-        else if (flaggedResults.Count == 0)
-        {
-            lines.Add("NO FLAGS — All responses appear normal.");
-        }
+
+        if (Interesting == 0 && Results.Count > 0)
+            lines.Add("NOTHING INTERESTING — all responses look like the baseline.");
 
         lines.Add("=================================");
         return string.Join(Environment.NewLine, lines);
@@ -296,6 +404,9 @@ public class FuzzerResult
     private static string Truncate(string s, int max) =>
         s.Length <= max ? s : s[..(max - 3)] + "...";
 }
+
+/// <summary>A fuzz position as detected in the template.</summary>
+public sealed record FuzzPositionInfo(string Name, string Location, string Encoding, string? BaseValue, string PayloadSet, int PayloadCount);
 
 /// <summary>
 /// Timing statistics for a fuzzer run.

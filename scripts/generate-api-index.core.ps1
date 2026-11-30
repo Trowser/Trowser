@@ -230,6 +230,9 @@ function Get-McpRestHint([string]$ToolName) {
         'browser_race_lab_profiles' { return 'GET/POST /api/race-lab/profiles' }
         'browser_identity_handoff' { return 'GET/POST /api/identity/handoff' }
         'browser_laws' { return 'GET /api/laws' }
+        'browser_fuzz_payloads' { return 'GET /api/fuzz/payloads' }
+        'browser_fuzz_payloads_save' { return 'POST /api/fuzz/payloads/save' }
+        'browser_fuzz_payloads_delete' { return 'POST /api/fuzz/payloads/delete' }
     }
 
     if ($ToolName -notmatch '^browser_(.+)$') { return '' }

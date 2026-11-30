@@ -208,6 +208,7 @@ Use when playbooks are insufficient, you need full control, or you are **drillin
 - [ ] **BAC — REST Scaffold:** `rest-scaffold` for unauthenticated REST API exposure
 - [ ] **BAC — Path Filter Bypass:** `path-filter-bypass` for NUL-byte/encoding bypasses (verify findings manually — see gotchas)
 - [ ] **Injection:** SQLi, XSS (stored + reflected + DOM), SSTI, LDAP, CRLF, path traversal
+- [ ] **Request fuzzing:** replay a captured API call with `POST /api/fuzz` — `dryRun` first, then `starter/quick-check` (see **Fuzzing** below)
 - [ ] **CSRF:** Test all state-changing operations with missing/invalid/cross-session tokens
 - [ ] **Business logic:** price tampering, negative quantities, mass assignment, pagination abuse
 - [ ] *(Session and auth depth — Phase 5 checklist and section below)*
@@ -505,7 +506,7 @@ These APIs are the most powerful tools for BOLA/IDOR discovery. They require two
 2. `authz/diff` — compare what each identity sees (add `leakTokens` array to detect sensitive data exposure)
 3. `authz/boundary` — test unauthorized resource access (add `peer` parameter for cross-session testing)
 4. `authz/probe` — map full endpoint access per identity
-5. `authz/fuzz` — fuzz parameters on accessible endpoints
+5. `authz/fuzz` — quick crash-style fuzz on authz-mapped endpoints (see **Fuzzing** for full `POST /api/fuzz` when you have a captured request template)
 
 ### Broken Access Control — New BAC APIs
 
@@ -759,7 +760,24 @@ Omitting `Submit=Submit` often yields a silent false negative (identical empty f
 6. Refs stale after navigation — re-`/api/state` before form fills
 
 ### Fuzzing
-Use `POST /api/fuzz` with `§PAYLOAD§` markers and built-in payload sets: `xss-basic`, `sqli-basic`, `ssti`, `path-traversal`, `auth-bypass`, `json-breaking`, `header-injection`, `xxe`, `ssrf`, and more. Prefer `sniper` attack type — `pitchfork` with large payload sets can hang.
+
+**When to use it.** Playbooks and scanners (`sqli-scan`, `trace-input`, `ssti-scan`, …) are page- or scaffold-driven. Use **`POST /api/fuzz`** when you already have an exact wire request (from the network log, Endpoint Probe, or `/api/fetch`) and want Intruder-style variation on one or more parameters — status codes, error bodies, reflection, timing, redirects. It complements scanners; it does not replace them for first-pass XSS/SQLi coverage on a URL you never captured.
+
+**Default agent workflow** (works on any target; field details are in the API reference):
+
+1. **Capture the request** — method, URL, headers, body/JSON as sent on the wire. Preserve sibling query keys, CSRF tokens, and `Submit`-style form fields (same rules as injection scans).
+2. **`dryRun: true`** — no safety gate, no traffic. Read `totalRequests`, `calibrationRequests`, `positions`, `notes`, and `firstRequest`. Fix missing markers, wrong set ids, or runaway counts *before* going live.
+3. **Mark positions** — wrap values with `§NAME§` or `{{NAME}}` (prefer `{{}}` in PowerShell shells that mangle `§`), or use **`autoMark: true`** to tag query values, form values, and JSON leaf values (`P1`, `P2`, … with original `baseValue`). Bare `FUZZ` / `FUZZ2` are valid; unset positions default to **`starter/quick-check`** (listed in `notes`).
+4. **Choose payloads** — start with **`starter/quick-check`** or a focused starter (`starter/sqli-detect`, `starter/xss-detect`, `starter/ssti-detect`, …). Use built-ins (`sqli-basic`, `xss-basic`, …) or `payloadProfile: big` only for deliberate deep dives. List or save sets with `GET /api/fuzz/payloads` and `POST /api/fuzz/payloads/save` (content only — safe in `--safe` mode). Inline payloads belong in top-level **`payloadSets`** keyed by marker name; **`injectionPoints.X.payloadSet: ["a","b"]` merges library ids**, not raw strings.
+5. **Run conservatively** — `"safetyMode": "active"`, **`attackType": "sniper"`**, **`calibrate": true`**, **`resultsView": "interesting"`**, modest **`maxConcurrency`** (1 when timing matters). Count requests: sniper ≈ (payloads × positions) + baseline + calibration; **`cluster-bomb` with `autoMark` on multiple params is a Cartesian product** (hundreds or thousands of requests — dry-run math is mandatory). Set **`availabilitySafeDefaults": true`** on shared or fragile targets. Destructive lines in built-ins (e.g. `DROP TABLE` in `sqli-basic`) are **skipped below `aggressive`** — read `notes`.
+6. **Session and transport** — default **`transport": "browser"`** sends real cookies and CSRF context only when the tab is on the **same origin** as the request. Cross-origin templates while the browser is elsewhere produce **`retest`** clusters (client failure), not server truth — navigate first or use **`transport": "direct"`** with **`useBrowserCookies": true`** when you need the jar without CORS. For open-redirect probes use **`redirect": "manual"`**.
+7. **Triage** — read **`clusters`** first (collapsed baseline-like noise). Investigate `server-error`, `error-pattern`, `reflected-unescaped`, `open-redirect`, `timing`, and non-collapsed `status-change` / `length-change`. Confirm interesting rows manually; follow with targeted scanners or `verify` if you need a proof artifact.
+
+**Request Editor (GUI).** **More options → Request Editor → Fuzz** is the same engine: template editor, **Auto §**, payload library picker, attack type with live request count (confirm above ~1000), cluster view, **Open folder** for `%APPDATA%\Trowser\Payloads\`. Endpoint Probe **→ Fuzz** seeds a template from captured traffic.
+
+**`POST /api/authz/fuzz`** is a separate, simpler route: `{param}` templates over authz-mapped endpoints with crash-style detection — no payload library or clusters. Use it in the authz flow after `authz/probe`; use **`/api/fuzz`** for full template control and classification.
+
+**Stopping and concurrency.** A live fuzz **blocks the API gate** until it finishes or you call **`POST /api/abort`**. Do not start a second long fuzz in parallel. Large built-in sets with **`pitchfork`** or **`cluster-bomb`** can run many minutes — prefer sniper + starter sets, cap with **`maxRequests`**, or abort early.
 
 ### CSRF Validation
 The scanner only detects endpoints with explicit CSRF tokens. For apps without tokens (e.g., cookie-only auth), test manually: send state-changing requests without any CSRF token via `/api/fetch`. Also test GET-based state changes.
@@ -985,8 +1003,14 @@ Bodies are **off by default** (`body: null`, `bodyLen` only). For IDOR / content
 - `load-test`: server-side, no browser cookies by default (use `useBrowserCookies:true`). Best for quick concurrency checks.
 - `fetch/batch`: browser-context, includes cookies and session. Best for authenticated concurrent testing.
 
-### `/api/fuzz` — Can Hang
-Large payload sets with `pitchfork` attack type can run 4+ minutes without progress. Use `/api/abort` to recover. Prefer `/api/fetch/batch` for controlled parallel testing.
+### `/api/fuzz` — Request count, transport, and hangs
+Always **`dryRun: true`** before the first live run — especially with **`autoMark`** and anything other than **`sniper`**. **`cluster-bomb` + multiple auto-marked positions** multiplies payload counts (e.g. two query params × 31 starter payloads × 31 ≈ 900+ requests, plus calibration). The API does not refuse oversized runs; you must cap them.
+
+Default **`transport": "browser"`** fails cross-origin when the active tab is not on the target host — results cluster as **`retest`**, easy to misread as server errors. Navigate to the origin or use **`transport": "direct"`**.
+
+Large built-ins with **`pitchfork`** / **`cluster-bomb`** can run many minutes and block other API calls. Use **`/api/abort`**, prefer **`starter/*`** + sniper, or **`availabilitySafeDefaults": true`**. For deliberate concurrency without payload iteration, **`/api/fetch/batch`** may be clearer.
+
+**`injectionPoints.<name>.payloadSet` as an array** means merge **library ids** (`["starter/sqli-detect","starter/boundaries"]`), not inline payload strings — put inline lists in **`payloadSets`** and reference them by marker name. See **Fuzzing** above and the API reference for markers, encoding (`raw` vs `auto`), and payload library routes.
 
 ### `/api/security/discover` — SPA shells and SSO login gates
 Unknown paths are compared to one invalid-path probe. **`spaMode` defaults to `true`:** HTML responses with the same status, title, and similar body length as that probe are excluded, and `baselineNote` says how many. Set `spaMode: false` to keep them; the note then warns that they match the baseline. API-shaped bodies (`json`, `xml`, `text/plain`) stay in `discovered`. When several of those are byte-identical to the probe, `baselineNote` says so — compare bodies before treating them as separate endpoints. A site that returns **404** for unknown paths has no baseline, so real pages are unchanged.
@@ -1024,7 +1048,7 @@ Do **not** pull JS bundles or source maps through execute-js `fetch()` — WebVi
 ### Hidden injection surfaces (do not stop at observed params)
 Captured traffic often uses one query key while the sink also accepts siblings. Before declaring “no SQLi/SSTI”:
 
-- Fuzz sibling query names: `query`, `q`, `search`, `id`, `count`, `filter`, `term`, `keyword`, `dummy`, `maptitle`
+- Fuzz sibling query names (`/api/fuzz` with manual markers or `autoMark` on a cloned URL): `query`, `q`, `search`, `id`, `count`, `filter`, `term`, `keyword`, `dummy`, `maptitle`
 - Probe a small header set when relevant: `x-product-name`, `X-Forwarded-For`, `X-Forwarded-Host`, `X-Original-URL`
 - For SSTI, try a **Content-Type matrix** (`text/plain`, `application/json`, `application/x-www-form-urlencoded`) — JSON-only traffic frequently misses engines that evaluate plain text
 - Auto-scan now mutates common sibling query names; still run **one** targeted `sqli-scan` / `trace-input` / `ssti-scan` per high-value endpoint before closing

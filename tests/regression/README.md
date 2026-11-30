@@ -65,6 +65,7 @@ Fixture host: `https://trowser-regression.test` (never contacts a real network w
 | `11-multipart-upload` | Local HttpListener: `SetFileInput` + `fetch(FormData)` and form POST deliver non-empty file bytes (WebView2 multipart stream preservation) |
 | `17-sse-stream` | Mocked `EventSource` + `RunSseAuditAsync` on fixture `text/event-stream` body |
 | `17-sse-fetch-open-stream` | Local HttpListener: `fetch()` + `ReadableStream` on a chunked live SSE; capture while `state: open`, then `AbortController` + listener shutdown |
+| `18-request-fuzzer` | `RunFuzzerTest` with `starter/quick-check` on a bare `FUZZ` query value (auto encoding, calibration): quote payloads form one 5xx cluster, the rest collapse as baseline-like; raw inline set unchanged; `SaveFuzzPayloads` / `FuzzPayloads` / `DeleteFuzzPayloads` round-trip |
 
 ### Security static oracles (Tier 1)
 

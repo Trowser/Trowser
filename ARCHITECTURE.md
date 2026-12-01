@@ -44,7 +44,7 @@ All WebView2 access has to happen on the UI thread. `AutomationContext.RunJs` / 
 | `src/Trowser/Recording/` | Records GUI interaction into `.csx` |
 | `src/Trowser/SessionLog/` | Journal, session log, HTML reports |
 | `src/Trowser/Help/` | F1 Help: topic tagging, the Help viewer, and the topics (`topics/*.md`) |
-| `src/Trowser/Peers/` | Multi-instance testing (second identity, mirroring, BOLA) |
+| `src/Trowser/Peers/` | Multi-instance testing (second identity, mirroring, BOLA, peer canaries) |
 | `src/Trowser/Accessibility/`, `Performance/`, `HtmlValidation/`, `LinkChecking/`, `Seo/`, `Compatibility/`, `Consistency/`, `ThirdParty/`, `MixedContent/`, `XssAudit/` | One audit each, usually a checker plus a result type |
 | `src/Trowser/Robustness/`, `ResourceUsage/`, `RaceLab/`, `EndpointProbe/` | Monkey testing, fault injection, resource probes, race testing |
 | `src/Trowser/Resources/` | Embedded JS libraries (axe, gremlins, html-validate, …), Quicktests, system prompts, help pages |

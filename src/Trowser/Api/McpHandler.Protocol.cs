@@ -337,6 +337,7 @@ public partial class McpHandler
                 "browser_peer_navigate" => await ToolPeerNavigate(arguments),
                 "browser_peer_screenshot" => await ToolPeerScreenshot(arguments),
                 "browser_peer_unregister" => ToolPeerUnregister(arguments),
+                "browser_peer_canary" => await ToolPeerCanary(arguments),
                 "browser_race_lab_profiles" => await ToolRaceLabProfiles(arguments),
                 "browser_race_lab_synchronize" => await ToolRaceLabSynchronize(arguments),
                 "browser_race_lab_baseline" => await ToolRaceLabBaseline(arguments),

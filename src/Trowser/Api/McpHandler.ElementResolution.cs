@@ -1815,6 +1815,9 @@ public partial class McpHandler
     private Task<object> ToolAuthzShadow(JsonElement args) =>
         RenderHostSafe(args, h => h.BuildAuthzShadowAsync);
 
+    private Task<object> ToolPeerCanary(JsonElement args) =>
+        RenderHostSafe(args, h => h.BuildPeerCanaryAsync);
+
     private Task<object> ToolAuthzCoverage(JsonElement args) =>
         RenderHostSafe(args, h => h.BuildAuthzCoverageAsync);
 

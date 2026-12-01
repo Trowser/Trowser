@@ -5301,6 +5301,45 @@ Take a screenshot of a peer's current page.
 | `format` | No | `jpeg` (default) or `png` |
 | `quality` | No | JPEG quality 1–100 (default 60) |
 
+### POST /api/peer/canary
+**Peer canaries — passive cross-identity leak detection.** A canary is a value that belongs to one peer session: a generated token the tester plants in data only that peer should see (a note title, a comment, a display name), or a value the tester supplies, such as the peer user's email. This instance searches every captured response body, event stream (as it grows), and **received** WebSocket text frame for the canaries. A hit is a **sighting**: the peer's data reached this identity, through whatever endpoint carried it — search, feeds, notifications, exports, or socket broadcasts that Live Authz Shadow never replays.
+
+Sends no requests, so it is allowed in `--safe`. Gate-free like the other peer routes. Registered canaries and the watch on/off flag persist in `%APPDATA%\Trowser\peer-canaries.json` until you remove them; sightings stay in memory. The `peer` name is the owner label; it is normally a registered peer but does not have to be.
+
+| Field | Default | Description |
+|-------|---------|-------------|
+| `action` | `status` | `status` \| `add` \| `remove` \| `sightings` \| `clear` (drop sightings, keep canaries) \| `enable` \| `disable` |
+| `peer` | — | `add`/`remove`: **required**, the session that owns the canary. `sightings`: optional filter |
+| `value` | generated | `add`: the canary value. Omitted (and no `values`) generates `trwc` + 8 lowercase letters/digits. `remove`: one value; omitted removes every canary of `peer` |
+| `values` | — | `add`: several values for the same peer |
+| `sinceId` | — | `sightings`: only sightings with a greater `id` |
+
+Adding a canary turns the watch on. `disable` stops matching for all peers and keeps the canaries. A value must be 6–200 characters, and one value can belong to only one peer (case-insensitive); adding it again for the same peer returns the existing canary.
+
+**Matching:** case-insensitive substring, in the raw text and again after JSON `\uXXXX` unescaping, HTML-entity decoding, and URL decoding. There is no word-boundary check. A response this session caused by sending the canary itself (for example, searching for it) is still reported. Requests Trowser generated (scanner traffic) are not searched. Frames this session sends are not searched.
+
+**Sightings** are one per place: `peer`, `canary`, `source` (`http`, `sse`, `websocket`), `method` (`WS` for frames), `host`, `url` (first seen), `urlTemplate`, `status` (0 for frames), `snippet` (about 40 characters around the first match — page content), `occurrences` (distinct responses or frames), `firstSeen`, `lastSeen`. The same response scanned again after its body grows is not counted twice.
+
+Each new sighting is also:
+- stored in the Live Authz Shadow log (`POST /api/authz/shadow` `mode: "results"`) as `ConfirmedLeak`, confidence `high`, with `peer` set to the canary owner, the method and template of the response where it was seen, and `ownerStatus` set to that response's status. Live Authz Shadow does not have to be enabled. Coverage treats it like an owner token leak.
+- raised as a High Shadow finding (`audit: "authz"`), titled `Peer canary seen: {method} {urlTemplate}`.
+
+**Status fields:** `enabled`, `canaries[]` (`peer`, `value`, `generated`, `addedAt`, `sightings`), `canaryCount`, `sightingCount`, `responsesScanned`, `framesScanned`.
+
+**Example:**
+```json
+POST /api/peer/canary
+{ "action": "add", "peer": "bob" }
+// → { "added": [{ "peer": "bob", "value": "trwc4k7q2mxb", "generated": true }], "status": { … } }
+// Paste trwc4k7q2mxb into a private note in bob's window, then browse as yourself.
+POST /api/peer/canary
+{ "action": "sightings", "peer": "bob" }
+```
+
+GUI: **Peer sessions → Canaries…** on a peer's row.
+
+**MCP:** `browser_peer_canary`.
+
 ### GET /api/info (updated)
 Now also returns `sessionName` — the named session this instance is using (from `--session`).
 
@@ -5426,6 +5465,7 @@ The model is stored under `%LocalAppData%\Trowser\AccessModels\{host}.json`. `PO
 
 **Result fields:** `id`, `timestamp`, `host`, `method`, `url`, `urlTemplate` (numeric ids, GUIDs, and long hex object ids become `{id}`; email path segments become `{email}`; identity query names such as `orderId` are kept as `orderId={id}`; other query keys are dropped), `peer`, `verdict`, `confidence`, `reason`, `expectedOutcome`, `needsClassification`, `ownerStatus`, `peerStatus`, `ownerBodyLength`, `peerBodyLength`, `peerFinalUrl`, `peerError`, `ownerTokenCount`, `peerAuthApplied` (`cookie` \| `bearer` \| `both` \| `none`), `ownerBodyMissing`, `htmlShell`, `duplicateHtmlShell`, `peerMutated`.
 
+Peer canary sightings ([`POST /api/peer/canary`](#post-apipeercanary)) are stored in this log too, as `ConfirmedLeak` rows. In those rows `peer` is the canary owner, not a replaying peer, and there is no peer response (`peerStatus` 0).
 Replay strips the owner's `Cookie` and `Authorization`. The peer browser sends its own `Accept-Encoding`; the body is decompressed before compare. When that call carried an auth header, the shadow puts the **peer's** current header back, taken from the peer's own later requests, from a JWT cookie such as `token`, and from the peer's `sessionStorage` / `localStorage`. `peerAuthApplied: none` means that credential was not applied. A 401/403/404 on a read in that case is `Inconclusive`, not `ProperlyDenied`. A 200 with the same body, when the owner request itself carried a cookie or `Authorization`, is `ConfirmedLeak`: the peer had no session and received the owner's body. An HTML document, and a request the owner made with no credential, can still recommend public. The same authenticator is applied by `POST /api/peer/fetch` when the caller does not already send an auth header. `fetch()` run through `execute-js` is not browser traffic, so the shadow does not replay it.
 
 Resource type `Other` is not a reason to skip an API call. Scripts, stylesheets, fonts, and decorative images are still skipped (`skippedResourceType`). A 2xx `/contacts` labeled `Other` is replayed.

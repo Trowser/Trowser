@@ -451,6 +451,7 @@ public partial class MainWindow
 
         var dlg = new PeerSessionsDialog(_peerSessionManager, this);
         _peerSessionsDialog = dlg;
+        dlg.CanaryWatch = _automationContext.PeerCanaryWatch;
         WireMirrorCallbacks(dlg);
         dlg.SetMirrorActive(_mirrorController?.IsActive == true);
 

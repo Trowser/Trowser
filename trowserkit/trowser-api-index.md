@@ -3,7 +3,7 @@
 Quick-scan table of contents for all Trowser REST endpoints and MCP tools.
 No arguments — just method, path, and one-line purpose.
 
-> **Auto-generated** from `TrowserApiServer*.cs` and `McpHandler.ToolDefinitions.cs` on 2026-11-29.
+> **Auto-generated** from `TrowserApiServer*.cs` and `McpHandler.ToolDefinitions.cs` on 2026-11-30.
 > Do not edit by hand — run `scripts/generate-api-index.ps1` after API changes.
 > Full details: [trowser-api-reference.md](trowser-api-reference.md) · Doc map: [DOCUMENTATION.md](../DOCUMENTATION.md)
 
@@ -427,6 +427,7 @@ No arguments — just method, path, and one-line purpose.
 | Method | Endpoint | Purpose |
 |--------|----------|---------|
 | DELETE | `/api/peer/{name}` | Remove a registered peer Trowser instance |
+| POST | `/api/peer/canary` | **Peer canaries — passive cross-identity leak detection.** A canary is a value that belongs to one peer session: a gener… |
 | POST | `/api/peer/fetch` | **The workhorse for cross-identity testing.** Send an HTTP request through a peer's browser session — the request uses t… |
 | POST | `/api/peer/identity/apply` | POST /api/peer/identity/apply — peer identity apply |
 | POST | `/api/peer/navigate` | Navigate a peer to a URL (calls `POST /api/navigate` on the peer). |
@@ -697,6 +698,7 @@ No arguments — just method, path, and one-line purpose.
 | `browser_page_text` | GET /api/page-text | Get all visible text on the page (document.body.innerText). Useful for searching or verifying page content. |
 | `browser_page_text_all` | GET /api/page-text/all | Get all text on the page including hidden/off-screen content (every text node; one line per non-empty segment). |
 | `browser_page_text_screen_reader` | GET /api/page-text/screen-reader | Get screen-reader-oriented strings: alt, aria-label, resolved aria-labelledby and aria-describedby, title, |
+| `browser_peer_canary` | POST /api/peer/canary | Peer canaries: passive cross-identity leak detection. A canary is a value owned by a peer session — a generated |
 | `browser_peer_fetch` | POST /api/peer/fetch | Send an HTTP request through a peer Trowser instance's browser session. |
 | `browser_peer_navigate` | POST /api/peer/navigate | Navigate a peer Trowser instance to a URL. |
 | `browser_peer_register` | POST /api/peer/register | Register a peer Trowser instance for cross-instance security testing (N-body authz). |

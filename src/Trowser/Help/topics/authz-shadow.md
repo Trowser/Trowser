@@ -16,6 +16,8 @@ Access-control bugs are found by asking, for every request: *would another user 
 3. Each row is one endpoint. Classify results under **Needs classification** (**Apply**).
 4. **Export** / **Import** keep classifications for later; **Clear results** drops them.
 
+[Peer canaries](#peer-canaries) sightings also appear here as confirmed leaks, with the response where the canary was seen.
+
 ### Tips
 
 Results are leads needing your judgment — a lot of requests should be the same for differernt users.

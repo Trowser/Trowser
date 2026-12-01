@@ -277,6 +277,18 @@ public class LiveAuthzShadow
         StoreResult(result, result.PeerError != null, generation);
     }
 
+    /// <summary>
+    /// Store a peer canary sighting (<see cref="Trowser.Peers.PeerCanaryWatch"/>) in the same verdict list.
+    /// Recorded whether or not replay is enabled; the canary watch has its own switch.
+    /// </summary>
+    public void RecordCanarySighting(LiveAuthzShadowResult result)
+    {
+        result.NeedsClassification = FindSessionClassification(result.Host, result.Method, result.UrlTemplate) == null;
+        int generation;
+        lock (_lock) generation = _generation;
+        StoreResult(result, false, generation);
+    }
+
     private void NoteOpenSockets()
     {
         try

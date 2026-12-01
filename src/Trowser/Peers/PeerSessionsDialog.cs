@@ -29,6 +29,22 @@ public class PeerSessionsDialog : Window
 
     public Func<Task>? TestBolaRequested { get; set; }
 
+    private PeerCanaryWatch? _canaryWatch;
+
+    /// <summary>Peer canaries of this session. The Canaries button is hidden when null.</summary>
+    public PeerCanaryWatch? CanaryWatch
+    {
+        get => _canaryWatch;
+        set
+        {
+            if (ReferenceEquals(_canaryWatch, value)) return;
+            DetachCanaryWatchHandlers();
+            _canaryWatch = value;
+            AttachCanaryWatchHandlers();
+            RefreshAllCanaryButtons();
+        }
+    }
+
     /// <summary>
     /// Called with <c>true</c> to enable Mirror Mode, <c>false</c> to disable.
     /// Returns whether the requested state was applied.
@@ -175,7 +191,11 @@ public class PeerSessionsDialog : Window
         root.Children.Add(bottom);
         Content = root;
 
-        Closing += (_, _) => SyncAllRows();
+        Closing += (_, _) =>
+        {
+            SyncAllRows();
+            DetachCanaryWatchHandlers();
+        };
 
         Loaded += async (_, _) =>
         {
@@ -217,6 +237,7 @@ public class PeerSessionsDialog : Window
             _helpText.Text =
                 "Manage additional Trowser instances for cross-user testing. Launch peers, log in as different " +
                 "users, then use Live Authz Shadow to compare authorization while using the site. " +
+                "Canaries… lists values that belong to a peer; if one shows up in this session's traffic, that user's data leaked to you. " +
                 "Mirror Mode replays GUI actions from this window to all alive peers (cookies and URLs stay independent).";
         }
     }
@@ -354,7 +375,20 @@ public class PeerSessionsDialog : Window
             UpdateBolaSummary();
         };
 
+        Button? canaryBtn = null;
         var btnPanel = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right };
+        if (CanaryWatch != null)
+        {
+            canaryBtn = CreateButton("Canaries…", AccentBlue);
+            canaryBtn.ToolTip = "Values that belong to this peer. Seeing one in this session's traffic means its data leaked to you.";
+            canaryBtn.Click += (_, _) =>
+            {
+                SyncRowToConfig(state, nameBox, portBox, sessionBox, apiKeyBox, useForTests);
+                OpenCanaryDialog(state.Config.Name);
+            };
+            RefreshCanaryButton(canaryBtn, state.Config.Name);
+            btnPanel.Children.Add(canaryBtn);
+        }
         btnPanel.Children.Add(launchBtn);
         btnPanel.Children.Add(stopBtn);
         btnPanel.Children.Add(removeBtn);
@@ -381,7 +415,72 @@ public class PeerSessionsDialog : Window
         border.Child = grid;
         _peerList.Children.Add(border);
 
-        _rows.Add(new PeerRowUi(state, nameBox, portBox, sessionBox, apiKeyBox, useForTests, statusDot, statusText, mirrorBadge));
+        _rows.Add(new PeerRowUi(state, nameBox, portBox, sessionBox, apiKeyBox, useForTests, statusDot, statusText, mirrorBadge, canaryBtn));
+    }
+
+    private readonly Dictionary<string, PeerCanaryDialog> _canaryDialogs = new(StringComparer.OrdinalIgnoreCase);
+
+    private void AttachCanaryWatchHandlers()
+    {
+        if (_canaryWatch == null) return;
+        _canaryWatch.SightingAdded += OnCanaryWatchActivity;
+        _canaryWatch.CanariesChanged += OnCanaryWatchListChanged;
+    }
+
+    private void DetachCanaryWatchHandlers()
+    {
+        if (_canaryWatch == null) return;
+        _canaryWatch.SightingAdded -= OnCanaryWatchActivity;
+        _canaryWatch.CanariesChanged -= OnCanaryWatchListChanged;
+    }
+
+    private void OnCanaryWatchActivity(PeerCanarySighting _) => OnCanaryWatchActivity();
+
+    private void OnCanaryWatchActivity()
+    {
+        if (!Dispatcher.CheckAccess())
+        {
+            Dispatcher.InvokeAsync(RefreshAllCanaryButtons);
+            return;
+        }
+        RefreshAllCanaryButtons();
+    }
+
+    private void OnCanaryWatchListChanged() => OnCanaryWatchActivity();
+
+    private void RefreshAllCanaryButtons()
+    {
+        if (CanaryWatch == null) return;
+        foreach (var row in _rows)
+            RefreshCanaryButton(row.CanaryButton, row.State.Config.Name);
+    }
+
+    private void RefreshCanaryButton(Button? btn, string peerName)
+    {
+        if (btn == null) return;
+        var n = CanaryWatch?.GetSightings(peer: peerName).Count ?? 0;
+        btn.Content = n > 0 ? $"Canaries ({n})\u2026" : "Canaries\u2026";
+    }
+
+    private void OpenCanaryDialog(string peerName)
+    {
+        if (CanaryWatch == null) return;
+        if (string.IsNullOrWhiteSpace(peerName))
+        {
+            MessageBox.Show("Give the peer a name first.", "Canaries", MessageBoxButton.OK, MessageBoxImage.Information);
+            return;
+        }
+
+        if (_canaryDialogs.TryGetValue(peerName, out var open))
+        {
+            open.Activate();
+            return;
+        }
+
+        var dlg = new PeerCanaryDialog(CanaryWatch, peerName, Owner ?? this);
+        _canaryDialogs[peerName] = dlg;
+        dlg.Closed += (_, _) => _canaryDialogs.Remove(peerName);
+        dlg.Show();
     }
 
     private static void AddLabeled(Grid grid, int row, int col, string label, Control control)
@@ -687,7 +786,8 @@ public class PeerSessionsDialog : Window
         CheckBox useForTests,
         Ellipse statusDot,
         TextBlock statusText,
-        TextBlock mirrorBadge)
+        TextBlock mirrorBadge,
+        Button? canaryButton)
     {
         public PeerSessionState State { get; } = state;
         public TextBox NameBox { get; } = nameBox;
@@ -698,5 +798,6 @@ public class PeerSessionsDialog : Window
         public Ellipse StatusDot { get; } = statusDot;
         public TextBlock StatusText { get; } = statusText;
         public TextBlock MirrorBadge { get; } = mirrorBadge;
+        public Button? CanaryButton { get; } = canaryButton;
     }
 }

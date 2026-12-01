@@ -2249,6 +2249,10 @@ public partial class TrowserApiServer
                 await HandlePostPeerScreenshot(request, response);
                 break;
 
+            case "/api/peer/canary" when method == "POST":
+                await HandlePostPeerCanary(request, response);
+                break;
+
             // ── Attack Chain Engine ──
             case "/api/security/chain-analyze" when method == "POST":
                 await HandlePostSecurityChainAnalyze(request, response);

@@ -9323,3 +9323,18 @@ paths:
       responses:
         "200":
           description: Success
+
+
+  /api/peer/canary:
+    post:
+      operationId: post_peer_canary
+      tags: [Peer Management]
+      summary: "**Peer canaries — passive cross-identity leak detection.** A canary is a value that belongs to one peer session: a gener…"
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+      responses:
+        "200":
+          description: Success

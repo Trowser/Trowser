@@ -3897,6 +3897,24 @@ public partial class McpHandler
             Schema(("name", SStr("Name of the peer to unregister"))),
             required: ["name"]),
 
+        Tool("browser_peer_canary",
+            "Peer canaries: passive cross-identity leak detection. A canary is a value owned by a peer session — a generated " +
+            "token (trwc + 8 characters) that the tester plants in data only that peer should see, or a value the tester supplies " +
+            "such as the peer user's email. This session then searches every response body, event stream, and received WebSocket " +
+            "frame for it, case-insensitively and after JSON, HTML-entity, and URL decoding. A hit is a sighting: the peer's data " +
+            "reached this identity. Sightings are also stored in the Live Authz Shadow log as ConfirmedLeak and raised as a Shadow " +
+            "finding. Sends no requests. Adding a canary turns the watch on. Values must be 6-200 characters. " +
+            "action: status (default) | add (peer, value or values; omit both to generate one) | remove (peer, optional value) | " +
+            "sightings (optional peer, sinceId) | clear (drop sightings) | enable | disable. REST: POST /api/peer/canary.",
+            Schema(
+                ("action", SStr("status (default) | add | remove | sightings | clear | enable | disable")),
+                ("peer", SStr("add/remove: the peer that owns the canary. sightings: optional filter")),
+                ("value", SStr("add: the canary value; omit to generate one. remove: one value; omit to remove all of the peer's canaries")),
+                ("values", SArr("add: several canary values for the same peer")),
+                ("sinceId", SInt("sightings: only sightings with id greater than this"))
+            ),
+            required: []),
+
         // AuthZ tools
         Tool("browser_authz_probe",
             "Batch authorization boundary scanner. Tests whether the current session has access to a list of endpoints. Returns structured results with auto-classification (allowed/denied/error). Useful for mapping access control boundaries.",

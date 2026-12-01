@@ -873,6 +873,8 @@ Cross-identity testing uses additional Trowser instances (peers) on localhost. I
 | `AuthzDiff` | `(string[] peers, object[] endpoints, bool includeBodyOnMismatch = true, bool ensureOrigin = false)` | `Task<List<AuthzComparisonResult>>` | Compare driver session vs each peer. Endpoints may be URL strings or `{ url, method?, headers?, body? }`. Verdicts include `BOLA_SUSPECTED`, `FILTERED_RESPONSE`, `PROPERLY_DENIED`. |
 | `LaunchPeer` | `(string name, int? port = null, string? apiKey = null, string? sessionName = null)` | `Task` | Launch a peer Trowser process (**GUI only**). |
 | `GetPeerNamesForTests` | `()` | `IReadOnlyList<string>` | Alive peer names marked "Use for tests" in Peer sessions dialog. |
+| `AddPeerCanary` | `(string peer, string? value = null)` | `string` | Register a canary owned by `peer` and start watching this session's traffic for it. Omit `value` to generate one (`trwc` + 8 characters). Returns the value. |
+| `GetPeerCanarySightings` | `(string? peer = null)` | `List<PeerCanarySighting>` | Places where a peer canary reached this session: `Peer`, `Canary`, `Source` (`http`, `sse`, `websocket`), `Method`, `Url`, `UrlTemplate`, `Status`, `Snippet`, `Occurrences`. `PeerCanaryWatch` has the full API (`Remove`, `ClearSightings`, `Enabled`). |
 
 ```csharp
 // Quicktest: Resources/Quicktests/Security/BolaAcrossSessions.csx
@@ -888,6 +890,15 @@ foreach (var r in results)
 ```
 
 GUI workflow: **Script Console → Endpoints → Peer →** on a captured request, launch peers, log in, **Test BOLA**. Results appear in the script console with verdict colors.
+
+```csharp
+// Peer canaries: paste the generated value into a note in peer1's window, then browse as yourself.
+var canary = AddPeerCanary("peer1");
+AddPeerCanary("peer1", "peer1.user@example.com");
+// ... browse ...
+foreach (var s in GetPeerCanarySightings("peer1"))
+    Log($"{s.Canary} seen in {s.Method} {s.UrlTemplate} ({s.Source})", "#F44747");
+```
 
 ---
 

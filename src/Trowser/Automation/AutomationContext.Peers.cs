@@ -13,6 +13,22 @@ public partial class AutomationContext
     /// <summary>GUI peer session manager (null in headless/CLI).</summary>
     public PeerSessionManager? PeerSessionManager { get; set; }
 
+    private PeerCanaryWatch? _peerCanaryWatch;
+
+    /// <summary>Passive cross-identity leak detector: peer canaries searched for in this session's traffic.</summary>
+    public PeerCanaryWatch PeerCanaryWatch =>
+        LazyInitializer.EnsureInitialized(ref _peerCanaryWatch, () => new PeerCanaryWatch(this));
+
+    /// <summary>
+    /// Register a canary owned by <paramref name="peer"/> and start watching this session's traffic for it.
+    /// Omit <paramref name="value"/> to generate one. Returns the canary value.
+    /// </summary>
+    public string AddPeerCanary(string peer, string? value = null) => PeerCanaryWatch.Add(peer, value).Value;
+
+    /// <summary>Places where a peer canary reached this session, optionally for one peer.</summary>
+    public List<PeerCanarySighting> GetPeerCanarySightings(string? peer = null) =>
+        PeerCanaryWatch.GetSightings(peer: peer);
+
     /// <summary>Register a peer Trowser instance on localhost.</summary>
     public void RegisterPeer(string name, string baseUrl, string? apiKey = null)
     {

@@ -205,11 +205,27 @@ public partial class MainWindow
             _securityShadow.OnNetworkEntry(entry, pageUrl);
             _lawService.OnNetworkEntry(entry, pageUrl);
             _liveAuthzShadow?.OnNetworkEntry(entry, pageUrl);
+            _automationContext?.PeerCanaryWatch.OnNetworkEntry(entry);
             _callbackDetector.OnNetworkEntry(entry);
             if (entry.IsEventStream && !string.IsNullOrEmpty(entry.ResponseBody))
                 tab.Sse.OnNetworkEntryBodyUpdated(tab, entry.Id);
         };
         tab.Network.EntryBodyUpdated += id => tab.Sse.OnNetworkEntryBodyUpdated(tab, id);
+        // Late bodies and growing event streams are searched for peer canaries again.
+        tab.Network.EntryBodyUpdated += id =>
+        {
+            var canaryWatch = _automationContext?.PeerCanaryWatch;
+            if (canaryWatch is { Enabled: true } && tab.Network.TryGetEntry(id, out var updated) && updated != null)
+                canaryWatch.OnNetworkEntry(updated);
+        };
+        tab.WebSocket.FrameLogged += frame =>
+        {
+            var canaryWatch = _automationContext?.PeerCanaryWatch;
+            if (canaryWatch is not { Enabled: true }) return;
+            var connection = tab.WebSocket.GetConnection(frame.ConnectionId);
+            if (connection != null)
+                canaryWatch.OnWebSocketFrame(connection.Url, frame);
+        };
         EnsureSseLiveBodyPoll(tab);
         tab.Console.EntryAdded += entry =>
         {

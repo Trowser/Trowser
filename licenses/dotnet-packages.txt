@@ -107,7 +107,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
 ================================================================
-Microsoft.Web.WebView2 1.0.4314.35 (Microsoft license) - https://www.nuget.org/packages/Microsoft.Web.WebView2
+Microsoft.Web.WebView2 1.0.4370.26 (Microsoft license) - https://www.nuget.org/packages/Microsoft.Web.WebView2
 ================================================================
 Copyright (C) Microsoft Corporation. All rights reserved.
 

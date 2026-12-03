@@ -384,7 +384,7 @@ public class NetworkInterceptDialog : Window
             DockPanel.SetDock(check, Dock.Left);
             dock.Children.Add(check);
 
-            var info = $"/{r.UrlPattern}/";
+            var info = r.UrlPattern;
             if (r.Method != null) info += $"  method={r.Method}";
             var textBlock = new TextBlock
             {

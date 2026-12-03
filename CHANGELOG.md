@@ -181,5 +181,12 @@ Bookmarks in journal
 Sanitized tool definitions for OpenAI/Anthropic compatibility (issue 24)
 Contributors: Rikard Edgren
 
+1.4.4 2026-12-03
+F1 Context Sensitive Help
+Support for dark mode (Mirror mode recommended)
+Canary watch for strings that shouldn't be available
+Request Fuzz Editor
+Contributors: Rikard Edgren
+
 
 All releases also include minor bug fixes and enhancements.

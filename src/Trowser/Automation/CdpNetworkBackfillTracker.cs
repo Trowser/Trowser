@@ -148,6 +148,10 @@ internal sealed class CdpNetworkBackfillTracker
             ? MapCdpResourceType(typeEl.GetString())
             : "Fetch";
 
+        var requestHeaders = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        TryCopyPendingRequestHeaders(redirectUrl, hopMethod, requestHeaders);
+        NetworkCaptureLimits.MergeMissingRequestHeaders(requestHeaders, tab.TakeCdpRequestHeaders(hopMethod, redirectUrl));
+
         tab.Network.Add(new NetworkEntry
         {
             Method = hopMethod,
@@ -155,6 +159,7 @@ internal sealed class CdpNetworkBackfillTracker
             StatusCode = status,
             ReasonPhrase = reason,
             ResourceType = string.IsNullOrEmpty(resourceType) ? "Fetch" : resourceType,
+            RequestHeaders = requestHeaders,
             ResponseHeaders = responseHeaders,
             RequestBody = requestBody,
             Timestamp = DateTime.UtcNow,
@@ -163,26 +168,34 @@ internal sealed class CdpNetworkBackfillTracker
         });
     }
 
-    private string ResolveRedirectHopMethod(string redirectUrl, int status, JsonElement followRequest)
+    internal void TryCopyPendingRequestHeaders(string url, string method, IDictionary<string, string> destination)
     {
         foreach (var pending in _pending.Values)
         {
-            if (pending.ResponseSeen
-                && pending.StatusCode == status
-                && string.Equals(pending.Url, redirectUrl, StringComparison.OrdinalIgnoreCase)
-                && !string.IsNullOrEmpty(pending.Method))
+            if (!string.Equals(pending.Url, url, StringComparison.OrdinalIgnoreCase)
+                || !pending.Method.Equals(method, StringComparison.OrdinalIgnoreCase))
+                continue;
+
+            foreach (var kv in pending.RequestHeaders)
+                destination[kv.Key] = kv.Value;
+            return;
+        }
+    }
+
+    internal string ResolveRedirectHopMethod(string redirectUrl, int status, JsonElement followRequest)
+    {
+        foreach (var pending in _pending.Values)
+        {
+            if (!string.Equals(pending.Url, redirectUrl, StringComparison.OrdinalIgnoreCase)
+                || string.IsNullOrEmpty(pending.Method))
+                continue;
+
+            // Redirect follow-up can arrive before Network.responseReceived; still use CDP request method.
+            if (!pending.ResponseSeen || pending.StatusCode == status)
                 return pending.Method;
         }
 
-        var followMethod = followRequest.TryGetProperty("method", out var fm) ? fm.GetString() ?? "GET" : "GET";
-        if (!followMethod.Equals("GET", StringComparison.OrdinalIgnoreCase))
-            return followMethod;
-
-        if (redirectUrl.Contains("login", StringComparison.OrdinalIgnoreCase)
-            || redirectUrl.Contains("signin", StringComparison.OrdinalIgnoreCase))
-            return "POST";
-
-        return "GET";
+        return followRequest.TryGetProperty("method", out var fm) ? fm.GetString() ?? "GET" : "GET";
     }
 
     /// <summary>Finalize redirect responses early — <c>loadingFinished</c> may not run before the follow-up request.</summary>

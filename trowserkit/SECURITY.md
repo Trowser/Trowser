@@ -25,7 +25,8 @@ Use it only against systems you are authorized to test.
 | **DNS rebinding** (attacker page rebound to `127.0.0.1`) | Requests whose `Host` is not `localhost`, `127.0.0.1`, or `::1` receive **403**, even if API-key auth is off |
 | **Malicious web pages** reading API responses | CORS reflects `Origin` only for loopback origins; other origins get `Access-Control-Allow-Origin: http://localhost` (not `*`) |
 | **Unauthorized local tools** controlling the browser | Bearer API key on all requests except `GET /api/ping` (default: required) |
-| **Accidental navigation** off the target | Navigation Guard (`--scope`); default is `*.*` (no restriction) |
+| **Accidental navigation** off the target | Navigation Guard (`--scope`); default is `*.*` (no http(s) restriction) |
+| **Agents or automation browsing the local disk** | `file://` URLs are blocked by default even when scope is `*.*` — see [§5](#5-navigation-guard) |
 | **The most dangerous API operations** on untrusted sites | `--safe` / Settings safe mode blocks JS execution, C# scripting, mocks, intercepts, in-page fetch, most scanners, and cookie/storage writes — see [Safe Mode](#3-safe-mode---safe) for gaps |
 
 ### What we do NOT protect against
@@ -131,12 +132,19 @@ Wildcard patterns:
 ```
 https://*.example.com          → https://www.example.com, https://app.example.com/any/path
 https://staging.app.com        → that host and sub-paths
-*.*                            → no restrictions (default)
+*.*                            → no http(s) restriction (default); file:// still blocked (below)
 ```
 
 Applied to address bar, link clicks, API navigation, and in-page navigations. Multiple patterns are comma-separated. Changeable at runtime (Settings → Browser → Navigation Scope, or `--scope`).
 
 **Always allowed:** `about:`, `data:`, `blob:`, `javascript:`, `edge:`. A scoped session can still run `javascript:` URLs.
+
+**Local file URLs (`file://`):** Blocked by default even when scope is `*.*`, so LLM agents and automation cannot open arbitrary paths on disk via navigation (address bar, links, `POST /api/navigate`, and the like) without an explicit opt-in. This is separate from scope patterns; widening scope does not enable `file://`.
+
+**Opt-in when you need `file://`:**
+
+- Per run: `Trowser.exe --allow-file-urls` (with scope `*.*` or patterns that match the path).
+- Persistent (normal GUI launch): set `"allowFileUrls": true` in `%APPDATA%\Trowser\api-user.json` and restart. CLI/script mode (`--run`, etc.) ignores the persisted flag unless you also pass `--allow-file-urls` on that invocation.
 
 ### 6. Localhost Binding
 

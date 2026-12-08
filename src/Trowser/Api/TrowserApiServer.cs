@@ -2128,6 +2128,7 @@ public partial class TrowserApiServer : IDisposable
         var compatibility = await AuditAllModuleAsync(() => BuildCompatibilityAuditPayloadAsync(body), "Compatibility audit", moduleTimings, auditProgress);
         var checkLinks = await AuditAllModuleAsync(() => BuildCheckLinksPayloadAsync(body), "Link check", moduleTimings, auditProgress);
         var consistency = await AuditAllModuleAsync(BuildConsistencyPayloadAsync, "GUI consistency audit", moduleTimings, auditProgress);
+        var layout = await AuditAllModuleAsync(() => BuildLayoutAuditAllPayloadAsync(), "Layout audit", moduleTimings, auditProgress);
         var seo = await AuditAllModuleAsync(BuildSeoAuditPayloadAsync, "SEO audit", moduleTimings, auditProgress);
         var smuggling = await AuditAllModuleAsync(BuildSmugglingPassivePayloadAsync, "Smuggling passive check", moduleTimings, auditProgress);
 
@@ -2410,6 +2411,7 @@ public partial class TrowserApiServer : IDisposable
             compatibility,
             checkLinks,
             consistency,
+            layout,
             seo,
             smuggling,
             secretsHarvest,
@@ -4808,6 +4810,33 @@ public partial class TrowserApiServer : IDisposable
         };
     }
 
+    private Task<Func<string, string, Task>> LayoutEvidenceAttacher() =>
+        Task.FromResult<Func<string, string, Task>>(async (path, note) =>
+        {
+            if (_sessionLogger != null)
+                await Task.Run(() => _sessionLogger.LogScreenshot(path, "layout", note));
+        });
+
+    private async Task<Layout.LayoutOptions> BuildLayoutOptionsAsync(JsonBody body)
+    {
+        var attach = await LayoutEvidenceAttacher();
+        return Layout.LayoutOptionsParser.FromJsonBody(body, _screenshotDir, attach);
+    }
+
+    private async Task<object> BuildLayoutPayloadAsync(JsonBody body)
+    {
+        var options = await BuildLayoutOptionsAsync(body);
+        var result = await _context.CheckLayout(options);
+        return Layout.LayoutApiPayload.FromResult(result);
+    }
+
+    private async Task<object> BuildLayoutAuditAllPayloadAsync()
+    {
+        var options = new Layout.LayoutOptions { Passes = ["current"], ScrollScreens = 0, Evidence = false };
+        var result = await _context.CheckLayout(options);
+        return Layout.LayoutApiPayload.FromResult(result, includeReport: false);
+    }
+
     private async Task<object> BuildConsistencyPayloadAsync()
     {
         var result = await _context.CheckConsistency();
@@ -6244,6 +6273,12 @@ public partial class TrowserApiServer : IDisposable
     private async Task HandlePostConsistency(HttpListenerRequest request, HttpListenerResponse response)
     {
         await WriteSuccess(response, await BuildConsistencyPayloadAsync());
+    }
+
+    private async Task HandlePostLayout(HttpListenerRequest request, HttpListenerResponse response)
+    {
+        var body = await ReadJsonBody(request);
+        await WriteSuccess(response, await BuildLayoutPayloadAsync(body));
     }
 
     private async Task HandlePostTechStack(HttpListenerRequest request, HttpListenerResponse response)

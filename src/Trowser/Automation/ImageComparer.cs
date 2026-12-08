@@ -84,6 +84,30 @@ public static class ImageComparer
         return new CompareResult(diffPng, percent, changed, total, w, h);
     }
 
+    /// <summary>True when almost every sampled pixel is fully white (unusable layout evidence).</summary>
+    public static bool IsNearlyUniform(byte[] imageBytes, int whiteFloor = 250)
+    {
+        var (pixels, w, h) = DecodeToBgra32(imageBytes);
+        if (w < 3 || h < 3)
+            return true;
+        var step = Math.Max(1, Math.Min(w, h) / 12);
+        var samples = 0;
+        var white = 0;
+        for (var y = 0; y < h; y += step)
+        {
+            for (var x = 0; x < w; x += step)
+            {
+                GetPixel(pixels, w, h, x, y, out var b, out var g, out var r, out var a);
+                if (a < 8)
+                    continue;
+                samples++;
+                if (r >= whiteFloor && g >= whiteFloor && b >= whiteFloor)
+                    white++;
+            }
+        }
+        return samples < 4 || white >= samples * 0.95;
+    }
+
     /// <summary>Resize an image to fit within maxWidth, preserving aspect ratio.</summary>
     public static byte[] Resize(byte[] imageBytes, int maxWidth, string outputFormat = "png", int jpegQuality = 80)
     {

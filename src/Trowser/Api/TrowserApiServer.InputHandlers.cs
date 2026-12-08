@@ -351,7 +351,7 @@ public partial class TrowserApiServer
         }
 
         await WriteError(response, 400,
-            "Provide 'width' and 'height' (pixels), or 'preset' (SmallPhone, BigPhone, LandscapePhone, SmallPad, BigPad, Desktop, BigDesktop).");
+            "Provide 'width' and 'height' (pixels), or 'preset' (SmallPhone, BigPhone, LandscapePhone, LandscapePad, SmallPad, BigPad, Desktop, BigDesktop).");
     }
 
     #endregion

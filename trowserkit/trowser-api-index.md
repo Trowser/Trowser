@@ -3,7 +3,7 @@
 Quick-scan table of contents for all Trowser REST endpoints and MCP tools.
 No arguments — just method, path, and one-line purpose.
 
-> **Auto-generated** from `TrowserApiServer*.cs` and `McpHandler.ToolDefinitions.cs` on 2026-11-30.
+> **Auto-generated** from `TrowserApiServer*.cs` and `McpHandler.ToolDefinitions.cs` on 2026-12-07.
 > Do not edit by hand — run `scripts/generate-api-index.ps1` after API changes.
 > Full details: [trowser-api-reference.md](trowser-api-reference.md) · Doc map: [DOCUMENTATION.md](../DOCUMENTATION.md)
 
@@ -258,6 +258,7 @@ No arguments — just method, path, and one-line purpose.
 | POST | `/api/check-links` | Check links for broken URLs: { "scope": "anchors", "external": true, "timeoutMs": 5000, "concurrency": 10 } |
 | POST | `/api/compatibility` | Analyze JavaScript for backward compatibility with older browsers (iOS 16, Android 13) |
 | POST | `/api/consistency` | GUI consistency audit: fonts, colors, sizing, spacing |
+| POST | `/api/layout` | Layout audit: cut-off or overlapping text, covered or unreachable controls, sideways scroll, scroll lock, blocked zoom,… |
 | POST | `/api/page-text/structured` | Extract structured text: headings, paragraphs, links, buttons, labels, images, word count |
 | POST | `/api/performance` | Measure Web Vitals performance: Core Web Vitals, navigation timing, resource summary |
 | POST | `/api/quicktest` | Alias for POST /api/audit-all — combined audits in a single round-trip. |
@@ -681,6 +682,7 @@ No arguments — just method, path, and one-line purpose.
 | `browser_journal_import` | POST /api/journal/import | Import a previously exported journal JSON bundle (entries plus attached pointers). |
 | `browser_journal_update` | PATCH /api/journal | Update an existing journal entry by index (from browser_journal_get). Partial: only supplied fields change. |
 | `browser_laws` | GET /api/laws | Declare and manage Trowser Laws (.csx invariants: Site/Law/OnPage/Expect). |
+| `browser_layout` | POST /api/layout | Layout audit of the rendered page: text or controls cut off, overlapping text, controls covered by other elements |
 | `browser_mixed_content` | POST /api/security/mixed-content | Check for mixed content on the current HTTPS page \u2014 HTTP resources that may be blocked by browsers. |
 | `browser_mock` | POST /api/mock | Manage network mock rules (fault injection without hitting the server). |
 | `browser_monkey_test` | POST /api/monkey-test | Run a monkey test (gremlins.js) that performs random user actions to test page robustness. |

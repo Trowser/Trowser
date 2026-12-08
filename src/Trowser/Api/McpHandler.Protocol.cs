@@ -241,6 +241,7 @@ public partial class McpHandler
                 "browser_saml_replay" => await ToolSamlReplay(arguments),
                 "browser_structured_text" => await ToolStructuredText(),
                 "browser_consistency" => await ToolConsistency(),
+                "browser_layout" => await ToolLayout(arguments),
                 "browser_third_party" => await ToolThirdParty(),
                 "browser_compatibility" => await ToolCompatibility(arguments),
                 "browser_audit_all" => await ToolAuditAll(arguments),

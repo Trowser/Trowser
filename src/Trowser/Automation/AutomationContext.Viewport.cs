@@ -34,6 +34,7 @@ public partial class AutomationContext
         ["SmallPhone"] = (320, 568),
         ["BigPhone"] = (412, 915),
         ["LandscapePhone"] = (844, 390),
+        ["LandscapePad"] = (1024, 768),
         ["SmallPad"] = (768, 1024),
         ["BigPad"] = (1024, 1366),
         ["Desktop"] = (0, 0),
@@ -71,7 +72,7 @@ public partial class AutomationContext
     }
 
     /// <summary>
-    /// Set the viewport to a named preset: SmallPhone, BigPhone, LandscapePhone, SmallPad, BigPad, Desktop, BigDesktop.
+    /// Set the viewport to a named preset: SmallPhone, BigPhone, LandscapePhone, LandscapePad, SmallPad, BigPad, Desktop, BigDesktop.
     /// Desktop resets to full screen (clears the override).
     /// </summary>
     public async Task SetViewport(string preset)

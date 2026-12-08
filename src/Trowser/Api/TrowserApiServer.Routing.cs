@@ -1708,6 +1708,10 @@ public partial class TrowserApiServer
                 await HandlePostConsistency(request, response);
                 break;
 
+            case "/api/layout" when method == "POST":
+                await HandlePostLayout(request, response);
+                break;
+
             case "/api/third-party" when method == "POST":
                 await HandlePostThirdParty(request, response);
                 break;

@@ -67,7 +67,7 @@ function Get-PathCategory([string]$Path) {
         '^/api/shadows' { return 'Shadows (Ambient UI)' }
         '^/api/(test-data|scripting-help)$' { return 'Utilities' }
         '^/api/security' { return 'Security Testing' }
-        '^/api/(audit-all|quicktest|accessibility|tab-order|performance|validate-html|seo|compatibility|check-links|consistency|third-party|page-text/structured)$' { return 'Auditing & Analysis' }
+        '^/api/(audit-all|quicktest|accessibility|tab-order|performance|validate-html|seo|compatibility|check-links|consistency|layout|third-party|page-text/structured)$' { return 'Auditing & Analysis' }
         default { return 'Other' }
     }
 }

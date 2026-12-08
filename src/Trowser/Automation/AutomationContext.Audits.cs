@@ -726,6 +726,65 @@ public partial class AutomationContext
 
     #endregion
 
+    #region Layout audit
+
+    public async Task<Layout.LayoutResult> CheckLayout(Layout.LayoutOptions? options = null)
+    {
+        using var linked = LinkCheckerCancellation();
+        var runner = new Layout.LayoutAuditRunner(this);
+        return await runner.RunAsync(options ?? new Layout.LayoutOptions(), linked.Token);
+    }
+
+    public async Task<Layout.LayoutResult> PrintLayoutReport(Layout.LayoutOptions? options = null, bool includeDetails = true)
+    {
+        var result = await CheckLayout(options);
+        var report = result.Format(includeDetails);
+        foreach (var line in report.Split(Environment.NewLine))
+        {
+            if (line.Contains("High", StringComparison.Ordinal))
+                _logColored(line, "#F44747");
+            else if (line.Contains("Medium", StringComparison.Ordinal))
+                _logColored(line, "#CCA700");
+            else if (line.StartsWith("Layout:"))
+                _logColored(line, result.IsClean ? "#4EC9B0" : "#CCA700");
+            else
+                _logColored(line, "#CCCCCC");
+        }
+
+        return result;
+    }
+
+    public Task<Layout.LayoutResult> AssertLayoutPasses(IReadOnlyList<string> passes, string? message = null) =>
+        AssertLayoutAndReturn(new Layout.LayoutOptions { Passes = passes }, message);
+
+    public async Task AssertLayout(Layout.LayoutOptions? options = null, string? message = null)
+    {
+        await AssertLayoutAndReturn(options, message);
+    }
+
+    private async Task<Layout.LayoutResult> AssertLayoutAndReturn(Layout.LayoutOptions? options, string? message)
+    {
+        var result = await CheckLayout(options);
+        var desc = message ?? "Page layout should be reachable and visible";
+        var fails = result.Findings.Where(f => f.Severity >= Layout.LayoutSeverity.Medium).ToList();
+        if (fails.Count == 0)
+        {
+            Assert.Pass($"{desc} ({result.Summary})");
+        }
+        else
+        {
+            Assert.Fail($"{desc}: {fails.Count} layout issue(s) at Medium or above. {result.Summary}");
+            foreach (var f in fails.Take(15))
+                _logColored($"    [{f.Severity}] {f.Title}: {f.Description} ({string.Join(", ", f.Passes)})", "#CCA700");
+        }
+        foreach (var w in result.Warnings)
+            _logColored($"    [NOTE] {w}", "#9CDCFE");
+
+        return result;
+    }
+
+    #endregion
+
     #region Backward Compatibility
 
     private CompatibilityChecker GetCompatibilityChecker() => new CompatibilityChecker(ActiveTab.WebView);

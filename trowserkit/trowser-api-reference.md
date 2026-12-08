@@ -1088,8 +1088,8 @@ Set viewport. Provide `preset` **or** `width`+`height`.
 |--------|------|--------|------|
 | SmallPhone | 320×568 | SmallPad | 768×1024 |
 | BigPhone | 412×915 | BigPad | 1024×1366 |
-| LandscapePhone | 844×390 | Desktop | *(reset)* |
-| | | BigDesktop | 1920×1080 |
+| LandscapePhone | 844×390 | LandscapePad | 1024×768 |
+| Desktop | *(reset)* | BigDesktop | 1920×1080 |
 
 Related but separate: **network throttle** (`/api/network/throttle`) and **environment emulation** (`/api/emulation`).
 
@@ -4369,6 +4369,71 @@ Extract all page text in a structured format for proofreading. Returns `headings
 
 ### POST /api/consistency
 GUI consistency & image optimization audit. Analyzes computed styles to count distinct font families, font sizes, text/background colors, button/input heights, and spacing values. Also checks images for optimization issues (oversized images, missing dimensions, missing lazy loading). Warns when counts exceed thresholds (e.g., >4 font families, >10 text colors). No params needed.
+
+### POST /api/layout
+Layout audit of the rendered page: finds what a person would see as broken layout, measured in the real browser. Passive (no requests to the server, not blocked by `--safe`), but it **changes the layout temporarily** (viewport, zoom, text) for the passes you ask for, and **scrolls the page** to hit-test controls. Everything is restored afterwards: viewport override, zoom factor, reduced-motion emulation, injected styles and text, scroll position, and the screen curtain.
+
+**Expectations:** Findings are **investigation leads**, not proof of defects. The audit uses heuristics (overflow, hit-testing, text geometry, consent/modal suppression, grouping) and can both miss real problems and flag intentional UI. Severity and `confidence` guide triage; **`isClean` / `isCleanIgnoringLow` are convenience flags only**. Before acting, independently verify each item that matters — reproduce in the browser (`browser_snapshot`, click, `evidence` crops), and decide against your own requirements. LLM or batch summaries should be treated the same way: useful pointers, not release gates.
+
+**What it finds**
+
+| `kind` | Meaning | Severity |
+|--------|---------|----------|
+| `Clipped` | Text or a control is partly cut off by a box that hides overflow (sliced lines, whole lines hidden in a fixed-height box, or a control box cut by its container). Intentional truncation (`text-overflow: ellipsis`, `line-clamp`), carousels, scrollers and "show more" boxes are skipped. | Medium (High for error/alert text) |
+| `Lost` | Text visible at the current layout disappears completely under a stress pass. Merged with `Clipped` when both happen to the same element. | Medium (High for alerts) |
+| `Collision` | Lines of text overlap each other (fixed line-height), other text, or a graphic/control. | Medium |
+| `Covered` | A visible element sits on top of a control; a click on it lands on the other element (retried with the control scrolled to the centre, so sticky headers alone don't trigger it). | High |
+| `ClickBlocked` | An invisible layer catches clicks meant for a control. | High |
+| `Unreachable` | Controls inside a fixed/sticky panel are below the screen and the panel can't scroll. | High |
+| `Sideways` | The page scrolls horizontally; names the element(s) sticking out. Off-screen culprits (off-canvas menus parked outside the page) are called out. | Medium (Low under 8 px) |
+| `ScrollLocked` | The page is taller than the screen but can't be scrolled (`overflow: hidden` on html/body, fixed body, fixed-height body). | High when controls are cut off, Medium otherwise, Info while a dialog or banner explains it |
+| `ZoomBlocked` | `user-scalable=no` or `maximum-scale` < 2 in the viewport meta tag. | Medium |
+| `HiddenFocusable` | Elements that take keyboard focus but stay invisible when focused (off-screen links, transparent panels). Skip links that appear on focus are fine. | Medium |
+| `Overlay` | A consent banner, dialog or embedded frame covers the page — controls behind it are not hit-tested; dismiss it and run again. Fixed or sticky cookie bars of any size count (they are recognised by name or by consent wording plus a button, including custom elements that render in shadow DOM). An **invisible** layer covering the page is High. | Info (invisible: High) |
+
+Findings seen **only** in the `pseudo` or `rtl` passes are lowered to Low: they are real, but only matter if the site ships translations or right-to-left languages.
+
+**Passes** — run in a fixed order (current first; then viewports wide to narrow, breakpoints, zoom, realZoom, then text stress at the original size). `current` always runs first as the baseline, even when not requested (its findings are then only used to mark `presentAtCurrent`). Unknown names are a 400.
+
+| Pass | What changes | WCAG |
+|------|--------------|------|
+| `current` | Nothing — the page as it is now | |
+| `SmallPhone`, `BigPhone`, `LandscapePhone`, `SmallPad`, `LandscapePad`, `BigPad`, `BigDesktop`, `Desktop` | Viewport preset (see `POST /api/viewport`). Below 768 px scrollbars are hidden, as on touch devices. | 1.4.10 at 320 px |
+| `WIDTHxHEIGHT` | Custom viewport, e.g. `1280x800` | |
+| `reflow` | 320×568 | 1.4.10 |
+| `zoom` | 640×400 viewport (the layout of 200% zoom on 1280×800) | 1.4.10 |
+| `realZoom` | Browser zoom 200% at the current window size | 1.4.4 |
+| `breakpoints` | Up to 4 widths just below the page's own CSS breakpoints (`min-width: 768px` → 767), most used first; widths within 16 px of another pass are skipped | |
+| `textOnly` | Font size and pixel line-heights doubled | 1.4.4 |
+| `spacing` | WCAG 1.4.12 text spacing (line 1.5, paragraph 2em, letter 0.12em, word 0.16em) | 1.4.12 |
+| `pseudo` | Text lengthened 30–100% like a translation, URLs/numbers untouched | |
+| `rtl` | `dir="rtl"` on the document | |
+
+Aliases: `wcag` (current, reflow, zoom, textOnly, spacing), `quicktest` (current, SmallPhone, LandscapePad, BigDesktop, breakpoints, zoom, textOnly, spacing, pseudo), `all` (quicktest + realZoom, rtl), `viewports` (SmallPhone, LandscapePad, BigDesktop), `stress` (textOnly, spacing, pseudo).
+
+| Field | Default | Description |
+|-------|---------|-------------|
+| `passes` | `["current"]` | Array of pass names/aliases, or a comma-separated string. `pass` is accepted for a single name. |
+| `scrollScreens` | `2` | Extra screens (at the current size) to scroll through when hit-testing controls, 0–20. Smaller viewports scroll proportionally more so every pass covers the same stretch of page. `0` stays on the first screen. Scrolling can trigger lazy loading and sticky-header changes on the page. |
+| `hitTest` | `true` | Check that controls can be clicked (`Covered`, `ClickBlocked`, `Overlay` suppression) |
+| `focusCheck` | `true` | Focus elements to find invisible focus targets (`HiddenFocusable`); the previously focused element gets focus back afterwards |
+| `evidence` | `false` | Save a JPEG of each Medium+ finding, taken **during the pass that found it** (stress passes keep the stress active until after capture) with the element outlined, and attach it to the journal. Unusable blank crops are skipped with a warning instead of returning a path. |
+| `maxEvidence` | `10` | Evidence cap, 1–50 |
+
+Unknown body fields are a 400 (so a typo does not silently run the default audit).
+
+**Response:** `isClean` (no Low or above), `isCleanIgnoringLow` (no Medium or above — what `AssertLayout` checks), `highCount`, `mediumCount`, `lowCount`, `infoCount`, `summary`, `url`, `title`, `controlsTested`, `durationMs`, `passes[]` (`name`, `kind`, `viewport`, `status` ok/failed, `error`, `findings`, `controlsTested`, `durationMs`), `breakpointWidths[]`, `warnings[]` (e.g. controls further down not hit-tested, cross-origin stylesheets, iframes not audited, focus could not be emulated, page navigated mid-run), `findings[]`, `report` (plain text).
+
+Each finding: `kind`, `severity`, `confidence` (High/Medium/Low), `title`, `description` (plain language, with measured pixels), `hint` (typical fix), `selector`, `ref` (snapshot ref when the element had one — take `browser_snapshot` first), `text`, `related` (the clipping, covering or overlapping element), `pixels`, `count` + `examples` (similar elements grouped: same container, same blocker, same component template, or all elements widening the page in the same passes), `passes`, `presentAtCurrent`, `wcag[]`, `evidencePath`.
+
+```json
+POST /api/layout
+{ "passes": ["wcag"], "evidence": true }
+```
+
+**Notes:** iframes are not audited (a warning names how many large ones there are). **Open shadow roots** are walked for text, controls and collisions; **closed** shadow roots cannot be inspected (a warning counts open roots included). Every run keeps a **baseline** from the first `current` pass; on narrower viewports or text-stress passes, text or controls that were visible there but disappear completely are reported as `Lost` (not only when text grows). If the page navigates during the run, the passes that finished are returned with a warning. Controls under a consent banner are not reported as covered; the banner is one Info finding with the number of controls it hid — click accept/reject first for a complete audit. The page library runs through CDP, so page CSP does not block it.
+
+**MCP:** `browser_layout` (same fields; returns the JSON without `report`). Included in `POST /api/audit-all` as `layout` (current pass, no scrolling).
 
 ### POST /api/third-party
 Third-party resource inventory. Scans for external scripts, stylesheets, iframes, and fonts. Classifies third-party hosts via **tldts** (Public Suffix List / eTLD+1) so same-site subdomains (e.g. `cdn.example.com`) are not mislabeled. Reports domains, transfer sizes (from Performance API), and Subresource Integrity (SRI) coverage. Useful for privacy audits, GDPR compliance, and supply chain security. No params needed.

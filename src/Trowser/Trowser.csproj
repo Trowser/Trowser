@@ -37,6 +37,7 @@
     <EmbeddedResource Include="Resources\csp-evaluator.bundle.js" LogicalName="Trowser.Resources.csp-evaluator.bundle.js" />
     <EmbeddedResource Include="Resources\tldts.umd.min.js" LogicalName="Trowser.Resources.tldts.umd.min.js" />
     <EmbeddedResource Include="Resources\gremlins.min.js" LogicalName="Trowser.Resources.gremlins.min.js" />
+    <EmbeddedResource Include="Layout\layout-audit.js" LogicalName="Trowser.Layout.layout-audit.js" />
     <EmbeddedResource Include="Resources\llm-system-prompt.txt" LogicalName="Trowser.Resources.llm-system-prompt.txt" />
     <EmbeddedResource Include="Resources\llm-system-prompt-chat.txt" LogicalName="Trowser.Resources.llm-system-prompt-chat.txt" />
     <EmbeddedResource Include="Resources\llm-system-prompt-economical.txt" LogicalName="Trowser.Resources.llm-system-prompt-economical.txt" />

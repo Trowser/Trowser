@@ -57,6 +57,7 @@ public class ScriptEngine
                 "Trowser.Automation",
                 "Trowser.Accessibility",
                 "Trowser.Consistency",
+                "Trowser.Layout",
                 "Trowser.HtmlValidation",
                 "Trowser.LinkChecking",
                 "Trowser.Performance",

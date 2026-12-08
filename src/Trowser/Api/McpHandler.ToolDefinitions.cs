@@ -63,7 +63,7 @@ public partial class McpHandler
         "browser_fetch", "browser_fetch_batch", "browser_header_overrides", "browser_execute_js", "browser_run_script",
         "browser_accessibility", "browser_tab_order", "browser_performance",
         "browser_validate_html", "browser_seo", "browser_check_links",
-        "browser_compatibility", "browser_consistency", "browser_third_party",
+        "browser_compatibility", "browser_consistency", "browser_layout", "browser_third_party",
         "browser_audit_all",
         "browser_resource_snapshot", "browser_resource_compare", "browser_resource_probe",
         "browser_network_throttle",
@@ -109,7 +109,7 @@ public partial class McpHandler
         "browser_fetch", "browser_fetch_batch", "browser_header_overrides", "browser_execute_js", "browser_run_script",
         "browser_accessibility", "browser_tab_order", "browser_performance",
         "browser_validate_html", "browser_seo", "browser_check_links",
-        "browser_compatibility", "browser_consistency", "browser_third_party",
+        "browser_compatibility", "browser_consistency", "browser_layout", "browser_third_party",
         "browser_audit_all",
         "browser_screenshot_compare",
         "browser_resource_snapshot", "browser_resource_compare", "browser_resource_probe",
@@ -2799,6 +2799,25 @@ public partial class McpHandler
             "Useful for design system compliance checks.",
             Schema()),
 
+        Tool("browser_layout",
+            "Layout audit of the rendered page: text or controls cut off, overlapping text, controls covered by other elements " +
+            "or by invisible layers, controls in fixed panels that can't be reached, sideways scrolling, pages that can't scroll, " +
+            "blocked pinch-zoom, keyboard focus on invisible elements, and overlays (consent banners and dialogs are reported as Info; " +
+            "dismiss them and re-run to test the page behind). Each finding has severity, confidence, selector, snapshot ref, " +
+            "plain-language description, fix hint and WCAG criteria. Passes change the layout and then restore it: " +
+            "viewport presets or WIDTHxHEIGHT, reflow (320px), zoom (640x400 layout), realZoom (200% browser zoom), breakpoints " +
+            "(just below the page's own CSS breakpoints), textOnly (200% text), spacing (WCAG 1.4.12), pseudo (longer translated text), rtl. " +
+            "Aliases: wcag, quicktest, all, viewports, stress. Default: current only. The audit scrolls the page to hit-test controls; " +
+            "use scrollScreens 0 to stay on the first screen. REST: POST /api/layout.",
+            Schema(
+                ("passes", SArr("Pass names or aliases (default [\"current\"]); unknown names are an error")),
+                ("scrollScreens", SInt("Extra screens to scroll through when hit-testing controls, 0-20 (default 2)")),
+                ("hitTest", SBool("Check that controls are clickable (default true)")),
+                ("focusCheck", SBool("Check keyboard focus lands on visible elements (default true)")),
+                ("evidence", SBool("Save a JPEG of each Medium+ finding, taken during the pass that found it, and attach it to the journal (default false)")),
+                ("maxEvidence", SInt("Max evidence screenshots, 1-50 (default 10)"))
+            )),
+
         Tool("browser_third_party",
             "Inventory all third-party resources loaded by the page (external scripts, stylesheets, iframes, fonts). " +
             "Shows domains, transfer sizes, and Subresource Integrity (SRI) coverage. " +
@@ -3193,7 +3212,7 @@ public partial class McpHandler
 
         Tool("browser_viewport",
             "Set the browser viewport size for responsive design testing. " +
-            "Use exact pixel dimensions or a preset: SmallPhone (320×568), BigPhone (412×915), LandscapePhone (844×390)," +
+            "Use exact pixel dimensions or a preset: SmallPhone (320×568), BigPhone (412×915), LandscapePhone (844×390), LandscapePad (1024×768)," +
             "SmallPad (768×1024), BigPad (1024×1366), Desktop (full screen), BigDesktop (1920×1080). " +
             "Only the page rendering viewport changes — the Trowser window stays the same. " +
             "Media queries, CSS breakpoints, and layout all respond to the new viewport size. " +
@@ -3201,7 +3220,7 @@ public partial class McpHandler
             Schema(
                 ("width", SInt("Viewport width in pixels")),
                 ("height", SInt("Viewport height in pixels")),
-                ("preset", SStr("Device preset: SmallPhone, BigPhone, LandscapePhone, SmallPad, BigPad, Desktop, BigDesktop"))
+                ("preset", SStr("Device preset: SmallPhone, BigPhone, LandscapePhone, LandscapePad, SmallPad, BigPad, Desktop, BigDesktop"))
             )),
 
         Tool("browser_emulation",

@@ -89,7 +89,8 @@ The **Quicktests ▾** dropdown in the Script Console toolbar provides ready-mad
 | `FaultInjection` | Fault injection: auto-discovers APIs, injects faults (500, 404, empty, invalid JSON, slow, mutation), checks for crashes |
 | `3 FirewallTest` | Active CSP / SRI / iframe sandbox / Permissions-Policy bypass attempts in the live page |
 | `SiteHealth` | Comprehensive health check: all audits on the current page |
-| `GUIAudit` | GUI visual consistency + image optimization |
+| `GUIConsistency` | GUI visual consistency + image optimization |
+| `LayoutAudit` | Layout: clipped/unreachable content, viewports, zoom, text-only 200%, spacing, pseudo |
 | `HtmlValidation` | Inspects HTML with 3rd party html-validate |
 | `3 HttpSmuggling` | Raw TCP HTTP smuggling: one scan; **confirmed** = differential 404 only (CL-TE, TE-CL). Timing/CL-CL/HEADER are notes |
 | `3 WafBypass` | WAF bypass technique probe: block detection + encoding/header/path/HPP transforms (browse first for query-param discovery) |
@@ -2173,6 +2174,35 @@ foreach (var img in result.Stats.ImageIssues)
 await PrintConsistencyReport(includeDetails: true);
 ```
 
+## Layout audit
+
+Finds layout a person would see as broken: text or controls cut off, overlapping text, controls covered by other elements or invisible layers, unreachable controls in fixed panels, sideways scrolling, pages that can't scroll, blocked pinch-zoom, keyboard focus on invisible elements, and overlays (consent banners and dialogs are Info). Optional passes change the layout first — viewports, CSS breakpoint edges, 200% zoom, 200% text, WCAG text spacing, pseudo-translation, RTL — and everything is restored afterwards (viewport, zoom, reduced motion, injected text and styles, scroll, screen curtain). The audit scrolls the page to hit-test controls. Kinds, passes and severities are described under `POST /api/layout` in the API reference.
+
+| Method | Parameters | Returns |
+|--------|------------|---------|
+| `CheckLayout` | `LayoutOptions? options = null` | `Task<LayoutResult>` |
+| `PrintLayoutReport` | `LayoutOptions? options = null`, `bool includeDetails = true` | `Task<LayoutResult>` |
+| `AssertLayout` | `LayoutOptions? options = null`, `string? message = null` | `Task` (fails on Medium or above) |
+| `AssertLayoutPasses` | `IReadOnlyList<string> passes`, `string? message = null` | `Task<LayoutResult>` |
+
+**LayoutOptions:** `Passes` (default `["current"]`; names, `WIDTHxHEIGHT` or aliases `wcag`, `quicktest`, `all`, `viewports`, `stress` — unknown names throw `ArgumentException`), `ScrollScreens` (0–20, default 2), `HitTest` (default true), `FocusCheck` (default true), `Evidence`, `MaxEvidence` (default 10), `EvidenceDirectory`.
+
+**LayoutResult:** `Findings` (sorted High first), `Passes` (`Name`, `Status`, `Error`, `ViewportWidth/Height`, `Findings`, `ControlsTested`), `Warnings`, `BreakpointWidthsTested`, `IsClean` (nothing Low or above), `IsCleanIgnoringLow`, counts, `Summary`, `Format()`, `FormatHtml()`.
+
+**LayoutFinding:** `Kind`, `Severity`, `Confidence`, `Title`, `Description`, `Hint`, `Selector`, `Ref`, `Text`, `Related`, `Pixels`, `Count`, `Examples`, `Passes`, `FirstPass`, `PresentAtCurrent` (also broken at the current size), `Wcag`, `EvidencePath`.
+
+```csharp
+// One run, shared baseline: problems that only appear at 200% text
+var r = await CheckLayout(new LayoutOptions { Passes = ["wcag"] });
+foreach (var f in r.Findings.Where(f => f.Passes.Contains("textOnly") && !f.PresentAtCurrent))
+    Log($"[{f.Severity}] {f.Title}: {f.Description}");
+
+await AssertLayout(new LayoutOptions { Passes = ["current", "SmallPhone"] }, "Page works on a small phone");
+```
+
+REST: `POST /api/layout`. MCP: `browser_layout`.
+```
+
 ---
 
 ## Tech Stack Detection
@@ -3151,6 +3181,7 @@ Set the browser viewport size to test responsive layouts at different screen siz
 | `"SmallPhone"` | 320 | 568 | iPhone SE / small Android |
 | `"BigPhone"` | 412 | 915 | iPhone 15 / modern Android |
 | `"LandscapePhone"` | 844 | 390 | iPhone 14 / modern Android |
+| `"LandscapePad"` | 1024 | 768 | Tablet landscape |
 | `"SmallPad"` | 768 | 1024 | iPad / small tablet (portrait) |
 | `"BigPad"` | 1024 | 1366 | iPad Pro / large tablet (portrait) |
 | `"Desktop"` | *(reset)* | *(reset)* | Full screen — clears the override |

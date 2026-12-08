@@ -9338,3 +9338,18 @@ paths:
       responses:
         "200":
           description: Success
+
+
+  /api/layout:
+    post:
+      operationId: post_layout
+      tags: [Other]
+      summary: "Layout audit: cut-off or overlapping text, covered or unreachable controls, sideways scroll, scroll lock, blocked zoom, invisible focus targets; optional viewport, zoom, breakpoint and text stress passes."
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+      responses:
+        "200":
+          description: Success

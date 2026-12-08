@@ -1265,6 +1265,30 @@ private async Task<object> ToolConsistency()
         return TextContent(result.Format(includeDetails: true));
     }
 
+private async Task<object> ToolLayout(JsonElement args)
+    {
+        if (Host == null)
+            return ErrorContent("Layout audit is not available.");
+
+        Func<string, string, Task>? attach = null;
+        if (SessionLogger != null)
+            attach = (path, note) => Task.Run(() => SessionLogger.LogScreenshot(path, "layout", note));
+
+        Layout.LayoutOptions options;
+        try
+        {
+            options = Layout.LayoutOptionsParser.FromToolArgs(args, _screenshotDir, attach);
+        }
+        catch (InvalidOperationException ex)
+        {
+            return ErrorContent(ex.Message);
+        }
+
+        var result = await _context.CheckLayout(options);
+        var json = JsonSerializer.Serialize(Layout.LayoutApiPayload.FromResult(result, includeReport: false), CompactJson);
+        return TextContent(json);
+    }
+
 private async Task<object> ToolThirdParty()
     {
         var result = await _context.CheckThirdParty();

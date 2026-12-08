@@ -4,7 +4,7 @@ $root = Join-Path $PSScriptRoot '..\src\Trowser\Resources\Quicktests'
 $readOnly = @(
     'SiteHealth', 'ConsoleAndNetworkErrors', 'ResponsiveAccessibility', 'PerformanceCheck',
     'ScreenReaderTexts', 'GetAllPageStrings', 'TabOrderCheck', 'LinkCheck', 'HtmlValidation',
-    'BackAndForward', 'BiggestFiles', 'ChecksAfterSession', 'GUIAudit',
+    'BackAndForward', 'BiggestFiles', 'ChecksAfterSession', 'GUIConsistency',
     'BrowserCompatibilityScan', 'ThirdPartyAudit', 'WebPhysics', 'RequiredForbiddenStrings'
 ) | ForEach-Object { $_.ToLowerInvariant() }
 

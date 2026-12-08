@@ -256,4 +256,90 @@ public class AuthControlIdentifierTests
         Assert.False(AuthControlIdentifier.IsSameSiteAtLeastLax("none"));
         Assert.False(AuthControlIdentifier.IsSameSiteAtLeastLax(""));
     }
+
+    [Fact]
+    public void apply_jar_cookie_header_keeps_every_cookie_name()
+    {
+        var headers = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
+        {
+            ["Accept"] = "application/json"
+        };
+
+        var merged = AuthControlIdentifier.ApplyJarCookieHeader(
+            headers,
+            ".AspNetCore.Cookies=abc; theme=dark; XSRF-TOKEN=tok");
+
+        Assert.Equal(".AspNetCore.Cookies=abc; theme=dark; XSRF-TOKEN=tok", merged["Cookie"]);
+        Assert.False(AuthControlIdentifier.HasCookieHeader(headers));
+
+        var options = new AuthControlIdentifier.ProbeOptions
+        {
+            Endpoints = Array.Empty<EndpointProbeItem>(),
+            AllHeaders = false
+        };
+        var all = AuthControlIdentifier.CollectCandidates("https://example.com/api/me", merged, null, options);
+        Assert.Contains(all, c => c.Kind == AuthControlIdentifier.CandidateKind.Cookie && c.Name == ".AspNetCore.Cookies");
+        Assert.Contains(all, c => c.Kind == AuthControlIdentifier.CandidateKind.Cookie && c.Name == "theme");
+        Assert.Contains(all, c => c.Kind == AuthControlIdentifier.CandidateKind.Cookie && c.Name == "XSRF-TOKEN");
+
+        var jarLimited = AuthControlIdentifier.CollectCandidates(
+            "https://example.com/api/me", merged, null, options, testEveryCookie: false);
+        Assert.Contains(jarLimited, c => c.Kind == AuthControlIdentifier.CandidateKind.Cookie && c.Name == "XSRF-TOKEN");
+        Assert.Contains(jarLimited, c => c.Kind == AuthControlIdentifier.CandidateKind.Cookie && c.Name == ".AspNetCore.Cookies");
+        Assert.DoesNotContain(jarLimited, c => c.Name == "theme");
+        Assert.True(AuthControlIdentifier.IsJarAuthCookieCandidate(".AspNetCore.Identity.Application"));
+        Assert.True(AuthControlIdentifier.IsJarAuthCookieCandidate(".ASPXAUTH"));
+        Assert.True(AuthControlIdentifier.IsJarAuthCookieCandidate("RememberMe"));
+        Assert.False(AuthControlIdentifier.IsJarAuthCookieCandidate("theme"));
+    }
+
+    [Fact]
+    public void jar_has_session_cookies_matches_host_and_session_names()
+    {
+        var jar = new List<Dictionary<string, object>>
+        {
+            new() { ["name"] = "session", ["value"] = "abc", ["domain"] = "example.com" },
+            new() { ["name"] = "theme", ["value"] = "dark", ["domain"] = "example.com" },
+            new() { ["name"] = "session", ["value"] = "other", ["domain"] = "other.test" }
+        };
+
+        Assert.True(AuthControlIdentifier.JarHasSessionCookiesForUrl(jar, "https://api.example.com/me"));
+        Assert.True(AuthControlIdentifier.JarHasSessionCookiesForUrl(jar, "https://other.test/me"));
+        Assert.False(AuthControlIdentifier.JarHasSessionCookiesForUrl(jar, "https://elsewhere.test/me"));
+
+        var themeOnly = new List<Dictionary<string, object>>
+        {
+            new() { ["name"] = "theme", ["value"] = "dark", ["domain"] = "example.com" }
+        };
+        Assert.False(AuthControlIdentifier.JarHasSessionCookiesForUrl(themeOnly, "https://example.com/"));
+    }
+
+    [Fact]
+    public void apply_jar_cookie_header_does_not_replace_explicit_cookie()
+    {
+        var headers = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
+        {
+            ["Cookie"] = "session=kept"
+        };
+
+        var merged = AuthControlIdentifier.ApplyJarCookieHeader(headers, ".AspNetCore.Cookies=abc; theme=dark");
+
+        Assert.Same(headers, merged);
+        Assert.Equal("session=kept", merged["Cookie"]);
+    }
+
+    [Fact]
+    public void apply_jar_cookie_header_ignores_blank_jar_and_blank_template()
+    {
+        var headers = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
+        {
+            ["Cookie"] = "   "
+        };
+
+        Assert.False(AuthControlIdentifier.HasCookieHeader(headers));
+        Assert.Same(headers, AuthControlIdentifier.ApplyJarCookieHeader(headers, "  "));
+
+        var merged = AuthControlIdentifier.ApplyJarCookieHeader(headers, " session=abc ");
+        Assert.Equal("session=abc", merged["Cookie"]);
+    }
 }

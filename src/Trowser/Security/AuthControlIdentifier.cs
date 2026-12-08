@@ -10,6 +10,9 @@ namespace Trowser.Security;
 /// <summary>
 /// Identifies which cookies, headers, and token fields actually gate a captured request
 /// by replaying a baseline then omitting / one-character-tampering each candidate.
+/// When the template has no Cookie header, the baseline copies every cookie the browser
+/// would send for that URL, and only session, token, or framework auth-cookie names from that fill are probed.
+/// An explicit Cookie header is left unchanged and every cookie on it is probed.
 /// </summary>
 public sealed class AuthControlIdentifier
 {
@@ -194,11 +197,33 @@ public sealed class AuthControlIdentifier
             var body = endpoint.RequestBody;
             var method = string.IsNullOrWhiteSpace(endpoint.Method) ? "GET" : endpoint.Method.Trim().ToUpperInvariant();
             var url = endpoint.Url;
-            var templateHadCookie = endpoint.RequestHeaders.ContainsKey("Cookie");
             var headers = FilterReplayHeaders(endpoint.RequestHeaders);
-            headers = MergeSessionCookiesFromJar(url, headers, cookieJar);
-
             _log($"AuthControlIdentifier: {method} {url}", "#569CD6");
+
+            var jarCookieReadFailed = false;
+            var filledFromJar = false;
+            if (!HasCookieHeader(headers))
+            {
+                string? jarCookies = null;
+                try
+                {
+                    jarCookies = await _ctx.GetCookieHeaderForUrl(url);
+                }
+                catch (Exception ex) when (ex is not OperationCanceledException)
+                {
+                    jarCookieReadFailed = true;
+                    _log($"  Could not read browser cookies for this URL: {ex.Message}", "#CCA700");
+                }
+
+                var withJar = ApplyJarCookieHeader(headers, jarCookies);
+                if (!ReferenceEquals(withJar, headers))
+                {
+                    filledFromJar = true;
+                    var cookieCount = ParseCookieHeader(withJar["Cookie"]).Count();
+                    _log($"  Cookie header filled from the browser jar ({cookieCount} cookie(s))", "#888888");
+                    headers = withJar;
+                }
+            }
 
             var baseline = await SecurityProbeHttp.FetchAsync(
                 _ctx, url, method, headers, body, options.TimeoutMs,
@@ -215,22 +240,27 @@ public sealed class AuthControlIdentifier
                 _log($"  Baseline HTTP {baseline.Status}", "#888888");
             }
 
-            var probeCandidates = CollectCandidates(url, headers, body, options);
+            var probeCandidates = CollectCandidates(url, headers, body, options, testEveryCookie: !filledFromJar);
+            var jarHasSessionCookies = JarHasSessionCookiesForUrl(cookieJar, url);
+            if (!HasCookieHeader(headers) && (jarCookieReadFailed || jarHasSessionCookies))
+            {
+                endpointSummaries.Add(new EndpointProbeSummary
+                {
+                    Method = method,
+                    Url = url,
+                    CandidatesTested = probeCandidates.Count,
+                    Inconclusive = probeCandidates.Count == 0,
+                    Warning = "session-cookie-not-in-baseline"
+                });
+                _log(jarHasSessionCookies
+                        ? "  Warning: session cookies exist in the jar but were not on the baseline"
+                        : "  Warning: browser cookie jar could not be read, so the baseline has no Cookie header",
+                    "#CCA700");
+            }
+
             if (probeCandidates.Count == 0)
             {
                 _log("  No auth-related candidates found", "#CCA700");
-                if (!templateHadCookie && JarHasSessionCookiesForUrl(cookieJar, url))
-                {
-                    endpointSummaries.Add(new EndpointProbeSummary
-                    {
-                        Method = method,
-                        Url = url,
-                        CandidatesTested = 0,
-                        Inconclusive = true,
-                        Warning = "session-cookie-not-in-baseline"
-                    });
-                    _log("  Warning: session cookies exist in jar but Cookie header was missing from the replay template", "#CCA700");
-                }
                 continue;
             }
 
@@ -338,39 +368,62 @@ public sealed class AuthControlIdentifier
         };
     }
 
-    internal static Dictionary<string, string> MergeSessionCookiesFromJar(
-        string url,
+    /// <summary>
+    /// Copy the browser's Cookie header for this URL onto the replay when the template has none.
+    /// Returns the same dictionary when the template already has a Cookie header or the jar header is empty.
+    /// </summary>
+    internal static Dictionary<string, string> ApplyJarCookieHeader(
         Dictionary<string, string> headers,
-        IReadOnlyList<Dictionary<string, object>> cookieJar)
+        string? jarCookieHeader)
     {
-        if (headers.ContainsKey("Cookie"))
-            return headers;
-
-        if (!Uri.TryCreate(url, UriKind.Absolute, out var uri))
-            return headers;
-
-        var pairs = new List<string>();
-        foreach (var c in cookieJar)
-        {
-            var name = GetStr(c, "name");
-            var value = GetStr(c, "value");
-            if (string.IsNullOrEmpty(name) || string.IsNullOrEmpty(value)) continue;
-            if (!SessionCookieDetector.IsSessionCookieName(name)) continue;
-            if (!CookieAppliesToHost(c, uri.Host)) continue;
-            pairs.Add($"{name}={value}");
-        }
-
-        if (pairs.Count == 0)
+        if (HasCookieHeader(headers) || string.IsNullOrWhiteSpace(jarCookieHeader))
             return headers;
 
         var merged = new Dictionary<string, string>(headers, StringComparer.OrdinalIgnoreCase)
         {
-            ["Cookie"] = string.Join("; ", pairs)
+            ["Cookie"] = jarCookieHeader.Trim()
         };
         return merged;
     }
 
-    private static bool JarHasSessionCookiesForUrl(
+    internal static bool HasCookieHeader(IReadOnlyDictionary<string, string>? headers) =>
+        headers != null
+        && headers.TryGetValue("Cookie", out var value)
+        && !string.IsNullOrWhiteSpace(value);
+
+    /// <summary>
+    /// Framework auth cookies that <see cref="SessionCookieDetector"/> does not name.
+    /// Kept here so the cookie audit's session heuristic stays unchanged.
+    /// </summary>
+    private static readonly string[] FrameworkAuthCookieMarkers =
+    [
+        ".aspnetcore.cookies",
+        ".aspnetcore.identity",
+        ".aspxauth",
+        "remember"
+    ];
+
+    /// <summary>
+    /// Jar-filled cookies are probed only when the name looks like a session, a token,
+    /// or a known framework auth cookie. Analytics, consent, and theme cookies stay on
+    /// the baseline and are not separate candidates.
+    /// </summary>
+    internal static bool IsJarAuthCookieCandidate(string name)
+    {
+        if (SessionCookieDetector.IsSessionCookieName(name) || IsInterestingFieldName(name))
+            return true;
+        if (string.IsNullOrWhiteSpace(name))
+            return false;
+        var lower = name.ToLowerInvariant();
+        foreach (var marker in FrameworkAuthCookieMarkers)
+        {
+            if (lower.Contains(marker, StringComparison.Ordinal))
+                return true;
+        }
+        return false;
+    }
+
+    internal static bool JarHasSessionCookiesForUrl(
         IReadOnlyList<Dictionary<string, object>> cookieJar,
         string url)
     {
@@ -576,16 +629,19 @@ public sealed class AuthControlIdentifier
         string url,
         Dictionary<string, string> headers,
         string? body,
-        ProbeOptions options)
+        ProbeOptions options,
+        bool testEveryCookie = true)
     {
         var list = new List<Candidate>();
         var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
-        // Cookies — always all, individually
+        // Explicit Cookie headers: every cookie. Jar-filled headers: session and token names only.
         if (headers.TryGetValue("Cookie", out var cookieHeader) && !string.IsNullOrWhiteSpace(cookieHeader))
         {
             foreach (var (name, value) in ParseCookieHeader(cookieHeader))
             {
+                if (!testEveryCookie && !IsJarAuthCookieCandidate(name))
+                    continue;
                 var key = $"cookie:{name}";
                 if (!seen.Add(key)) continue;
                 list.Add(new Candidate { Kind = CandidateKind.Cookie, Name = name, OriginalValue = value });

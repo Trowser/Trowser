@@ -1703,7 +1703,7 @@ Categories: `fail-open-unauthenticated`, `fail-open-invalid-token`.
 **MCP:** `browser_security_fail_open_scan`
 
 ### POST /api/security/auth-control-identifier
-Identify which cookies, headers, and token fields **actually gate** a captured request. Replays your captured template (headers/body from `endpoints[]` or the network log); when the template omits `Cookie` but the jar has session cookies for the host, the probe merges them and may return `session-cookie-not-in-baseline` with `inconclusive: true` if no candidates were testable. For each candidate runs **omit** and **one-character tamper** (middle alphanumeric — edge flips are too weak for padding/truncated compares) leave-one-out probes. Compares status + normalized JSON body to classify each identifier.
+Identify which cookies, headers, and token fields **actually gate** a captured request. Replays your captured template (headers/body from `endpoints[]` or the network log) on HttpClient, without attaching the live cookie jar to each probe. When the template has no `Cookie` header, the baseline copies **every cookie the browser would send for that URL** (`CookieManager.GetCookiesAsync` — domain, path, and Secure, including HttpOnly). An explicit `Cookie` header is left unchanged. For each candidate runs **omit** and **one-character tamper** (middle alphanumeric — edge flips are too weak for padding/truncated compares) leave-one-out probes. Compares status + normalized JSON body to classify each identifier. If the baseline still has no `Cookie` header and the page jar has session cookies for that host — or the browser cookie read failed — the endpoint summary includes `session-cookie-not-in-baseline` (`inconclusive: true` when nothing else was testable).
 
 **Verdicts:**
 
@@ -1717,7 +1717,7 @@ Identify which cookies, headers, and token fields **actually gate** a captured r
 
 For **enforced cookies**, the results include `cookieFlagWarning` (and a ⚠ in the GUI) when the jar/network flags lack **HttpOnly**, **Secure**, or **SameSite ≥ Lax**.
 
-Candidates: **every cookie** (individually); headers matching auth/token/csrf patterns (or all headers when `allHeaders: true`); matching body/query fields (`__RequestVerificationToken`, `csrf`, `access_token`, etc.).
+Candidates: **every cookie** on an explicit `Cookie` header. When that header was filled from the browser jar, only cookies whose names look like a session, a token, or a framework auth cookie (`.AspNetCore.Cookies`, `.AspNetCore.Identity.*`, `.ASPXAUTH`, `RememberMe`) are probed. Analytics, consent, and theme cookies stay on the request and are not separate rows. Headers matching auth/token/csrf patterns (or all headers when `allHeaders: true`); matching body/query fields (`__RequestVerificationToken`, `csrf`, `access_token`, etc.).
 
 **Requires `safetyMode: "active"`.** Blocked in safe mode. Prefer the **Endpoint Probe** dialog for request selection; also available from the HTTP Request Editor (**Identify auth controls…**).
 

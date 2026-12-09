@@ -1923,7 +1923,7 @@ public partial class AutomationContext
             return await TryResolveLocatorOnce(selector) != null ? 1 : 0;
 
         selector = BeginFrameScope(selector);
-        var js = "(function() {\n" + BuildFramePreamble(_actionFrame.Value) + DeepQueryJs + "\n" +
+        var js = "(function() {\n" + BuildFramePreamble(ActionFrame) + DeepQueryJs + "\n" +
                  DeepQueryAllJs + "\nreturn String(deepQueryAll(" + JsonEscape(selector) + ").length);\n})()";
         var result = await RunJs(js);
         return int.TryParse(result, out var count) ? count : 0;

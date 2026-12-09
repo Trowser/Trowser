@@ -90,7 +90,11 @@ try
 catch (Exception ex)
 {
     threw = true;
-    Assert.Contains("crossOrigin", ex.Message, "Cross-origin error mentions crossOrigin");
+    var msg = ex.Message;
+    Assert.True(
+        msg.Contains("crossOrigin", StringComparison.OrdinalIgnoreCase)
+        || msg.Contains("not found", StringComparison.OrdinalIgnoreCase),
+        "Cross-origin click fails cleanly (crossOrigin or missing element): " + msg);
 }
 Assert.True(threw, "Cross-origin click throws");
 

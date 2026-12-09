@@ -13,6 +13,12 @@ public partial class AutomationContext
     private readonly AsyncLocal<string?> _actionFrame = new();
 
     /// <summary>
+    /// Fallback when UI-thread marshaling (WebView2) drops <see cref="AsyncLocal{T}"/> between
+    /// <see cref="WaitForActionable"/> and follow-up interaction JS.
+    /// </summary>
+    private string? _actionFrameFallback;
+
+    /// <summary>
     /// Build a frame-scoped locator. Actions and waits that receive this string target elements
     /// inside the given iframe (CSS selector of <c>&lt;iframe&gt;</c>, frame <c>name</c>, or
     /// <c>frameId</c> from <see cref="GetFrames"/> / snapshot <c>frames[]</c>).
@@ -46,28 +52,43 @@ public partial class AutomationContext
     private string BeginFrameScope(string selectorOrLocator)
     {
         var (frame, inner) = SplitFrameLocator(selectorOrLocator);
-        _actionFrame.Value = frame;
+        SetActionFrame(frame);
         return inner;
     }
 
     /// <summary>
     /// Re-attach current action frame to a resolved CSS selector (for post-wait deepQuery).
-    /// Inspectable cross-origin frames execute in the child document — omit <c>@frame:</c> there.
     /// </summary>
-    private async Task<string> EncodeFrameSelectorAsync(string selector)
+    private string EncodeFrameSelector(string selector)
     {
-        var frame = _actionFrame.Value;
+        var frame = ActionFrame;
         if (string.IsNullOrEmpty(frame) || selector.StartsWith("@frame:", StringComparison.Ordinal))
-            return selector;
-        if (await IsActionFrameInspectableAsync())
             return selector;
         return ByFrame(frame, selector);
     }
 
     /// <summary>Optional explicit frame for REST/MCP when not encoded in the selector.</summary>
-    internal void SetActionFrame(string? frame) => _actionFrame.Value = frame;
+    internal void SetActionFrame(string? frame)
+    {
+        _actionFrame.Value = frame;
+        _actionFrameFallback = frame;
+    }
 
-    internal string? CurrentActionFrame => _actionFrame.Value;
+    internal string? CurrentActionFrame => ActionFrame;
+
+    private string? ActionFrame => _actionFrame.Value ?? _actionFrameFallback;
+
+    /// <summary>Recover frame scope from a <c>deepQuery("@frame:…|…")</c> literal after AsyncLocal loss.</summary>
+    private void RestoreActionFrameScopeFromJs(string jsBody)
+    {
+        var idx = jsBody.IndexOf("@frame:", StringComparison.Ordinal);
+        if (idx < 0) return;
+        var pipe = jsBody.IndexOf('|', idx + 7);
+        if (pipe < 0) return;
+        var frame = jsBody[(idx + 7)..pipe];
+        if (string.IsNullOrWhiteSpace(frame)) return;
+        SetActionFrame(frame);
+    }
 
     /// <summary>
     /// When JS runs inside an inspectable child frame, <c>@frame:…|</c> locators must be stripped —

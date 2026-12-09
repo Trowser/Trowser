@@ -1334,12 +1334,12 @@ public partial class AutomationContext
 
     private string WrapWithDeepQuery(string jsBody)
     {
-        return "(function() {\n" + BuildFramePreamble(_actionFrame.Value) + DeepQueryJs + "\n" + jsBody + "\n})()";
+        return "(function() {\n" + BuildFramePreamble(ActionFrame) + DeepQueryJs + "\n" + jsBody + "\n})()";
     }
 
     internal async Task<bool> IsActionFrameInspectableAsync()
     {
-        var frame = _actionFrame.Value;
+        var frame = ActionFrame;
         if (string.IsNullOrWhiteSpace(frame)) return false;
         return await TryResolveInspectableFrameEntryAsync(frame) != null;
     }
@@ -1347,9 +1347,10 @@ public partial class AutomationContext
     /// <summary>Run DeepQuery-scoped JS in an inspectable cross-origin frame or via same-origin preamble.</summary>
     internal async Task<string> RunDeepQueryJsAsync(string jsBody)
     {
+        RestoreActionFrameScopeFromJs(jsBody);
         if (await IsActionFrameInspectableAsync())
         {
-            var frame = _actionFrame.Value!;
+            var frame = ActionFrame!;
             jsBody = StripFrameLocatorsInJsForInspectableChild(jsBody, frame);
             var js = "(function() {\n" + DeepQueryJs + "\n" + jsBody + "\n})()";
             var raw = await ExecuteJsInFrame(frame, js);
@@ -1368,7 +1369,7 @@ public partial class AutomationContext
     {
         if (await IsActionFrameInspectableAsync())
         {
-            var frame = _actionFrame.Value!;
+            var frame = ActionFrame!;
             fullScript = StripFrameLocatorsInJsForInspectableChild(fullScript, frame);
             var raw = await ExecuteJsInFrame(frame, fullScript);
             ThrowIfFrameError(raw);
@@ -1421,7 +1422,7 @@ public partial class AutomationContext
                 var resultJson = await RunDomAutomationJsAsync(js);
                 var (status, selector, detail) = ParseActionabilityResult(resultJson);
                 if (status == "OK" && selector != null)
-                    return await EncodeFrameSelectorAsync(selector);
+                    return EncodeFrameSelector(selector);
                 if (status is "OBSCURED" or "OFF_SCREEN" && instantScrollAttempts < 2)
                 {
                     instantScrollAttempts++;
@@ -1438,7 +1439,7 @@ public partial class AutomationContext
 
             if (selectorOrLocator.StartsWith("@"))
                 throw new InvalidOperationException($"Locator not matched: {FormatLocatorDescription(selectorOrLocator)}");
-            return await EncodeFrameSelectorAsync(selectorOrLocator);
+            return EncodeFrameSelector(selectorOrLocator);
         }
 
         var deadline = DateTime.UtcNow.AddMilliseconds(timeoutMs);
@@ -1452,7 +1453,7 @@ public partial class AutomationContext
             var resultJson = await RunDomAutomationJsAsync(js);
             var (status, selector, detail) = ParseActionabilityResult(resultJson);
             if (status == "OK" && selector != null)
-                return await EncodeFrameSelectorAsync(selector);
+                return EncodeFrameSelector(selector);
             lastStatus = status;
             if (detail != null)
                 lastObscuredBy = detail;
@@ -1537,7 +1538,7 @@ public partial class AutomationContext
             }
             else
             {
-                var scrollJs = "(function() {\n" + BuildFramePreamble(_actionFrame.Value) + DeepQueryJs + "\n" + DeepQueryAllJs + "\n" + LocatorHelpersJs + "\n" +
+                var scrollJs = "(function() {\n" + BuildFramePreamble(ActionFrame) + DeepQueryJs + "\n" + DeepQueryAllJs + "\n" + LocatorHelpersJs + "\n" +
                     scrollBody + "\n})()";
                 await RunJs(scrollJs);
             }
@@ -1620,7 +1621,7 @@ public partial class AutomationContext
     {
         var sb = new System.Text.StringBuilder(2048);
         sb.Append("(function() {\n");
-        sb.Append(BuildFramePreamble(_actionFrame.Value));
+        sb.Append(BuildFramePreamble(ActionFrame));
         sb.Append(DeepQueryJs).Append('\n');
         sb.Append(DeepQueryAllJs).Append('\n');
         sb.Append(LocatorHelpersJs).Append('\n');

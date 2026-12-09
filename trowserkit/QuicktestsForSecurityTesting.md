@@ -100,9 +100,13 @@ These quicktests run passive or low-impact analyses. They read the page DOM, che
 
 **Prerequisites:** Browse the application first — the network response scan only checks traffic that has already been captured.
 
-### Quicktest: 2 ThirdPartySecurity
+**JS bundles only:** The same bundle heuristics also run inside this pipeline. For a bundle-only pass without the other sources, use **`POST /api/security/js-audit`** / MCP `browser_security_js_audit` (`safetyMode: active`) or scripting `RunJavaScriptStaticAudit`.
 
-**What it does:** Inventories all third-party resources (external scripts, stylesheets, iframes, fonts) and checks Subresource Integrity (SRI) coverage. Missing SRI on third-party scripts means a compromised CDN could inject malicious code.
+### Quicktest: Third Party Audit (Compliance)
+
+**Where:** Script Console → **Quicktests** → **Compliance** → **Third Party Audit** (not under Security).
+
+**What it does:** Inventories all third-party resources (external scripts, stylesheets, iframes, fonts) and checks Subresource Integrity (SRI) coverage. Same engine as **`POST /api/third-party`** / MCP `browser_third_party`. Missing SRI on third-party scripts means a compromised CDN could inject malicious code.
 
 **What to look for:**
 - External scripts without `integrity` attributes — supply chain attack vector.
@@ -143,6 +147,8 @@ These quicktests run passive or low-impact analyses. They read the page DOM, che
 
 **What you do next:** Run the follow-up named on each pursue or lead row (DOM XSS audit, postMessage, gadget chains, CSTI, storage audit, XS-Leaks). Ignore dismiss rows until you open a different route.
 
+**Iframes:** To list frame id, origin, and inspectability for scripting, use **`GET /api/frames`** or `GetFrames` / `ExecuteJsInFrame` in a custom script (there is no dedicated Security quicktest).
+
 ### Quicktest: 3 Xssi Scan
 
 **What it does:** Same as `POST /api/security/xssi-scan` / MCP `browser_security_xssi_scan`. Re-GETs script/JSON URLs from the network log (with session cookies) and flags JSONP/callback wrappers, JavaScript array bodies, global assignments, and JSON arrays missing `nosniff`. Hygiene-tier leads only — not a cross-origin script-include proof.
@@ -150,12 +156,6 @@ These quicktests run passive or low-impact analyses. They read the page DOM, che
 **Prerequisites:** Browse authenticated flows first so API/JSONP responses are in the network log (response bodies help client-surface triage; the scan re-fetches either way).
 
 **What to look for:** `[high]` JSONP / script-includable endpoint rows. Empty result after a lead on **2 Client Surface** usually means URLs were not re-captured — pass explicit `urls[]` or browse the sensitive endpoint again.
-
-### Quicktest: 2 FramesAndOrigins
-
-**What it does:** Lists every iframe (including nested and cross-origin) with `origin`, `sameOrigin`, `inspectable`, and `outOfScope`. Cross-origin frames with a WebView2 handle are inspectable via `ExecuteJsInFrame`.
-
-**When to use:** Pages with ads, SSO, payment widgets, or sandboxed embeds.
 
 ### Quicktest: 3 XsLeaks
 
@@ -182,12 +182,6 @@ These quicktests run passive or low-impact analyses. They read the page DOM, che
 **Prerequisites:** Browse through OAuth login so `/authorize` and callback appear in the network log.
 
 **What to look for:** Missing state, PKCE stripped, tokens in fragment, weak state. Active redirect_uri and code-replay probes need API `safetyMode: active`.
-
-### Quicktest: 2 JsAudit
-
-**What it does:** Downloads external `script[src]` files from the current DOM and scans raw script text for credential-like assignments, internal/private URLs, and debug/test markers. Complements **2 SecretsHarvest** (which also pulls JS via the harvest pipeline) with a focused Retire-free static pass.
-
-**Prerequisites:** A page that references external bundles; uses server-side `HttpClient` fetches — only run on targets you are allowed to test.
 
 ---
 
@@ -346,7 +340,7 @@ Use the **Reliability → FaultInjection** quicktest, or run `POST /api/interrup
 ### Race conditions
 Send concurrent requests with `POST /api/fetch/batch {"concurrent":true}` or `POST /api/load-test`. Look for: duplicate resource creation, mixed status codes, state corruption.
 
-**Race Lab (recommended for TOCTOU / multi-session):** Register a peer (`POST /api/peer/register`) when you need a second browser identity. GUI **More options → Race Lab…** or `POST /api/race-lab/run` with explicit `requests[]` (`session`: **`all-peers`** \| `driver` \| peer name; `role`: **`observe`** for read/idempotent traffic, **`mutate`** for single-use POSTs, **`check`** for TOCTOU validation). Built-in presets **Hammer / Spike / Sequential / Random** set timing only. Copy-paste REST examples: [trowser-api-reference.md § Race Lab](trowser-api-reference.md#race-lab-multi-session-race--toctou). Script: `Resources/Quicktests/Security/RaceLab.csx` (`RunRaceLabAsync`). Traffic discovery quick scan: `POST /api/security/race-condition-scan`.
+**Race Lab (recommended for TOCTOU / multi-session):** Register a peer (`POST /api/peer/register`) when you need a second browser identity. GUI **More options → Race Lab…** or `POST /api/race-lab/run` with explicit `requests[]` (`session`: **`all-peers`** \| `driver` \| peer name; `role`: **`observe`** for read/idempotent traffic, **`mutate`** for single-use POSTs, **`check`** for TOCTOU validation). Built-in presets **Hammer / Spike / Sequential / Random** set timing only. Copy-paste REST examples: [trowser-api-reference.md § Race Lab](trowser-api-reference.md#race-lab-multi-session-race--toctou). Custom scripts can call `RunRaceLabAsync` with a `RaceLabProfile`. Traffic discovery quick scan: `POST /api/security/race-condition-scan`.
 
 ### HTTP request smuggling (REST variant)
 The same engine backs **3 HttpSmuggling** and `POST /api/security/smuggling` with `safetyMode: "active"`. Use the REST API when you need custom URLs, techniques, or timeouts from automation outside the Script Console. Confirmed = differential 404; everything else is informational.
@@ -375,13 +369,11 @@ See also **[SecurityTestingWithTrowser.md — Report Compilation](SecurityTestin
 | 1 | Security Scan | Automated Scans | `POST /api/security` · `browser_security` | Navigate to target page |
 | 2 | Attack Surface From Network | Reconnaissance | `POST /api/security/attack-surface` | Browse the app first |
 | 2 | JavaScript Vulnerabilities | Automated Scans | `POST /api/security/js-libraries` | Navigate to target page |
-| 2 | Secrets Harvest | Automated Scans | `POST /api/security/secrets-harvest` | Browse the app first |
-| 2 | Third Party Security | Automated Scans | `POST /api/third-party` | Navigate to target page |
+| 2 | Secrets Harvest | Automated Scans | `POST /api/security/secrets-harvest` (bundle-only: `js-audit`) | Browse the app first |
+| — | Third Party Audit | Automated Scans (Compliance menu) | `POST /api/third-party` | Navigate to target page |
 | 2 | Jwt Analysis | Automated Scans | `POST /api/security/jwt-analyze` (`safetyMode: active`) | Log in first if needed |
 | 2 | Indexed Db Dump | Automated Scans | (scripting / storage helpers) | Log in first if needed |
 | 2 | Client Surface | Automated Scans | `POST /api/security/client-surface` | Browse first; Shadow runtime helps |
-| 2 | Frames And Origins | Automated Scans | — | Page with embeds |
-| 2 | Js Audit | Automated Scans | `POST /api/security/js-audit` (`safetyMode: active`) | Navigate to target page |
 | 3 | Dom Flows | Automated Scans | `POST /api/security/dom-flows` | Navigate; interact with the page |
 | 3 | Xssi Scan | Automated Scans | `POST /api/security/xssi-scan` | Browse APIs/JSONP first |
 | 3 | Oidc From Network | Automated Scans | `POST /api/security/oidc-analyze` | Browse / OIDC login first |

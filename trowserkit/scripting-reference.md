@@ -100,9 +100,7 @@ The **Quicktests ▾** dropdown in the Script Console toolbar provides ready-mad
 | `2 ClientSurface` | Browser-side triage: which client bug classes to pursue or skip (no active probes) |
 | `3 XssiScan` | XSSI/JSONP scan: script-includable arrays, callbacks, assignments from network log |
 | `3 DomFlows` | Runtime sensor DOM XSS flow graph (source → sink → consequence) |
-| `2 FramesAndOrigins` | List iframes including cross-origin origin/inspectable/outOfScope |
 | `3 XsLeaks` | Cross-site leak differentials (`autoStates` from session traffic/identities; fallback current vs synthetic miss — informational tier; uses mocks — not `--safe`) |
-| `2 JsAudit` | Fetch external `script[src]` bundles; heuristic scan for secrets / internal URLs / debug markers |
 | `LinkCheck` | Check all links on the page for broken URLs |
 | `MonkeyTest` | Random actions with gremlins.js and Monkey Trowser |
 | `3 OidcFromNetwork` | OIDC session posture, then provider audit. Set `issuer` in the script when a BFF/proxy login hides it |
@@ -115,8 +113,7 @@ The **Quicktests ▾** dropdown in the Script Console toolbar provides ready-mad
 | `1 SecurityScan` | Broad passive security: tech stack, JS CVEs, headers, CORS, XSS, mixed content, cookies, source maps, web storage, HTTP methods, path discovery |
 | `3 SamlFromNetwork` | Decode latest SAML from the network log and flag security issues (SSO flow first) |
 | `3 GraphqlAnalysis` | GraphQL security probes; auto-detect endpoint from network log |
-| `ThirdPartyAudit` | Third-party resource inventory (domains, sizes, SRI coverage) |
-| `2 ThirdPartySecurity` | Third-party inventory + SRI (Security quicktests folder) |
+| `ThirdPartyAudit` | Third-party resource inventory (domains, sizes, SRI coverage) — **Compliance** quicktests folder; same as `POST /api/third-party` |
 | `4 TotalLogoutTest` | Semi-manual logout completeness: capture cookies/storage, pause 15s for logout, replay auth, check original URL |
 | `TotalRefresh` | Refresh the page 100 times and check for errors |
 | `TrowserSmokePass` | A simple smoke pass of Trowser itself |
@@ -126,7 +123,6 @@ The **Quicktests ▾** dropdown in the Script Console toolbar provides ready-mad
 | `GetAllPageStrings` | Every text node on the page, one line per segment, for proof-reading |
 | `3 NucleiScan` | Curated nuclei HTTP templates (embedded subset and/or your own) against one or more targets |
 | `4 OAuthFlowFromNetwork` | OAuth/OIDC front-channel flow from the network log: state, PKCE, fragment leaks, mix-up hints |
-| `4 RaceLab` | Race-condition lab: baseline then synchronized request batches (needs `safetyMode` active for mutating requests) |
 | `RequiredForbiddenStrings` | Check that strings must or must not appear on a page |
 | `ResourceLeakProbe` | Before/after resource comparison (GC-forced) around manual or scripted actions |
 | `ScreenReaderTexts` | Screen reader strings: alt, aria-*, title, SVG title/desc (including shadow DOM) |
@@ -1830,7 +1826,7 @@ These helpers match the active REST scanners. Each `Run*` method takes an option
 | `RunRaceLabBaselineAsync` | `RaceLabProfile` | `POST /api/race-lab/baseline` |
 | `RunRaceLabAsync` | `RaceLabProfile`, optional `RaceLabRunOptions` | `POST /api/race-lab/run` (REST requires `safetyMode: "active"`) |
 
-**Race Lab scripting:** Build a `RaceLabProfile` with `RaceLabRequest` rows. Defaults: `Session = RaceLabSessions.AllPeers`, `Role = RaceLabRoles.Observe`. Optional `ResponsePattern` (.NET regex) on any request verifies the response body (empty = skip). Use `RaceLabRoles.Mutate` for single-use actions; register peers first (`RegisterPeer` / `POST /api/peer/register` or `POST /api/peer/spawn`). `RunRaceLabAsync` runs sync → baseline → burst by default (`RaceLabRunOptions`). REST field reference and JSON examples: [trowser-api-reference.md § Race Lab](trowser-api-reference.md#race-lab-multi-session-race--toctou).
+**Race Lab (no embedded quicktest):** Use GUI **More options → Race Lab…** or REST/MCP (`POST /api/race-lab/run`, …). From scripts, build a `RaceLabProfile` with `RaceLabRequest` rows and call `RunRaceLabAsync`. Defaults: `Session = RaceLabSessions.AllPeers`, `Role = RaceLabRoles.Observe`. Optional `ResponsePattern` (.NET regex) on any request verifies the response body (empty = skip). Use `RaceLabRoles.Mutate` for single-use actions; register peers first (`RegisterPeer` / `POST /api/peer/register` or `POST /api/peer/spawn`). `RunRaceLabAsync` runs sync → baseline → burst by default (`RaceLabRunOptions`). REST requires `safetyMode: active` for mutating requests. Reference: [trowser-api-reference.md § Race Lab](trowser-api-reference.md#race-lab-multi-session-race--toctou).
 | `RunCaptchaReplayScan` | `CaptchaReplayScanProbe.CaptchaReplayScanOptions` | `POST /api/security/captcha-replay-scan` |
 | `RunWorkflowSkipScan` | `WorkflowSkipScanProbe.WorkflowSkipScanOptions` | `POST /api/security/workflow-skip-scan` |
 | `RunRateLimitAudit` | `RateLimitAuditProbe.RateLimitAuditOptions` | `POST /api/security/rate-limit-audit` |

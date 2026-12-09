@@ -365,10 +365,16 @@ public sealed class TabOrderChecker
         return (steps, complete, consistent);
     }
 
-    private static bool SameStop(TabOrderStep actual, TabOrderStep expected)
+    internal static bool SameStop(TabOrderStep actual, TabOrderStep expected)
     {
         if (actual.Signature == expected.Signature)
             return true;
+
+        var haveSelector = !string.IsNullOrWhiteSpace(actual.Selector) &&
+                           !string.IsNullOrWhiteSpace(expected.Selector);
+        if (haveSelector)
+            return actual.Selector == expected.Selector;
+
         if (expected.Ref.HasValue && actual.Ref.HasValue && expected.Ref == actual.Ref)
             return true;
         if (!string.IsNullOrWhiteSpace(expected.Label) &&

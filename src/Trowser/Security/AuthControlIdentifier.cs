@@ -230,14 +230,25 @@ public sealed class AuthControlIdentifier
                 includeBrowserCookies: false, ct);
             requestsSent++;
 
+            var baselineRepeat = await SecurityProbeHttp.FetchAsync(
+                _ctx, url, method, headers, body, options.TimeoutMs,
+                includeBrowserCookies: false, ct);
+            requestsSent++;
+
             var baselineOk = ExceptionalConditionHeuristics.IsSuccessStatus(baseline.Status);
-            if (!baselineOk)
+            var repeatOk = ExceptionalConditionHeuristics.IsSuccessStatus(baselineRepeat.Status);
+            var baselineRepeatable = baselineOk && repeatOk && baseline.Status == baselineRepeat.Status;
+
+            if (!baselineRepeatable)
             {
-                _log($"  Baseline HTTP {baseline.Status} — classifications may be inconclusive", "#CCA700");
+                _log(
+                    $"  Baseline not repeatable (A={baseline.Status}, B={baselineRepeat.Status}) — " +
+                    "skipping probes (single-use token or state-changing request?)",
+                    "#CCA700");
             }
             else
             {
-                _log($"  Baseline HTTP {baseline.Status}", "#888888");
+                _log($"  Baseline HTTP {baseline.Status} (repeatable)", "#888888");
             }
 
             var probeCandidates = CollectCandidates(url, headers, body, options, testEveryCookie: !filledFromJar);
@@ -264,6 +275,60 @@ public sealed class AuthControlIdentifier
                 continue;
             }
 
+            var cookieScrubValues = CollectCookieScrubValues(headers);
+
+            AuthzVolatileResponseLearn.LearnResult? volatileLearn = null;
+            string? skipWarning = null;
+            if (!baselineRepeatable)
+            {
+                skipWarning = "baseline-not-repeatable";
+            }
+            else
+            {
+                volatileLearn = AuthzVolatileResponseLearn.Learn(baseline.Body, baselineRepeat.Body);
+                if (volatileLearn.Unstable)
+                {
+                    _log("  Response volatility exceeds caps — comparing strictly (no auto-ignore)", "#CCA700");
+                }
+                else if (volatileLearn.HasEffectiveMasks)
+                {
+                    var capped = volatileLearn.MaskCapped ? " (slot cap — priority masks only)" : "";
+                    _log($"  Learned {volatileLearn.MaskCount} rotating response field(s) from twin baseline{capped}", "#888888");
+                }
+
+                if (!TwinBaselinesMatch(baseline.Body, baselineRepeat.Body, volatileLearn, cookieScrubValues))
+                {
+                    skipWarning = "baseline-body-unstable";
+                    _log("  Twin baseline bodies differ beyond learned rotating fields — skipping probes", "#CCA700");
+                }
+            }
+
+            if (skipWarning != null)
+            {
+                foreach (var candidate in probeCandidates)
+                {
+                    candidates.Add(new CandidateResult
+                    {
+                        Method = method,
+                        Url = url,
+                        Candidate = candidate,
+                        Verdict = ControlVerdict.Inconclusive,
+                        BaselineHeaders = new Dictionary<string, string>(headers, StringComparer.OrdinalIgnoreCase),
+                        BaselineBody = body
+                    });
+                }
+
+                endpointSummaries.Add(new EndpointProbeSummary
+                {
+                    Method = method,
+                    Url = url,
+                    CandidatesTested = probeCandidates.Count,
+                    Inconclusive = true,
+                    Warning = skipWarning
+                });
+                continue;
+            }
+
             _log($"  Testing {probeCandidates.Count} candidate(s)", "#888888");
 
             foreach (var candidate in probeCandidates)
@@ -286,7 +351,9 @@ public sealed class AuthControlIdentifier
                         _ctx, omitUrl, method, omitHeaders, omitBody, options.TimeoutMs,
                         includeBrowserCookies: false, ct);
                     requestsSent++;
-                    omitResult = BuildMutationResult(MutationKind.Omit, baseline, resp, null);
+                    omitResult = BuildMutationResult(
+                        MutationKind.Omit, baseline, resp, null, volatileLearn, cookieScrubValues,
+                        candidate.OriginalValue);
                 }
 
                 // Tamper (skip empty values)
@@ -297,7 +364,9 @@ public sealed class AuthControlIdentifier
                         _ctx, tamperUrl, method, tamperHeaders, tamperBody, options.TimeoutMs,
                         includeBrowserCookies: false, ct);
                     requestsSent++;
-                    tamperResult = BuildMutationResult(MutationKind.Tamper, baseline, resp, tamperedValue);
+                    tamperResult = BuildMutationResult(
+                        MutationKind.Tamper, baseline, resp, tamperedValue, volatileLearn, cookieScrubValues,
+                        candidate.OriginalValue, tamperedValue);
                 }
 
                 var verdict = Classify(baselineOk, omitResult, tamperResult);
@@ -346,6 +415,38 @@ public sealed class AuthControlIdentifier
                     rows.Add(MakeRow(method, url, candidate, "tamper", baseline.Status, tamperResult,
                         verdictLabel, tamperResult.TamperedValue, tamperHeaders, tamperBody, tamperUrl, cookieFlagWarning));
                 }
+            }
+
+            var closing = await SecurityProbeHttp.FetchAsync(
+                _ctx, url, method, headers, body, options.TimeoutMs,
+                includeBrowserCookies: false, ct);
+            requestsSent++;
+
+            var closingDrifted = baseline.Status != closing.Status
+                                 || !AuthzVolatileResponseLearn.BodiesMatchForAuthControl(
+                                     baseline.Body, closing.Body, volatileLearn, BodyMatchOptions, cookieScrubValues);
+            if (closingDrifted)
+            {
+                _log("  Warning: closing baseline drifted — results after the first mutation may be contaminated", "#CCA700");
+                endpointSummaries.Add(new EndpointProbeSummary
+                {
+                    Method = method,
+                    Url = url,
+                    CandidatesTested = probeCandidates.Count,
+                    Inconclusive = false,
+                    Warning = "probe-session-contaminated"
+                });
+            }
+            else if (volatileLearn is { Unstable: true })
+            {
+                endpointSummaries.Add(new EndpointProbeSummary
+                {
+                    Method = method,
+                    Url = url,
+                    CandidatesTested = probeCandidates.Count,
+                    Inconclusive = false,
+                    Warning = "volatile-response-unstable"
+                });
             }
         }
 
@@ -404,12 +505,29 @@ public sealed class AuthControlIdentifier
     ];
 
     /// <summary>
+    /// Leave-one-out probes target credentials that gate access, not CDN/WAF stickiness or analytics cookies.
+    /// </summary>
+    internal static bool ShouldProbeAuthCookie(string name)
+    {
+        if (string.IsNullOrWhiteSpace(name))
+            return false;
+        if (InfrastructureCookieClassifier.IsInfrastructureCookie(name))
+            return false;
+        if (CookieAuditChecker.IsJsReadableByDesign(name)
+            && !SessionCookieDetector.IsSessionCookieName(name))
+            return false;
+        return true;
+    }
+
+    /// <summary>
     /// Jar-filled cookies are probed only when the name looks like a session, a token,
     /// or a known framework auth cookie. Analytics, consent, and theme cookies stay on
     /// the baseline and are not separate candidates.
     /// </summary>
     internal static bool IsJarAuthCookieCandidate(string name)
     {
+        if (!ShouldProbeAuthCookie(name))
+            return false;
         if (SessionCookieDetector.IsSessionCookieName(name) || IsInterestingFieldName(name))
             return true;
         if (string.IsNullOrWhiteSpace(name))
@@ -635,11 +753,13 @@ public sealed class AuthControlIdentifier
         var list = new List<Candidate>();
         var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
-        // Explicit Cookie headers: every cookie. Jar-filled headers: session and token names only.
+        // Explicit Cookie headers: every cookie except infrastructure/analytics. Jar-filled headers: session and token names only.
         if (headers.TryGetValue("Cookie", out var cookieHeader) && !string.IsNullOrWhiteSpace(cookieHeader))
         {
             foreach (var (name, value) in ParseCookieHeader(cookieHeader))
             {
+                if (!ShouldProbeAuthCookie(name))
+                    continue;
                 if (!testEveryCookie && !IsJarAuthCookieCandidate(name))
                     continue;
                 var key = $"cookie:{name}";
@@ -882,9 +1002,15 @@ public sealed class AuthControlIdentifier
         MutationKind mutation,
         SecurityProbeHttp.FetchResult baseline,
         SecurityProbeHttp.FetchResult probe,
-        string? tamperedValue)
+        string? tamperedValue,
+        AuthzVolatileResponseLearn.LearnResult? volatileLearn,
+        IReadOnlyList<string> cookieScrubValues,
+        string? candidateOriginalValue,
+        string? tamperedValueForScrub = null)
     {
-        var bodiesMatch = AuthzBodyMatcher.BodiesMatch(baseline.Body ?? "", probe.Body ?? "", BodyMatchOptions);
+        var scrub = BuildScrubValues(cookieScrubValues, candidateOriginalValue, tamperedValueForScrub ?? tamperedValue);
+        var bodiesMatch = AuthzVolatileResponseLearn.BodiesMatchForAuthControl(
+            baseline.Body, probe.Body, volatileLearn, BodyMatchOptions, scrub);
         var statusSame = baseline.Status == probe.Status;
         // Auth denial is always a change even if body somehow matches
         var denyFlip = ExceptionalConditionHeuristics.IsSuccessStatus(baseline.Status)
@@ -900,6 +1026,44 @@ public sealed class AuthControlIdentifier
             ResponseChanged = changed,
             TamperedValue = tamperedValue
         };
+    }
+
+    /// <summary>
+    /// Mutation diffs are only meaningful when two untouched replays compare equal under the same rules.
+    /// </summary>
+    internal static bool TwinBaselinesMatch(
+        string? bodyA,
+        string? bodyB,
+        AuthzVolatileResponseLearn.LearnResult? volatileLearn,
+        IReadOnlyList<string> cookieScrubValues) =>
+        AuthzVolatileResponseLearn.BodiesMatchForAuthControl(
+            bodyA, bodyB, volatileLearn, BodyMatchOptions, cookieScrubValues);
+
+    private static IReadOnlyList<string> CollectCookieScrubValues(IReadOnlyDictionary<string, string> headers)
+    {
+        if (!headers.TryGetValue("Cookie", out var cookieHeader) || string.IsNullOrWhiteSpace(cookieHeader))
+            return Array.Empty<string>();
+
+        return ParseCookieHeader(cookieHeader)
+            .Select(c => c.Value)
+            .Where(v => !string.IsNullOrEmpty(v) && v.Length >= AuthzVolatileResponseLearn.MinTokenLength)
+            .Distinct(StringComparer.Ordinal)
+            .ToList();
+    }
+
+    private static List<string> BuildScrubValues(
+        IReadOnlyList<string> cookieScrubValues,
+        string? original,
+        string? tampered)
+    {
+        var set = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var value in cookieScrubValues)
+            set.Add(value);
+        if (!string.IsNullOrEmpty(original))
+            set.Add(original);
+        if (!string.IsNullOrEmpty(tampered) && !string.Equals(tampered, original, StringComparison.Ordinal))
+            set.Add(tampered);
+        return set.ToList();
     }
 
     internal static void ApplyMutation(

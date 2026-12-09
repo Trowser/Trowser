@@ -83,7 +83,7 @@ Fixture host: `https://trowser-regression.test` (never contacts a real network w
 | Test | Status |
 |------|--------|
 | `07-active-scanners` | **Structural** for SQLi / AutoScan / CSRF (static mocks lack differential server behavior; AutoScan may also hit real DNS for discovery helpers). Path-traversal can FLAG when mock returns `passwd`-like bodies — treated as best-effort, not a hard true-positive gate. |
-| `11-auth-control-identifier` | Local `HttpListener` oracle: session cookie **enforced**, tracking cookie **presence-only**, `Authorization` **enforced**, `RequestVerificationToken` **ignored**. |
+| `11-auth-control-identifier` | Local **Auth Control simulator** (`127.0.0.1:17923`): classic JSON gate (**enforced** / **presence-only** / **ignored** oracles), rotating `data-context-token` HTML (**ignored** when not gated), gated HTML rotation (**enforced**), same-status JSON body diff (**enforced** — over-mask guard), rotating query `csrf` (**ignored**), infra `__cf_bm` not probed, twin baseline **unrepeatable** → **inconclusive**. Catalog `GET /`. |
 | `08-cache-map` | Tech-stack cache identify: `CF-Cache-Status: HIT` + `Age` → `cache.detected`; `no-store` twin → not detected. Map/pollution are structural (HttpClient bypasses WebView mocks). |
 | `09-http-smuggling` | Offline oracles: TE-TE same-class status is clean; Via-only passive is not elevated; CL.TE/TE.CL builders stay PortSwigger-shaped. Live desync TP is not mocked. |
 | `10-whisper-clues` | GET-password + hidden inputs are clues; CSP/javascript: are not (Shadow); same clue not in `newClues` on second visit; cache/tech once per domain; Copy bundle includes details. Internal comment / FAQ textarea is not `chat-ui`; Intercom global is. |

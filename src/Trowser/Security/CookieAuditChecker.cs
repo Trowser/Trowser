@@ -35,7 +35,7 @@ public class CookieAuditChecker
     [
         "_ga", "_gid", "_gat", "_gcl_", "_fbp", "_fbc", "__utm", "_hj", "mp_",
         "intercom", "crisp", "cookieconsent", "cconsent", "optanon", "euconsent",
-        "__cf_bm", "cf_clearance", "_pk_", "matomo", "hubspot", "hs-scripts",
+        "__cf_bm", "cf_clearance", "__dpl", "_pk_", "matomo", "hubspot", "hs-scripts",
         "amplitude", "segment", "ajs_", "ph_", "sp_", "tk_lr", "tk_or"
     ];
 

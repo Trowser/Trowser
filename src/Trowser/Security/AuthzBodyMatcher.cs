@@ -112,6 +112,9 @@ public static class AuthzBodyMatcher
         "generatedAt", "generated_at", "date", "datetime", "serverTime", "server_time"
     ];
 
+    /// <summary>Fields <see cref="AuthzBodyMatchStrategy.NormalizedJson"/> ignores when no explicit list is given.</summary>
+    public static IReadOnlyList<string> DefaultIgnoreFieldNames => DefaultIgnoreFields;
+
     public static string ComputeMatchHash(string body, AuthzBodyMatchOptions options)
     {
         var fingerprint = ComputeFingerprint(body, options);

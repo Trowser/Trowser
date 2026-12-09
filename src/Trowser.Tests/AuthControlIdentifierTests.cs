@@ -329,6 +329,56 @@ public class AuthControlIdentifierTests
     }
 
     [Fact]
+    public void should_probe_auth_cookie_skips_cdn_and_analytics()
+    {
+        Assert.False(AuthControlIdentifier.ShouldProbeAuthCookie("__cf_bm"));
+        Assert.False(AuthControlIdentifier.ShouldProbeAuthCookie("__dpl"));
+        Assert.False(AuthControlIdentifier.ShouldProbeAuthCookie("_ga"));
+        Assert.True(AuthControlIdentifier.ShouldProbeAuthCookie("session"));
+        Assert.True(AuthControlIdentifier.ShouldProbeAuthCookie(".AspNetCore.Cookies"));
+    }
+
+    [Fact]
+    public void collect_candidates_skips_cf_bm_on_explicit_cookie_header()
+    {
+        var headers = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
+        {
+            ["Cookie"] = "session=sess-ok; __cf_bm=abc123456789012345; __dpl=xyz123456789012345"
+        };
+        var options = new AuthControlIdentifier.ProbeOptions
+        {
+            Endpoints = Array.Empty<EndpointProbeItem>(),
+            AllHeaders = false
+        };
+
+        var candidates = AuthControlIdentifier.CollectCandidates("https://example.com/", headers, null, options);
+
+        Assert.Contains(candidates, c => c.Name == "session");
+        Assert.DoesNotContain(candidates, c => c.Name == "__cf_bm");
+        Assert.DoesNotContain(candidates, c => c.Name == "__dpl");
+    }
+
+    [Fact]
+    public void twin_baselines_match_after_learning_rotating_token()
+    {
+        const string a = """{"ok":true,"csrf":"aaabbbcccdddeeefffggg1111"}""";
+        const string b = """{"ok":true,"csrf":"zzzbbbcccdddeeefffggg2222"}""";
+        var learn = AuthzVolatileResponseLearn.Learn(a, b);
+
+        Assert.True(AuthControlIdentifier.TwinBaselinesMatch(a, b, learn, Array.Empty<string>()));
+    }
+
+    [Fact]
+    public void twin_baselines_differing_beyond_learned_fields_do_not_match()
+    {
+        const string a = """{"ok":true,"hits":1}""";
+        const string b = """{"ok":true,"hits":2}""";
+        var learn = AuthzVolatileResponseLearn.Learn(a, b);
+
+        Assert.False(AuthControlIdentifier.TwinBaselinesMatch(a, b, learn, Array.Empty<string>()));
+    }
+
+    [Fact]
     public void apply_jar_cookie_header_ignores_blank_jar_and_blank_template()
     {
         var headers = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)

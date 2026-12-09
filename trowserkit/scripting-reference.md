@@ -905,7 +905,7 @@ foreach (var s in GetPeerCanarySightings("peer1"))
 
 ## Auth Control Identifier
 
-Identify which cookies, headers, and token fields **actually gate** a captured request: baseline replay (captured headers/body; each probe is HttpClient, not a live browser cookie attach), then **omit** and **one-character tamper** leave-one-out probes. When the captured request has no `Cookie` header, the baseline copies every cookie the browser would send for that URL, and only session, token, or framework auth-cookie names from that fill are probed (including `.AspNetCore.Cookies`). An explicit `Cookie` header is left unchanged and every cookie on it is probed. Prefer the **Endpoint Probe** dialog (probe **Auth Control Identifier**) or the HTTP Request Editor button **Identify auth controls…**.
+Identify which cookies, headers, and token fields **actually gate** a captured request: **two identical baseline replays** (repeatability gate; learns rotating response tokens to ignore), then **omit** and **one-character tamper** leave-one-out probes (HttpClient; not a live browser cookie attach on each probe). When the captured request has no `Cookie` header, the baseline copies every cookie the browser would send for that URL, and only session, token, or framework auth-cookie names from that fill are probed (including `.AspNetCore.Cookies`). An explicit `Cookie` header is left unchanged and every cookie on it is probed. Prefer the **Endpoint Probe** dialog (probe **Auth Control Identifier**) or the HTTP Request Editor button **Identify auth controls…**.
 
 | Method | Parameters | Returns |
 |--------|------------|---------|

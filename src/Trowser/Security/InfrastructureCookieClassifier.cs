@@ -42,6 +42,11 @@ public static class InfrastructureCookieClassifier
             || lower.Equals("cf_clearance", StringComparison.Ordinal))
             return false; // analytics/WAF challenge — handled elsewhere
 
+        if (lower.Equals("__cf_bm", StringComparison.Ordinal)
+            || lower.Equals("__dpl", StringComparison.Ordinal)
+            || lower.StartsWith("__vercel", StringComparison.Ordinal))
+            return true;
+
         if (lower.StartsWith("pingfed", StringComparison.Ordinal))
             return true;
 

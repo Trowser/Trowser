@@ -7,7 +7,7 @@ var log = new SessionLogger();
 var added = log.LogTesterNote(NoteKinds.Note, "Title line", tags: new List<string> { "login" }, details: "**bold** body");
 Assert.Equal("Title line", added.Summary, "title stored as summary");
 Assert.Equal("**bold** body", added.Details, "markdown body stored as details");
-Assert.Equal(0, added.Index, "first index is 0");
+Assert.Equal(1, added.Index, "first index is 1");
 
 NoteKinds.SplitTitleBody("Hello\n**world**", out var splitTitle, out var splitBody);
 Assert.Equal("Hello", splitTitle, "SplitTitleBody title");

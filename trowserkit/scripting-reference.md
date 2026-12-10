@@ -109,7 +109,7 @@ The **Quicktests ▾** dropdown in the Script Console toolbar provides ready-mad
 | `TabOrderCheck` | Real Tab + Shift+Tab walk; skipped focusables, traps, reading order, Shift+Tab consistency |
 | `ToggleScreenCurtain` | Toggle blind-testing screen curtain (same as Ctrl+Shift+B) |
 | `RequestFuzzer` | 500 hunt from the network log: structural JSON faults, naughty strings, Content-Type matrix; injection when `fuzzLevel` is `aggressive` |
-| `2 SecretsHarvest` | Unified secret/credential scan: JS bundles, cookies, storage, network responses, page text, source maps |
+| `2 SecretsHarvest` | Unified secret/credential scan: JS bundles, inline/SSR state, cookies, storage, network responses, page text, source maps; coverage WARN lines, new-since-last-run |
 | `1 SecurityScan` | Broad passive security: tech stack, JS CVEs, headers, CORS, XSS, mixed content, cookies, source maps, web storage, HTTP methods, path discovery |
 | `3 SamlFromNetwork` | Decode latest SAML from the network log and flag security issues (SSO flow first) |
 | `3 GraphqlAnalysis` | GraphQL security probes; auto-detect endpoint from network log |
@@ -302,7 +302,7 @@ Child namespaces are not imported. Spell them out: `Trowser.Security.Nuclei`, `T
 | `Network` | `NetworkLog` | Network traffic log with query methods |
 
 All automation methods are available as top-level calls (no object prefix needed):
-`Navigate`, `GoBack`, `GoForward`, `Click`, `Type`, `Select`, `Hover`, `PressKey`, `Scroll`, `GetText`, `GetAttribute`, `GetProperty`, `IsChecked`, `Exists`, `Count`, `Extract`, `GetWebMcpTools`, `CallWebMcpTool`, `WaitForElement`, `WaitForRequest`, `WaitForNavigation`, `WaitForFinalNavigation`, `WaitForIdle`, `Sleep`, `ExecuteJs`, `GetRandomTestData`, `Fetch`, `FetchBatchAsync`, `Screenshot`, `Log`, `GetCookies`, `GetCookie`, `SetCookie`, `DeleteCookie`, `ClearCookies`, `GetAllStorage`, `GetStorageItem`, `SetStorageItem`, `DeleteStorageItem`, `ClearStorage`, `SetNetworkThrottle`, `ClearNetworkThrottle`, `MockResponse`, `RemoveMock`, `ClearMocks`, `GetMockRules`, `AddInterceptRule`, `RemoveInterceptRule`, `ClearInterceptRules`, `GetInterceptRules`, `GetPendingRequests`, `ResolvePendingRequest`, `RunInterrupterTest`, `ClearAll`, `ClearSession`, `PrintStorageSecurityReport`, `AssertStorageSecurity`, `CheckHttpMethods`, `PrintHttpMethodsReport`, `AssertHttpMethodsClean`, `CheckAttackSurface`, `PrintAttackSurfaceReport`, `TryDecodeSamlFromNetwork`, `PrintSamlFromNetworkReport`, `AssertSamlSecurity`, `RunAutoScan`, `PrintAutoScanReport`, `AssertAutoScanClean`, `RunSecretsHarvest`, `PrintSecretsHarvestReport`, `AssertSecretsClean`, `RunFirewallTest`, `PrintFirewallTestReport`, `AssertFirewallTestClean`, `RunJwtAnalysis`, `PrintJwtAnalysisReport`, `AssertJwtAnalysisClean`, `RunOidcAnalysis`, `PrintOidcAnalysisReport`, `AssertOidcAnalysisClean`, `RunGraphqlAnalysis`, `PrintGraphqlAnalysisReport`, `AssertGraphqlAnalysisClean`, `RunJavaScriptStaticAudit`, `PrintJavaScriptStaticAuditReport`, `AssertJavaScriptStaticAuditClean`, `RunHttpSmugglingScan`, `PrintHttpSmugglingReport`, `AssertHttpSmugglingClean`, `RunWafBypassScan`, `PrintWafBypassReport`, `AssertWafBypassEffective`.
+`Navigate`, `GoBack`, `GoForward`, `Click`, `Type`, `Select`, `Hover`, `PressKey`, `Scroll`, `GetText`, `GetAttribute`, `GetProperty`, `IsChecked`, `Exists`, `Count`, `Extract`, `GetWebMcpTools`, `CallWebMcpTool`, `WaitForElement`, `WaitForRequest`, `WaitForNavigation`, `WaitForFinalNavigation`, `WaitForIdle`, `Sleep`, `ExecuteJs`, `GetRandomTestData`, `Fetch`, `FetchBatchAsync`, `Screenshot`, `Log`, `GetCookies`, `GetCookie`, `SetCookie`, `DeleteCookie`, `ClearCookies`, `GetAllStorage`, `GetStorageItem`, `SetStorageItem`, `DeleteStorageItem`, `ClearStorage`, `SetNetworkThrottle`, `ClearNetworkThrottle`, `MockResponse`, `RemoveMock`, `ClearMocks`, `GetMockRules`, `AddInterceptRule`, `RemoveInterceptRule`, `ClearInterceptRules`, `GetInterceptRules`, `GetPendingRequests`, `ResolvePendingRequest`, `RunInterrupterTest`, `ClearAll`, `ClearSession`, `PrintStorageSecurityReport`, `AssertStorageSecurity`, `CheckHttpMethods`, `PrintHttpMethodsReport`, `AssertHttpMethodsClean`, `CheckAttackSurface`, `PrintAttackSurfaceReport`, `TryDecodeSamlFromNetwork`, `PrintSamlFromNetworkReport`, `AssertSamlSecurity`, `RunAutoScan`, `PrintAutoScanReport`, `AssertAutoScanClean`, `RunSecretsHarvest`, `PrintSecretsHarvestReport`, `AssertSecretsClean`, `SecretsHarvestTriage`, `GetSecretsHarvestMemory`, `ClearSecretsHarvestMemory`, `RunFirewallTest`, `PrintFirewallTestReport`, `AssertFirewallTestClean`, `RunJwtAnalysis`, `PrintJwtAnalysisReport`, `AssertJwtAnalysisClean`, `RunOidcAnalysis`, `PrintOidcAnalysisReport`, `AssertOidcAnalysisClean`, `RunGraphqlAnalysis`, `PrintGraphqlAnalysisReport`, `AssertGraphqlAnalysisClean`, `RunJavaScriptStaticAudit`, `PrintJavaScriptStaticAuditReport`, `AssertJavaScriptStaticAuditClean`, `RunHttpSmugglingScan`, `PrintHttpSmugglingReport`, `AssertHttpSmugglingClean`, `RunWafBypassScan`, `PrintWafBypassReport`, `AssertWafBypassEffective`.
 
 Locator factory methods (also top-level): `ByRole`, `ByLabel`, `ByText`, `ByPlaceholder`, `ByTestId`, `ByFrame`.
 
@@ -1514,13 +1514,16 @@ Unified **secret/credential harvesting** across all browser sources in one call:
 
 | Method | Parameters | Returns |
 |--------|------------|---------|
-| `RunSecretsHarvest` | `bool includeJsBundles = true, bool includeCookiesAndStorage = true, bool includeNetworkResponses = true, bool includePageText = true, bool includeSourceMaps = true, int maxJsScripts = 20, int maxNetworkResponses = 100, int timeoutMs = 30000` | `Task<HarvestResult>` |
-| `PrintSecretsHarvestReport` | Same as `RunSecretsHarvest`, plus `bool includeDetails = true` | `Task<HarvestResult>` |
+| `RunSecretsHarvest` | `bool includeJsBundles = true, bool includeCookiesAndStorage = true, bool includeNetworkResponses = true, bool includePageText = true, bool includeSourceMaps = true, int maxJsScripts = 150, int maxNetworkResponses = 100, int timeoutMs = 30000, bool includeThirdParty = false, string[]? skipHosts = null, int timeBudgetMs = 15000, string scope = "session", bool useMemory = true` | `Task<HarvestResult>` |
+| `PrintSecretsHarvestReport` | Same as `RunSecretsHarvest`, plus `bool includeDetails = true`, optional precomputed `HarvestResult result` | `Task<HarvestResult>` |
 | `AssertSecretsClean` | `string? minSeverity = null, string? message = null` | `Task` |
+| `SecretsHarvestTriage` | `string fingerprint, string state, string? note = null, string? host = null` (`state`: `open` \| `accepted` \| `ignored`) | `Task<SecretsHarvestMemory.Entry>` |
+| `GetSecretsHarvestMemory` | `string? host = null` | `Task<SecretsHarvestMemory.HostMemory>` |
+| `ClearSecretsHarvestMemory` | `string? host = null` | `Task<bool>` |
 
-**HarvestResult:** `Url`, `TotalFindings`, `Findings`, `IsClean`, `Summary`, `SourcesScanned`, `Errors`, `ElapsedMs`, `GetByMinSeverity(severity)`, `Format(includeDetails?)`
+**HarvestResult:** `Url`, `TotalFindings`, `LeakCount`, `ContextCount`, `Findings`, `IsClean` (all rows), `IsLeakFree(minSeverity?)` (triaged findings excluded), `Summary`, `SourcesScanned`, `Errors`, `Warnings`, `ElapsedMs`, `Coverage` (scripts discovered/scanned/skipped, `PageLooksLikeError`, `BudgetExhausted`, `RulesLoaded`, `Warnings()`), `NewCount`, `TriagedCount`, `MemoryHost`, `GetByMinSeverity(severity)`, `GetLeaksByMinSeverity(severity)`, `Format(includeDetails?)` (prints credential leaks first, then exposure context).
 
-**SecretFinding:** `Source`, `Category`, `Severity`, `Location`, `Description`, `Snippet`
+**SecretFinding:** `Source`, `Category`, `Role` (`leak` | `context`), `Severity`, `Location`, `Description`, `Snippet` (masked), `RuleId`, `KeyPath`, `Hint`, `Fingerprint`, `IsNew`, `Triage`
 
 **HarvestSummary:** `Critical`, `High`, `Medium`, `Low`, `Info`, `BySource`, `ByCategory`
 
@@ -1529,7 +1532,7 @@ Unified **secret/credential harvesting** across all browser sources in one call:
 **Categories:** `jwt-token`, `jwt-in-url`, `sensitive-query-param`, `jwt-sensitive-claim`, `api-key`, `bearer-token`, `password`, `aws-access-key`, `private-key`, `connection-string`, `secret-assignment`, `email-password-combo`, `hardcoded-credential`, `internal-url`, `debug-flag`, `source-map-exposed`, `debug-mode-active`, and more.
 
 ```csharp
-// Assert no secrets exposed
+// Assert no credential leaks (JWT in storage may appear as context, not fail)
 await AssertSecretsClean();
 
 // Only fail on high/critical
@@ -1548,6 +1551,13 @@ var jsOnly = await RunSecretsHarvest(
 
 // Printed report with color
 await PrintSecretsHarvestReport(includeDetails: true);
+
+// Honest clean: warn when coverage is thin
+foreach (var w in result.Coverage.Warnings()) Log("WARN: " + w);
+
+// Accept a known-public key so it stops failing the assert on this host
+var known = result.Findings.First(f => f.RuleId == "google-api-key");
+await SecretsHarvestTriage(known.Fingerprint, "accepted", "restricted browser key");
 ```
 
 ---

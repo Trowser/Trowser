@@ -9353,3 +9353,28 @@ paths:
       responses:
         "200":
           description: Success
+
+
+  /api/security/secrets-harvest/memory:
+    get:
+      operationId: get_security_secrets_harvest_memory
+      tags: [Security Testing]
+      summary: "Per-host secrets-harvest memory: fingerprints, rule ids, first/last seen, triage states (never values)."
+      responses:
+        "200":
+          description: Success
+
+
+  /api/security/secrets-harvest/triage:
+    post:
+      operationId: post_security_secrets_harvest_triage
+      tags: [Security Testing]
+      summary: "Set a secrets-harvest finding's triage state in local per-host memory: { fingerprint, state: open/accepted/ignored, note?, host? }."
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+      responses:
+        "200":
+          description: Success

@@ -89,16 +89,23 @@ These quicktests run passive or low-impact analyses. They read the page DOM, che
 
 | Source | What it finds |
 |--------|---------------|
-| JS bundles | Hardcoded passwords, API keys, internal URLs, debug markers |
+| JS bundles | Provider-format secrets, hardcoded credentials (scripts from the whole session, captured bodies reused) |
+| Inline scripts & SSR state | `__NEXT_DATA__`, `__NUXT__`, `__INITIAL_STATE__`, JSON script tags |
 | Cookies & storage | JWT tokens, auth tokens, PII |
 | Network responses | Leaked credentials, bearer tokens, password hashes in API responses |
 | Network request headers | Bearer tokens, API keys in Authorization/X-Api-Key headers |
 | Visible page text | Debug output, exposed secrets on the page |
 | Source maps | Exposed `.map` files, framework debug mode indicators |
 
-**What to look for:** CRITICAL findings (hardcoded credentials, leaked passwords in API responses) need immediate attention. HIGH findings (JWT tokens in localStorage, API keys in JS) are common but still risky.
+**What to look for:** The assert fails on **credential leaks** at medium+ (`role: leak`), not on exposure context (session JWTs in storage, in-flight `Authorization` headers, Google `AIza` browser keys). CRITICAL/HIGH **leaks** (hardcoded passwords, `sk_live_`, AWS key pairs) need immediate attention. Context rows are still printed under “Exposure context” for review.
 
-**Prerequisites:** Browse the application first — the network response scan only checks traffic that has already been captured.
+Public-by-design keys (Google `AIza`, Stripe `pk_live`, Mapbox `pk.`, PostHog, Segment, reCAPTCHA, …) are listed as an **integration inventory** (context, info) with a hint on what to check. The generic `key = "value"` rule is strict and capped at medium.
+
+**Coverage and WARN lines:** the log prints how many scripts were discovered and scanned. `WARN` lines appear when the page looks like an error page, the time budget ran out, or fewer than half the first-party scripts were scanned. They don't fail the test, but a clean result next to a WARN means little.
+
+**Memory and triage:** each finding has a `fingerprint`. Mark a known-public key or a false positive with `await SecretsHarvestTriage("<fp>", "accepted")` or `"ignored"`; REST is `POST /api/security/secrets-harvest/triage`. On later runs the finding is still listed, but it no longer fails the assert. Findings not seen on the host before are printed as "new since last run".
+
+**Prerequisites:** Browse the application first — the network response scan only checks traffic that has already been captured, and the script set is taken from the whole session.
 
 **JS bundles only:** The same bundle heuristics also run inside this pipeline. For a bundle-only pass without the other sources, use **`POST /api/security/js-audit`** / MCP `browser_security_js_audit` (`safetyMode: active`) or scripting `RunJavaScriptStaticAudit`.
 

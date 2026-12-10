@@ -2048,13 +2048,10 @@ internal async Task<object> BuildSecuritySecretsHarvestAsync(JsonBody body)
         // safe mode. Fetching *additional* JS bundles and source maps makes new outbound requests, so those
         // are gated behind active/aggressive (matching the audit-all pipeline).
         var safety = SafetyGate.Resolve(body);
-        if (!safety.AllowsProbes())
-        {
-            var gateError = SafetyGate.RequireAtLeast(safety, SafetyMode.Safe,
-                "Secrets harvest reads cookies, storage, network log, and page text (passive); active also fetches JS bundles and source maps");
-            if (gateError != null)
-                throw new ApiCommandException(400, gateError.Value);
-        }
+        var gateError = SafetyGate.RequireAtLeast(safety, SafetyMode.Passive,
+            "Secrets harvest reads cookies, storage, network log, and page text (passive); active also fetches JS bundles and source maps");
+        if (gateError != null)
+            throw new ApiCommandException(400, gateError.Value);
 
         var allowActiveFetch = safety.AllowsWriteVerbs();
         var options = new Security.SecretsHarvestPipeline.HarvestOptions
@@ -2064,47 +2061,22 @@ internal async Task<object> BuildSecuritySecretsHarvestAsync(JsonBody body)
             IncludeNetworkResponses = body.GetBool("includeNetworkResponses", true),
             IncludePageText = body.GetBool("includePageText", true),
             IncludeSourceMaps = allowActiveFetch && body.GetBool("includeSourceMaps", true),
-            MaxJsScripts = body.GetInt("maxJsScripts", 20),
+            MaxJsScripts = Math.Clamp(body.GetInt("maxScripts", body.GetInt("maxJsScripts", 150)), 1, 1000),
             MaxNetworkResponses = body.GetInt("maxNetworkResponses", 100),
             MaxBytesPerFile = Math.Clamp(body.GetInt("maxBytesPerFile", 1_048_576), 8_192, 2_000_000),
             IncludeHtmlComments = body.GetBool("includeHtmlComments", true),
-            TimeoutMs = body.GetInt("timeoutMs", 30000)
+            TimeoutMs = body.GetInt("timeoutMs", 30000),
+            IncludeThirdParty = body.GetBool("includeThirdParty", false),
+            SkipHosts = body.GetStringList("skipHosts"),
+            TimeBudgetMs = Math.Clamp(body.GetInt("timeBudgetMs", 15000), 1_000, 600_000),
+            Scope = Security.SecretsHarvestPipeline.NormalizeScope(body.GetString("scope")),
+            UseMemory = body.GetBool("useMemory", true)
         };
 
         try
         {
             var result = await Security.SecretsHarvestPipeline.RunAsync(_context, options);
-            return new
-            {
-                timestamp = result.Timestamp,
-                url = result.Url,
-                totalFindings = result.TotalFindings,
-                filteredNoise = result.FilteredNoise,
-                warnings = result.Warnings,
-                findings = result.Findings.Select(f => new
-                {
-                    f.Source,
-                    f.Category,
-                    f.Severity,
-                    f.Location,
-                    f.Description,
-                    f.Snippet
-                }).ToList(),
-                summary = new
-                {
-                    result.Summary.Critical,
-                    result.Summary.High,
-                    result.Summary.Medium,
-                    result.Summary.Low,
-                    result.Summary.Info,
-                    bySource = result.Summary.BySource,
-                    byCategory = result.Summary.ByCategory
-                },
-                sourcesScanned = result.SourcesScanned,
-                passiveOnly = !allowActiveFetch,
-                errors = result.Errors,
-                elapsedMs = result.ElapsedMs
-            };
+            return Security.SecretsHarvestPipeline.ToApiPayload(result, passiveOnly: !allowActiveFetch);
         }
         catch (ApiCommandException)
         {
@@ -2115,6 +2087,65 @@ internal async Task<object> BuildSecuritySecretsHarvestAsync(JsonBody body)
             throw new ApiCommandException(500, $"Secrets harvest failed: {ex.Message}");
         }
     }
+
+private Task HandlePostSecuritySecretsHarvestTriage(HttpListenerRequest request, HttpListenerResponse response) =>
+    RespondAsync(request, response, BuildSecuritySecretsHarvestTriageAsync);
+
+/// <summary>Local Trowser state only: sets a fingerprint's triage state in per-host harvest memory.</summary>
+internal async Task<object> BuildSecuritySecretsHarvestTriageAsync(JsonBody body)
+    {
+        var fingerprint = body.GetString("fingerprint");
+        var state = body.GetString("state");
+        if (string.IsNullOrWhiteSpace(fingerprint) || string.IsNullOrWhiteSpace(state))
+            throw new ApiCommandException(400, "'fingerprint' and 'state' (open | accepted | ignored) are required");
+        try
+        {
+            var entry = await _context.SecretsHarvestTriage(fingerprint, state, body.GetString("note"), body.GetString("host"));
+            return new { ok = true, entry };
+        }
+        catch (ArgumentException ex)
+        {
+            throw new ApiCommandException(400, ex.Message);
+        }
+    }
+
+private async Task HandleGetSecuritySecretsHarvestMemory(HttpListenerRequest request, HttpListenerResponse response)
+    {
+        try
+        {
+            await WriteSuccess(response, await BuildSecretsHarvestMemoryAsync(request.QueryString["host"]));
+        }
+        catch (ApiCommandException ex)
+        {
+            await WriteError(response, ex);
+        }
+    }
+
+internal Task<object> BuildSecuritySecretsHarvestMemoryAsync(JsonBody body) =>
+    BuildSecretsHarvestMemoryAsync(body.GetString("host"));
+
+internal async Task<object> BuildSecretsHarvestMemoryAsync(string? host)
+    {
+        try
+        {
+            return BuildSecretsHarvestMemoryPayload(await _context.GetSecretsHarvestMemory(host));
+        }
+        catch (ArgumentException ex)
+        {
+            throw new ApiCommandException(400, ex.Message);
+        }
+    }
+
+internal static object BuildSecretsHarvestMemoryPayload(Security.SecretsHarvestMemory.HostMemory memory) => new
+{
+    host = memory.Host,
+    updatedAt = memory.UpdatedAt,
+    runs = memory.Runs,
+    total = memory.Entries.Count,
+    accepted = memory.Entries.Values.Count(e => e.State == Security.SecretsHarvestMemory.StateAccepted),
+    ignored = memory.Entries.Values.Count(e => e.State == Security.SecretsHarvestMemory.StateIgnored),
+    entries = memory.Entries.Values.OrderByDescending(e => e.LastSeen).ToList()
+};
 
 private Task HandlePostSecurityGraphqlAnalyze(HttpListenerRequest request, HttpListenerResponse response) =>
     RespondAsync(request, response, BuildSecurityGraphqlAnalyzeAsync);

@@ -22,7 +22,10 @@ public static class SecretsCategoryMapper
                 or "connection-string" or "secret-assignment" or "email-password-combo"
                 or "hardcoded-credential" or "api-key-in-request" or "plaintext-password-in-transit"
                 or "credit-card" or "secret" or "token"
+                or "aws-key-pair" or "aws-secret-key" or "webhook-url" or "password-hash" or "cryptojs-key"
                 => "credential-exposure",
+
+            "public-client-key" or "cryptojs-ciphertext" => cat,
 
             "source-map-exposed" or "debug-mode-active" => "source-maps",
 

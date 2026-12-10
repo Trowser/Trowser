@@ -100,7 +100,9 @@ public class SourceMapChecker
         _webView = webView ?? throw new ArgumentNullException(nameof(webView));
     }
 
-    public async Task<SourceMapResult> RunAsync(CancellationToken cancellationToken = default)
+    public async Task<SourceMapResult> RunAsync(
+        bool scanMapSourcesForSecrets = false,
+        CancellationToken cancellationToken = default)
     {
         cancellationToken.ThrowIfCancellationRequested();
         var findings = new List<SourceMapFinding>();
@@ -143,7 +145,7 @@ public class SourceMapChecker
             if (resolved != null) mapUrlsToProbe.Add(resolved);
         }
 
-        await ProbeMapFiles(mapUrlsToProbe, findings, cancellationToken);
+        await ProbeMapFiles(mapUrlsToProbe, findings, cancellationToken, scanMapSourcesForSecrets);
 
         return new SourceMapResult
         {
@@ -330,8 +332,10 @@ public class SourceMapChecker
         }
     }
 
+    private const int MaxSourceMapBytesForSecretScan = 4_194_304;
+
     private async Task ProbeMapFiles(HashSet<string> urls, List<SourceMapFinding> findings,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken, bool scanMapSourcesForSecrets)
     {
         var semaphore = new SemaphoreSlim(10);
         var tasks = urls.Select(async url =>
@@ -350,8 +354,10 @@ public class SourceMapChecker
                     return;
 
                 var ct = response.Content.Headers.ContentType?.MediaType ?? "";
-                var bodyPrefix = await ReadContentPrefixAsync(response.Content, 65536);
-                var textPrefix = Encoding.UTF8.GetString(bodyPrefix);
+                var maxRead = scanMapSourcesForSecrets ? MaxSourceMapBytesForSecretScan : 65536;
+                var bodyBytes = await ReadContentPrefixAsync(response.Content, maxRead);
+                var bodyText = Encoding.UTF8.GetString(bodyBytes);
+                var textPrefix = bodyText.Length > 65536 ? bodyText[..65536] : bodyText;
 
                 // SPA catch-all: .map URL returns the HTML shell, not application/json with mappings/sources.
                 if (ct.Contains("text/html", StringComparison.OrdinalIgnoreCase) ||
@@ -371,6 +377,9 @@ public class SourceMapChecker
                         Recommendation = SourceMapAccessRecommendation
                     });
                 }
+
+                if (scanMapSourcesForSecrets)
+                    ScanMapSourcesForSecrets(bodyText, url, findings);
             }
             catch { /* timeout or connection error */ }
             finally
@@ -380,6 +389,64 @@ public class SourceMapChecker
         }).ToArray();
 
         await Task.WhenAll(tasks);
+    }
+
+    private static void ScanMapSourcesForSecrets(string fullText, string mapUrl, List<SourceMapFinding> findings)
+    {
+        try
+        {
+            using var doc = JsonDocument.Parse(fullText.Length > MaxSourceMapBytesForSecretScan
+                ? fullText[..MaxSourceMapBytesForSecretScan]
+                : fullText);
+            if (!doc.RootElement.TryGetProperty("sourcesContent", out var sourcesContent)
+                || sourcesContent.ValueKind != JsonValueKind.Array)
+                return;
+
+            var sourceNames = doc.RootElement.TryGetProperty("sources", out var sources) && sources.ValueKind == JsonValueKind.Array
+                ? sources.EnumerateArray().Select(s => s.GetString() ?? "").ToList()
+                : [];
+
+            var index = 0;
+            foreach (var src in sourcesContent.EnumerateArray())
+            {
+                if (src.ValueKind != JsonValueKind.String) { index++; continue; }
+                var sourceName = index < sourceNames.Count ? sourceNames[index] : $"source[{index}]";
+                index++;
+                if (sourceName.Contains("node_modules/", StringComparison.OrdinalIgnoreCase))
+                    continue;
+                var text = src.GetString();
+                if (string.IsNullOrEmpty(text) || text.Length < 8) continue;
+
+                foreach (var hit in SecretsHarvestValueGates.ScanAnchoredRules(text, maxHits: 3))
+                {
+                    // Public-by-design keys in the original sources are the same ones the bundle carries.
+                    if (hit.Role != "leak") continue;
+                    var severity = hit.Severity switch
+                    {
+                        "critical" => Severity.Critical,
+                        "high" => Severity.High,
+                        "medium" => Severity.Medium,
+                        _ => Severity.Low
+                    };
+                    lock (findings)
+                    {
+                        findings.Add(new SourceMapFinding
+                        {
+                            Severity = severity,
+                            Category = "MapSourceSecret",
+                            Description = $"{hit.Description} in source map sourcesContent",
+                            Url = mapUrl,
+                            Detail = $"Source: {TruncateContext(sourceName, 80)} — {TruncateContext(hit.Snippet, 80)}",
+                            Recommendation = "Remove secrets from production bundles and restrict .map file access."
+                        });
+                    }
+                }
+            }
+        }
+        catch
+        {
+            // Map parse or truncated body — skip secret scan for this file.
+        }
     }
 
     private static async Task<byte[]> ReadContentPrefixAsync(HttpContent content, int maxBytes)

@@ -16,6 +16,8 @@ Trowser bundles the following open-source components. Full license texts are in 
 | Public Suffix List (data embedded in tldts) | as shipped with tldts 7.4.19 | Mozilla Public License 2.0 (unmodified; source: https://github.com/publicsuffix/list) | PublicSuffixList-MPL-2.0.txt |
 | retire.js (jsrepository.json) | — | Apache License 2.0 | retire.js-Apache-2.0.txt |
 | nuclei-templates (curated subset) | — | MIT | nuclei-templates-MIT.txt |
+| SecretSifter secret-detection rules (ported, modified, in `src/Trowser/Security/SecretsRules/secrets-rules.yaml`) | — | MIT | secretsifter-MIT.txt |
+| betterleaks secret-detection rules (via SecretSifter, modified) | — | MIT | betterleaks-MIT.txt |
 
 ## .NET packages and runtime (release builds)
 
@@ -48,5 +50,6 @@ Not bundled; used when `payloadProfile=big` and `corpora/` or `%TROWSER_CORPORA%
 - **web-vitals** – Core Web Vitals performance measurement (LCP, CLS, INP, TTFB, FCP). https://github.com/GoogleChrome/web-vitals
 - **csp-evaluator** – Content-Security-Policy bypass and hardening analysis. https://github.com/google/csp-evaluator
 - **tldts** – Public Suffix List–based domain / eTLD+1 parsing. https://github.com/remusao/tldts
+- **SecretSifter** / **betterleaks** – Provider secret-format rules ported into the secrets-harvest rule pack. https://github.com/secretsifter/secretsifter-burp, https://github.com/betterleaks/betterleaks
 - **nuclei-templates** – Curated HTTP templates for the native Nuclei-compatible runner. https://github.com/projectdiscovery/nuclei-templates
 - **SecLists** / **PayloadsAllTheThings** – Optional large payload corpora for `payloadProfile=big`. Fetch via `scripts/fetch-corpora.ps1`.

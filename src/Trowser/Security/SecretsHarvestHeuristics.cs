@@ -243,7 +243,9 @@ public static class SecretsHarvestHeuristics
         var snippet = f.Snippet ?? "";
         var location = f.Location ?? "";
 
-        if (cat == "email-address" && IsRetinaAssetEmailFalsePositive(snippet))
+        if (cat == "email-address"
+            && (IsRetinaAssetEmailFalsePositive(snippet)
+                || SecretsHarvestValueGates.LooksLikeSentryDsn(snippet)))
             return true;
 
         if (cat == "credit-card"
@@ -285,7 +287,26 @@ public static class SecretsHarvestHeuristics
     /// Adjusts severity and description in place. Call after all scanners, before dedup.
     /// Prefer info over suppress when uncertain (harvest over-reports by design).
     /// </summary>
-    public static void CalibrateFinding(SecretsHarvestPipeline.SecretFinding f)
+    public static void CalibrateFinding(SecretsHarvestPipeline.SecretFinding f, string? scopeHost = null)
+    {
+        // Rule-pack and generic-gate findings were decided on the raw value; the snippet heuristics
+        // below only see redacted text and must not second-guess them.
+        if (!string.IsNullOrEmpty(f.RuleId))
+        {
+            if (string.IsNullOrEmpty(f.Role)) f.Role = "leak";
+        }
+        else
+        {
+            CalibrateFindingCore(f, scopeHost);
+        }
+
+        if (string.IsNullOrEmpty(f.Role)) f.Role = "leak";
+        // "context" means expected surface; a high severity next to it reads as a contradiction.
+        if (f.Role == "context" && SeverityRank(f.Severity) > SeverityRank("low"))
+            f.Severity = "low";
+    }
+
+    private static void CalibrateFindingCore(SecretsHarvestPipeline.SecretFinding f, string? scopeHost)
     {
         var cat = f.Category.ToLowerInvariant();
         var loc = f.Location ?? "";
@@ -352,6 +373,7 @@ public static class SecretsHarvestHeuristics
         if (cat == "comment-block" || cat == "comment-hygiene")
         {
             f.Severity = "info";
+            f.Role = "context";
             f.Description = cat == "comment-hygiene"
                 ? $"Comment hygiene (TODO/FIXME/localhost): {f.Description}"
                 : $"Comment block (no strong secret signal): {f.Description}";
@@ -361,18 +383,9 @@ public static class SecretsHarvestHeuristics
         if (cat == "comment-secret-signal")
         {
             f.Severity = "info";
+            f.Role = "context";
             f.Description = $"Legacy comment-secret category (suppressed): {f.Description}";
             return;
-        }
-
-        if (f.Source == "network-response"
-            && (cat.Contains("token", StringComparison.OrdinalIgnoreCase)
-                || cat.Contains("secret", StringComparison.OrdinalIgnoreCase)
-                || (f.Snippet ?? "").Contains("access_token", StringComparison.OrdinalIgnoreCase))
-            && IsAuthRelatedHarvestUrl(f.Location))
-        {
-            if (f.Severity is "low" or "info")
-                f.Severity = "medium";
         }
 
         if (cat == "secret-assignment" && IsMisclassifiedIdentifierConstantAssignment(f))
@@ -391,7 +404,125 @@ public static class SecretsHarvestHeuristics
 
         if (IsVendorBundleUrl(f.Location))
             f.Severity = DowngradeSeverity(f.Severity, 1);
+
+        AssignFindingRole(f, scopeHost);
     }
+
+    private static void AssignFindingRole(SecretsHarvestPipeline.SecretFinding f, string? scopeHost)
+    {
+        if (f.Role == "context")
+            return;
+
+        var cat = f.Category.ToLowerInvariant();
+
+        if (cat is "public-client-key")
+        {
+            f.Role = "context";
+            f.Severity = DowngradeSeverity(f.Severity, f.Severity is "low" or "info" ? 0 : 1);
+            return;
+        }
+
+        if (f.Severity == "info" && cat is "api-key" or "bearer-token" or "secret-assignment" or "jwt-token"
+            && (f.Description.Contains("entropy", StringComparison.OrdinalIgnoreCase)
+                || f.Description.Contains("weak proof", StringComparison.OrdinalIgnoreCase)
+                || f.Description.Contains("exposure context", StringComparison.OrdinalIgnoreCase)))
+        {
+            f.Role = "context";
+            return;
+        }
+
+        if (f.Source == "network-request" && cat == "api-key-in-request"
+            && ContainsServerSecretMaterial(f.Snippet))
+        {
+            f.Role = "leak";
+            f.Severity = "critical";
+            f.Description = "Server secret in client Authorization/header — " + f.Description;
+            return;
+        }
+
+        if (cat is "authtokeninstorage" or "jwtinstorage" or "session-id-in-storage"
+            or "api-key-in-request" or "email-address" or "comment-block" or "comment-hygiene"
+            or "piianstorage" or "htmlinstorage" or "largevalue" or "debug-mode-active"
+            or "jwt-in-url" or "comment-secret-signal"
+            or "hidden-url-in-comment" or "base64-decoded-url-or-secret" or "debug-flag"
+            or "internal-url" or "credential-like-key")
+        {
+            f.Role = "context";
+            return;
+        }
+
+        if (cat == "authtokeninstorage" && IsBenignStorageTokenSnippet(f.Snippet))
+        {
+            f.Role = "context";
+            f.Severity = "info";
+            return;
+        }
+
+        if (cat == "hardcoded-credential" && IsWeakJsCredentialFinding(f))
+        {
+            f.Role = "context";
+            f.Severity = "info";
+            f.Description = $"Likely route/i18n/identifier constant (not a credential): {f.Description}";
+            return;
+        }
+
+        if (cat is "source-map-exposed" or "sourcemapreference" or "accessiblemapfile")
+        {
+            f.Role = "context";
+            return;
+        }
+
+        if (cat is "plaintext-password-in-transit" && IsAuthRelatedHarvestUrl(f.Location))
+        {
+            f.Role = "context";
+            f.Severity = "info";
+            return;
+        }
+
+        if (f.Source is "network-response" or "network-request-body"
+            && (cat.Contains("bearer", StringComparison.OrdinalIgnoreCase)
+                || cat == "jwt-token"
+                || cat.Contains("access_token", StringComparison.OrdinalIgnoreCase))
+            && IsAuthRelatedHarvestUrl(f.Location))
+        {
+            f.Role = "context";
+            if (SeverityRank(f.Severity) > SeverityRank("low"))
+                f.Severity = "low";
+            return;
+        }
+
+        if (f.Source == "cookies-storage" && cat == "jwt-token")
+        {
+            f.Role = "context";
+            return;
+        }
+
+        if (SecretsHarvestPipeline.IsThirdPartyLocation(f.Location, scopeHost)
+            && cat is "api-key" or "secret-assignment" or "bearer-token" or "generic")
+        {
+            f.Role = "context";
+            return;
+        }
+
+        if (cat is "credit-card" && f.Severity == "info")
+        {
+            f.Role = "context";
+            return;
+        }
+
+        if (cat == "connection-string" && !SecretsHarvestValueGates.ConnectionStringHasCredentials(f.Snippet ?? ""))
+        {
+            f.Role = "context";
+            return;
+        }
+
+        f.Role = "leak";
+    }
+
+    private static int SeverityRank(string s) => s switch
+    {
+        "critical" => 4, "high" => 3, "medium" => 2, "low" => 1, _ => 0
+    };
 
     /// <summary>
     /// Findings to omit from orchestrated VPX reports (pipeline may still emit at info).
@@ -399,6 +530,9 @@ public static class SecretsHarvestHeuristics
     public static bool IsOrchestrationNoise(SecretsHarvestPipeline.SecretFinding f)
     {
         if (ShouldHardSuppress(f))
+            return true;
+
+        if (f.Role == "context" && f.Severity is "info" or "low")
             return true;
 
         var cat = f.Category.ToLowerInvariant();
@@ -487,5 +621,62 @@ public static class SecretsHarvestHeuristics
                || lower.Contains("token", StringComparison.Ordinal)
                || lower.Contains("session", StringComparison.Ordinal)
                || lower.Contains("/api/", StringComparison.Ordinal);
+    }
+
+    private static bool ContainsServerSecretMaterial(string? text)
+    {
+        if (string.IsNullOrEmpty(text)) return false;
+        return text.Contains("sk_live_", StringComparison.Ordinal)
+               || text.Contains("rk_live_", StringComparison.Ordinal)
+               || text.Contains("ghp_", StringComparison.Ordinal)
+               || text.Contains("github_pat_", StringComparison.Ordinal)
+               || text.Contains("sk-proj-", StringComparison.Ordinal)
+               || text.Contains("xoxb-", StringComparison.Ordinal)
+               || text.Contains("-----BEGIN", StringComparison.Ordinal);
+    }
+
+    private static bool IsBenignStorageTokenSnippet(string? snippet)
+    {
+        if (string.IsNullOrWhiteSpace(snippet)) return false;
+        var v = snippet.Trim().Trim('"');
+        return IsPlaceholderSecretValue(v)
+               || v.Equals("disabled", StringComparison.OrdinalIgnoreCase)
+               || v.Equals("enabled", StringComparison.OrdinalIgnoreCase)
+               || v.Length < 12;
+    }
+
+    private static bool IsWeakJsCredentialFinding(SecretsHarvestPipeline.SecretFinding f)
+    {
+        var snippet = f.Snippet ?? "";
+        if (string.IsNullOrEmpty(snippet)) return false;
+        var m = QuotedValue.Match(snippet);
+        if (m.Success)
+        {
+            var val = m.Groups[1].Value;
+            if (IsWeakCredentialAssignment("password", val)
+                || SecretsHarvestValueGates.IsTranslationKeyShape(val)
+                || LooksLikeRouteOrIdentifierConstant(val))
+                return true;
+        }
+        if (snippet.Contains("\"+n+\"", StringComparison.Ordinal)
+            || snippet.Contains("'+n+'", StringComparison.Ordinal))
+            return true;
+        return false;
+    }
+
+    private static bool LooksLikeRouteOrIdentifierConstant(string value)
+    {
+        if (string.IsNullOrWhiteSpace(value) || value.Length > 80) return false;
+        if (value.StartsWith("GTM-", StringComparison.OrdinalIgnoreCase)) return true;
+        if (value.StartsWith("fetch_", StringComparison.OrdinalIgnoreCase)
+            || value.StartsWith("LINK_", StringComparison.OrdinalIgnoreCase))
+            return true;
+        if (value.Contains('/', StringComparison.Ordinal) && !value.Contains(' ', StringComparison.Ordinal)
+            && value.All(c => char.IsLetterOrDigit(c) || c is '/' or '_' or '-'))
+            return true;
+        if (value.All(c => char.IsLetter(c) || c is '_' or '-') && value.Length <= 32
+            && !value.Any(char.IsDigit))
+            return true;
+        return false;
     }
 }

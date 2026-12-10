@@ -184,6 +184,7 @@ public partial class StorageAuditChecker
         foreach (var (key, value) in entries)
         {
             var keyLower = key.ToLowerInvariant();
+            var sdkCache = IsSdkCacheKey(keyLower);
 
             if (TokenKeyPatterns.Any(p => keyLower.Contains(p))
                 && !string.IsNullOrWhiteSpace(value)
@@ -205,11 +206,11 @@ public partial class StorageAuditChecker
                                 ? "IndexedDB persists across sessions and is readable by same-origin scripts (and XSS)."
                                 : "sessionStorage is tab-scoped but still accessible to any JavaScript on the page."),
                     Recommendation = "Store authentication tokens in HttpOnly cookies instead of web storage. If web storage is required, use sessionStorage (not localStorage/IndexedDB) and implement strict CSP to mitigate XSS.",
-                    ValueSnippet = Truncate(value, 40)
+                    ValueSnippet = SecretsHarvestValueGates.MaskValue(value)
                 });
             }
 
-            if (PiiKeyPatterns.Any(p => keyLower.Contains(p)) && !string.IsNullOrWhiteSpace(value))
+            if (!sdkCache && PiiKeyPatterns.Any(p => keyLower.Contains(p)) && !string.IsNullOrWhiteSpace(value))
             {
                 findings.Add(new StorageFinding
                 {
@@ -235,12 +236,12 @@ public partial class StorageAuditChecker
                         Category = "JwtInStorage",
                         Description = $"JWT token detected in {storageType} value. JWTs in web storage are accessible to JavaScript and vulnerable to XSS-based theft.",
                         Recommendation = "Store JWTs in HttpOnly cookies. If using web storage, implement a short expiry and strict CSP.",
-                        ValueSnippet = Truncate(value, 40)
+                        ValueSnippet = SecretsHarvestValueGates.MaskValue(value)
                     });
                 }
             }
 
-            if (EmailPattern().IsMatch(value))
+            if (!sdkCache && EmailPattern().IsMatch(value))
             {
                 if (!PiiKeyPatterns.Any(p => keyLower.Contains(p)))
                 {
@@ -257,7 +258,9 @@ public partial class StorageAuditChecker
                 }
             }
 
-            if (!IsConsentOrPrivacyStorageKey(keyLower)
+            if (!sdkCache
+                && !IsConsentOrPrivacyStorageKey(keyLower)
+                && !IsPureEpochTimestamp(value)
                 && SsnPattern().IsMatch(value)
                 && TryGetPlausibleSsnMatch(value, out _))
             {
@@ -344,6 +347,24 @@ public partial class StorageAuditChecker
             return true;
 
         return false;
+    }
+
+    /// <summary>Feature-flag / analytics SDK caches: large JSON blobs whose digits and emails are SDK data, not user PII.</summary>
+    private static readonly string[] SdkCacheKeyPrefixes =
+    [
+        "statsig", "launchdarkly", "ld:", "ld_", "optimizely", "amplitude", "amp_", "ajs_", "ph_", "posthog"
+    ];
+
+    internal static bool IsSdkCacheKey(string keyLower) =>
+        SdkCacheKeyPrefixes.Any(p => keyLower.StartsWith(p, StringComparison.Ordinal))
+        || keyLower.Contains("statsig", StringComparison.Ordinal)
+        || keyLower.Contains("launchdarkly", StringComparison.Ordinal);
+
+    /// <summary>A bare 10-digit (seconds) or 13-digit (milliseconds) epoch.</summary>
+    internal static bool IsPureEpochTimestamp(string value)
+    {
+        var t = value.Trim().Trim('"');
+        return t.Length is 10 or 13 && t.All(char.IsAsciiDigit) && t[0] == '1';
     }
 
     /// <summary>Decimal epoch (seconds/ms) or a short integer duration.</summary>

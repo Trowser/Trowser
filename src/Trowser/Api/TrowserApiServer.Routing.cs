@@ -1644,6 +1644,14 @@ public partial class TrowserApiServer
                 await HandlePostSecuritySecretsHarvest(request, response);
                 break;
 
+            case "/api/security/secrets-harvest/triage" when method == "POST":
+                await HandlePostSecuritySecretsHarvestTriage(request, response);
+                break;
+
+            case "/api/security/secrets-harvest/memory" when method == "GET":
+                await HandleGetSecuritySecretsHarvestMemory(request, response);
+                break;
+
             case "/api/security/oidc-analyze" when method == "POST":
                 await HandlePostSecurityOidcAnalyze(request, response);
                 break;

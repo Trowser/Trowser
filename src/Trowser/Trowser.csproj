@@ -42,6 +42,7 @@
     <EmbeddedResource Include="Resources\llm-system-prompt-chat.txt" LogicalName="Trowser.Resources.llm-system-prompt-chat.txt" />
     <EmbeddedResource Include="Resources\llm-system-prompt-economical.txt" LogicalName="Trowser.Resources.llm-system-prompt-economical.txt" />
     <EmbeddedResource Include="Security\LlmRedTeam\llm-redteam-corpus.yaml" LogicalName="Trowser.Security.LlmRedTeam.llm-redteam-corpus.yaml" />
+    <EmbeddedResource Include="Security\SecretsRules\secrets-rules.yaml" LogicalName="Trowser.Security.SecretsRules.secrets-rules.yaml" />
     <EmbeddedResource Include="Resources\test-heuristics.txt" LogicalName="Trowser.Resources.test-heuristics.txt" />
     <EmbeddedResource Include="Resources\scripting-help.txt" LogicalName="Trowser.Resources.scripting-help.txt" />
     <EmbeddedResource Include="Resources\welcome.html" LogicalName="Trowser.Resources.welcome.html" />

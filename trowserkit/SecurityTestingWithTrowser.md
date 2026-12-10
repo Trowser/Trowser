@@ -189,7 +189,7 @@ Use when playbooks are insufficient, you need full control, or you are **drillin
 - [ ] Or run **`POST /api/security`** — passive **Security Scan** overview (same modules as Quicktests → **1 Security Scan**: tech stack, Retire.js CVEs, headers, CORS, XSS, mixed content, cookies, source maps, storage, HTTP methods, discover). Retire.js only: **`POST /api/security/js-libraries`**
 - [ ] Or run individual scans: `/api/security/headers`, `/api/security/cookies`, `/api/security/cors`, **`/api/security/xss`** (passive DOM sink/source audit — not active probing), **`/api/security/dom-xss-audit`** (first-choice **active DOM XSS** on the **current page**: passive patterns + dom-flow probe + trace-input on query/hash — one call), **`/api/security/xss-scan`** (alias **`/api/security/xss-dom-audit`** — **not** the same as `dom-xss-audit`; reflected HTTP + optional stored + lighter DOM navigation probes from the network log), **`/api/security/trace-input`** (single-parameter precision / form fields / one-off repro after a finding), `/api/security/mixed-content`, `/api/security/source-maps`, `/api/security/storage`, `/api/security/firewall-test`, `/api/third-party`, `/api/security/methods`, `/api/security/discover`, `/api/security/path-traversal`, `/api/security/csrf`
 - [ ] Run `POST /api/security/auto-scan` — detects SQLi, IDOR (path params), method enumeration, CSRF in one call
-- [ ] Run `POST /api/security/secrets-harvest` — finds credentials, tokens, API keys in network responses and JS bundles
+- [ ] Run `POST /api/security/secrets-harvest` — unified leak scan (session JS, inline/SSR state, cookies/storage, network, page text; rule pack + `role: leak` vs context); browse first, check `coverage` WARNs, triage false positives via `POST /api/security/secrets-harvest/triage`
 - [ ] Run `POST /api/security/nuclei-scan` — embedded exposure templates; add **`templatesDir`** for app-specific YAML (see Nuclei below)
 - [ ] Check identity state: `GET /api/session/identity` — shows current session info and cookies
 - [ ] If SAML: `POST /api/security/saml-decode {"source":"network","findAll":true}`
@@ -459,7 +459,7 @@ These newer APIs provide the deepest security insights and should be run after p
 
 **`POST /api/security/auto-scan`** — Composite scanner that detects SQLi, IDOR (path parameters), HTTP method enumeration, CSRF, SSTI, open redirects, and mass assignment from the network log. Returns severity-rated findings. Best run after browsing 5–10 pages. Use **`payloadProfile`: `"big"`** when SecLists/PayloadsAllTheThings corpora are installed (`corpora/` beside the exe or `%TROWSER_CORPORA%`); response echoes `payloadProfile` + `corporaAvailable`.
 
-**`POST /api/security/secrets-harvest`** — Analyzes captured network responses, JS bundles, storage, and request headers for credentials, tokens, and API keys. Volume depends on the target; filter by severity/category (comment hygiene is info-only; CRITICAL is reserved for email+password combos and similar high-confidence hits).
+**`POST /api/security/secrets-harvest`** — Unified credential scan across the session's JS (captured bodies reused), inline scripts and SSR blobs, cookies/storage, network responses and request URLs/headers, page text, and (under `safetyMode: "active"`) refetched bundles and source maps. A data-driven **rule pack** (`secrets-rules.yaml` + optional user rules) classifies provider-format secrets, context-gated keys, and public-by-design keys; a strict generic `key=value` rule runs last on first-party sources only (capped at medium). Each finding has **`role`**: `leak` (fix these) vs `context` (session JWTs, browser keys, integration inventory). Cleanliness and **`POST /api/audit-all`** use **`leakCount`** / `isLeakFree` — context rows do not fail the step. **`coverage`** reports script discovery/scans, time budget, and error-page detection; heed WARN lines before trusting a clean pass. Per-host **memory** (`fingerprint`, `isNew`, triage) via `GET /api/security/secrets-harvest/memory` and `POST /api/security/secrets-harvest/triage` (local state only; allowed in `--safe`). Parameters and response fields: [trowser-api-reference.md](trowser-api-reference.md#post-apisecuritysecrets-harvest).
 
 **`POST /api/security/nuclei-scan`** — Native runner over a **small embedded HTTP template subset** plus **your own YAML**. Best for exposure/misconfig (`.env`, `.git`, swagger path lists, app-specific secret paths). Supports **`payloads.paths`** + `{{paths}}`, common URL variables, browser cookies by default, and template inventory skip reasons — still not full Nuclei (no dns/raw/dsl/cluster payloads).
 
@@ -1602,14 +1602,19 @@ Returns all attack surfaces, findings, proofs, and verdicts in a structured form
 
 ### Secrets Harvest Methodology
 
-`POST /api/security/secrets-harvest` scans captured network responses, request URLs (JWTs in the query or fragment, including OIDC logout `id_token_hint`), and JS bundles for credentials, tokens, and sensitive data.
+`POST /api/security/secrets-harvest` scans everything the browser has already seen: external JS from the **whole session** (network capture first, refetch under active), inline scripts and SSR state (`__NEXT_DATA__`, `__NUXT__`, JSON script tags), cookies and storage, network response bodies (JSON deep-walk, base64 rescan), request URLs (JWTs in query/fragment, including OIDC `id_token_hint`), request headers, visible page text, HTML comments, and exposed source maps.
+
+**How to read results:**
+- Treat **`role: leak`** at medium+ as actionable credential exposure (`sk_live_`, AWS key pairs, hardcoded passwords, admin JWTs, etc.). **`role: context`** is still reported (session tokens in storage, public client keys, debug surfaces) but does not fail `isLeakFree`, quicktests, or audit-all's secrets step.
+- Public-by-design keys (Google `AIza`, Stripe `pk_live`, Mapbox, analytics, CAPTCHA site keys, …) appear as an **integration inventory** with a `hint` on what to verify manually.
+- Read **`coverage`** and any **`warnings[]`**: a clean harvest on an error page, after budget exhaustion, or when fewer than half of first-party scripts were scanned is weak evidence.
 
 **Best practices:**
-- Browse extensively first — the harvest scans everything in the network log
-- Pay special attention to CRITICAL findings (email + password combos, full API keys)
-- Check JS bundles (especially main.js / app.js) for hardcoded test credentials
-- Look for `password`, `secret`, `apiKey`, `token`, `authorization` patterns in API responses
-- Correlate with `storage` audit (localStorage/sessionStorage) for client-side secrets
+- Browse extensively first — responses and the script inventory come from the network log and DOM
+- Under `safetyMode: "active"` (not `--safe` CLI), allow JS refetch and source-map checks; passive-only still scans storage, cookies, captured bodies, and page text
+- Correlate leaks with `POST /api/security/storage` and cookie audits; triage known-public keys and false positives with `POST /api/security/secrets-harvest/triage` so later runs highlight **`isNew`** items only
+- For bundle-only heuristics without the full pipeline, use `POST /api/security/js-audit` instead
+- Full parameter list, rule kinds, and triage/memory shape: [trowser-api-reference.md](trowser-api-reference.md#post-apisecuritysecrets-harvest). Quicktest walkthrough: [QuicktestsForSecurityTesting.md](QuicktestsForSecurityTesting.md) (§ 2 SecretsHarvest).
 
 ### WAF Bypass Testing
 

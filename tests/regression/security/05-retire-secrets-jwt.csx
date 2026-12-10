@@ -1,4 +1,4 @@
-// Security: Retire.js, secrets harvest, JWT analysis.
+// Security: Retire.js, secrets harvest (rule pack, surfaces, coverage, memory), JWT analysis.
 
 await ResetBrowserState();
 
@@ -123,6 +123,9 @@ Log($"Secrets findings: {harvest.TotalFindings}");
 foreach (var f in harvest.Findings.Take(8))
     Log($"  [{f.Severity}] [{f.Source}] {f.Description}");
 ExpectFindings(harvest.TotalFindings, "secrets-harvest");
+Assert.True(
+    harvest.Findings.Any(f => f.Category.Contains("jwt", StringComparison.OrdinalIgnoreCase) && f.Role == "context"),
+    "JWT in localStorage is exposure context, not a failed credential leak assert");
 
 Assert.Section("Secrets clean twin");
 await ClearStorage("local");
@@ -167,3 +170,91 @@ Assert.True(jwtGood.Tokens.Count >= 1, "Clean JWT still discovered");
 Assert.False(
     jwtGood.Tokens.Any(t => (t.HeaderAlg ?? "").Equals("none", StringComparison.OrdinalIgnoreCase)),
     "Clean twin is not alg none");
+
+Assert.Section("Secrets harvest - leaky fixture app (bundle, SSR blob, API JSON, base64, decoys)");
+await ClearStorage("local");
+ClearMocks();
+// Synthetic values, split so the literal never appears whole in this file.
+var stripeSecret = "sk_" + "live_" + "Qm7xT2vLp9RkZ4wN8sYc3HdJ6bFa";
+var slackHook = "https://hooks.slack.com/services/" + "T0RG7QX2B/B0RG7QX2C/" + "Zx8Kq2Lm9Pw4Rt7Yb3Nc6Vd1";
+var codeClimate = "5ec84d8dbc74254770f58904dba41ecc" + "cc3fc1626e53a13043b026c48bbf33fe";
+var googleKey = "AIza" + "z9w3QlY7Zkuvqdt7s8Stqcbnr3yBdGBLEPH";
+var googleKeyB64 = Convert.ToBase64String(System.Text.Encoding.UTF8.GetBytes(googleKey));
+var bundleJs =
+    "var cfg={payments:{secret:\"" + stripeSecret + "\"}};\n" +
+    // Table A decoys: route, i18n key, key echo, redaction, identifier — none may become a leak.
+    "var r={removePassword:\"/remove-password\",LOGIN_PASSWORD:\"login/password\",label:\"auth.password.reset.title\"};\n" +
+    "e.USER_RESET_PASSWORD=\"network_action_user_reset_password\";scrub({password:\"%filtered%\"});\n" +
+    "init({apiKey: cfg.searchApiKey});\n" +
+    "mapboxgl.accessToken=\"pk.eyJSPvX0zWljxVORZoa58XNjmc4htILq_A7x5FN9zM5gC4ngjAnWQnDLCUpUEFK.HFg1Wj_2hOr1hCzs5b3gqS\";\n";
+var ssr = "{\"props\":{\"pageProps\":{\"notify\":{\"webhook\":\"" + slackHook + "\"}}}}";
+var apiJson = "{\"ci\":{\"codeclimate\":\"CODECLIMATE_REPO_TOKEN=" + codeClimate + "\"},\"maps\":{\"blob\":\"" + googleKeyB64 + "\"}}";
+SetupPage(FixtureUrl("/leaky"),
+    MinimalHtml("Leaky App",
+        "<h1>Leaky</h1><div id=app>Dashboard with enough visible text to not look like an error page. " +
+        string.Join(" ", Enumerable.Repeat("Lorem ipsum dolor sit amet.", 30)) + "</div>" +
+        "<script id=\"__NEXT_DATA__\" type=\"application/json\">" + ssr + "</script>" +
+        "<script src=\"/static/app.js\"></script>" +
+        "<script>fetch('/api/config').then(r=>r.json()).then(j=>window.__cfg=j);</script>"),
+    ScriptableHeaders());
+MockResponse("*/static/app.js", statusCode: 200, body: bundleJs,
+    headers: new Dictionary<string, string> { ["Content-Type"] = "application/javascript" });
+SetupApi("*/api/config", body: apiJson);
+await Navigate(FixtureUrl("/leaky"));
+await WaitForIdle();
+await Sleep(600);
+var leaky = await RunSecretsHarvest(includeSourceMaps: false, useMemory: false);
+var lc = leaky.Coverage;
+Log($"Leaky: total={leaky.TotalFindings} leaks={leaky.LeakCount} context={leaky.ContextCount} " +
+    $"scripts={lc.ScriptsScanned}/{lc.ScriptsDiscovered} capture={lc.ScriptsFromCapture} inline={lc.InlineScripts} ssr={lc.SsrBlobs} " +
+    $"responses={lc.ResponsesScanned} rules={lc.RulesLoaded} errorPage={lc.PageLooksLikeError}");
+foreach (var f in leaky.Findings.Take(25))
+    Log($"  [{f.Role}/{f.Severity}] {f.RuleId ?? f.Category} key={f.KeyPath} @ {f.Location} :: {f.Snippet}");
+Assert.True(lc.RulesLoaded >= 100, "Rule pack loaded");
+Assert.False(lc.PageLooksLikeError, "Fixture page is not reported as an error page");
+Assert.True(leaky.Findings.Any(f => f.RuleId == "stripe-secret-key" && f.Severity == "critical"),
+    "Stripe secret key in a first-party bundle is a critical leak");
+Assert.True(leaky.Findings.Any(f => f.RuleId != null && f.RuleId.StartsWith("slack-webhook") && f.Role == "leak"),
+    "Slack webhook in the __NEXT_DATA__ SSR blob is found");
+Assert.True(leaky.Findings.Any(f => f.RuleId == "codeclimate-repo-token" && f.Role == "leak"),
+    "CodeClimate token in API JSON is found via the JSON deep-walk");
+Assert.True(leaky.Findings.Any(f => f.RuleId == "google-api-key" && f.Description.Contains("base64")),
+    "Base64-wrapped Google API key is found by the one-level rescan");
+Assert.True(leaky.Findings.Any(f => f.RuleId == "mapbox-public-token" && f.Role == "context" && f.Severity == "info"),
+    "Mapbox public token is inventoried as context, not a leak");
+var decoyLeaks = leaky.GetLeaksByMinSeverity("medium")
+    .Where(f => f.Category.Contains("password") || (f.RuleId ?? "").StartsWith("generic-")).ToList();
+foreach (var d in decoyLeaks) Log($"  DECOY LEAK: {d.RuleId} {d.KeyPath} {d.Snippet}");
+Assert.Equal(0, decoyLeaks.Count, "Route, i18n, key-echo, redaction and identifier decoys produce no medium+ leak");
+Assert.False(leaky.Findings.Any(f => (f.Snippet ?? "").Contains(stripeSecret) || f.Description.Contains(stripeSecret)),
+    "Secret values are masked in snippets and descriptions");
+
+Assert.Section("Secrets harvest - memory: triage suppresses the assert, new fingerprints are flagged");
+await ClearSecretsHarvestMemory();
+var run1 = await RunSecretsHarvest(includeSourceMaps: false);
+Assert.Equal(0, run1.NewCount, "First run has no baseline, so nothing is new");
+var stripeFinding = run1.Findings.First(f => f.RuleId == "stripe-secret-key");
+var entry = await SecretsHarvestTriage(stripeFinding.Fingerprint, "accepted", "regression: known test key");
+Assert.Equal("accepted", entry.State, "Triage state stored");
+var run2 = await RunSecretsHarvest(includeSourceMaps: false);
+Log($"Run 2: triaged={run2.TriagedCount} new={run2.NewCount}");
+Assert.True(run2.TriagedCount >= 1, "Accepted fingerprint counted as triaged");
+Assert.False(run2.GetLeaksByMinSeverity("medium").Any(f => f.RuleId == "stripe-secret-key"),
+    "Accepted finding no longer fails the leak assert");
+Assert.True(run2.Findings.Any(f => f.RuleId == "stripe-secret-key" && f.Triage == "accepted"),
+    "Accepted finding is still listed");
+var memory = await GetSecretsHarvestMemory();
+Assert.True(memory.Entries.Count > 0 && memory.Runs >= 2, "Memory records fingerprints and runs");
+await ClearSecretsHarvestMemory();
+
+Assert.Section("Secrets harvest - error page is reported, not silently clean");
+ClearMocks();
+SetupPage(FixtureUrl("/broken"), MinimalHtml("Application Error", "<h1>Application Error</h1>"), HtmlHeaders(), statusCode: 500);
+await Navigate(FixtureUrl("/broken"));
+await WaitForIdle();
+var broken = await RunSecretsHarvest(includeSourceMaps: false, useMemory: false);
+Log($"Error page: looksLikeError={broken.Coverage.PageLooksLikeError} reason={broken.Coverage.PageErrorReason} status={broken.Coverage.PageStatus}");
+foreach (var w in broken.Warnings) Log("  WARN: " + w);
+Assert.True(broken.Coverage.PageLooksLikeError, "Error page is flagged in coverage");
+Assert.True(broken.Warnings.Any(w => w.Contains("error page")), "Error page produces a warning");
+ClearMocks();

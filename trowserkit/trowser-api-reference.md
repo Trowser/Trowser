@@ -3748,15 +3748,67 @@ A separate pass flags **named secret parameters** in query or fragment (`sensiti
 | `includeNetworkResponses` | `true` | Scan captured network response bodies, request headers, request bodies, and request URLs (JWTs) for credential exposure (passive) |
 | `includePageText` | `true` | Scan visible page text for secrets/debug output (passive) |
 | `includeSourceMaps` | `true` (active only) | Check for exposed source maps and debug mode — **only runs under active** (needs outbound fetch); forced off under safe. |
-| `maxJsScripts` | `20` | Max JS scripts to fetch and scan |
+| `maxScripts` | `150` | Max external scripts to scan, first-party first (alias `maxJsScripts`). Inline scripts and SSR blobs are not counted. |
 | `maxNetworkResponses` | `100` | Max network response bodies to scan |
 | `maxBytesPerFile` | `1048576` | Max bytes read per JS bundle |
 | `includeHtmlComments` | `true` | Scan HTML comments in page source (passive) |
-| `timeoutMs` | `30000` | Timeout for JS bundle fetches |
+| `timeoutMs` | `30000` | Per-request timeout for JS bundle fetches |
+| `timeBudgetMs` | `15000` | Stop fetching scripts after this budget; `coverage.budgetExhausted` reports it |
+| `includeThirdParty` | `false` | Also scan known library/analytics hosts and report generic and public-key hits from third-party scripts. Provider-format rules (`sk_live_`, `ghp_`, …) run on every source either way. |
+| `skipHosts` | — | Hosts (and their subdomains) whose scripts are never fetched or scanned |
+| `scope` | `"session"` | `session`: scripts from the whole network log plus the DOM. `page`: DOM only. |
+| `useMemory` | `true` | Read and update per-host memory (`isNew`, `triage`) |
 
-**Response:** `url`, `totalFindings`, `filteredNoise` (findings dropped by hard suppress and per-script comment caps), `findings[]` (source, category, severity, location, description, snippet), `warnings[]` (e.g. large-bundle truncation — not counted as secrets), `summary` (critical, high, medium, low, info, bySource, byCategory), `sourcesScanned[]`, `passiveOnly` (true when JS/source-map fetching was skipped under safe), `errors[]`, `elapsedMs`. Detects emails, Luhn-valid credit cards, PEM private keys, JWTs (`jwt-in-url`), named secrets in request URLs (`sensitive-query-param`), API keys, and comment-embedded secrets.
+**How it decides.** Every source produces candidates (quoted literals with their assignment key, JSON leaves with a `keyPath`, `key=value` text, Bearer values). A data-driven **rule pack** runs first: `secrets-rules.yaml` is embedded (provider formats, ported in part from SecretSifter, MIT). User rules in `%APPDATA%\Trowser\SecretRules\*.yaml` use the same schema and are validated on load; errors appear in `coverage.userRuleErrors`. Rules have a kind:
+- `anchored`: a provider format; a `leak` at the rule's severity.
+- `context`: needs a keyword nearby, for example an Algolia **admin** key.
+- `public`: public-by-design keys (Google `AIza`, Stripe `pk_live`, Mapbox `pk.`, PostHog `phc_`, Segment, Amplitude, Datadog RUM, Sentry DSN, Algolia search key, reCAPTCHA/hCaptcha/Turnstile, Weglot, …). These are inventoried as `context`/`info` with a how-to-check `hint`.
+
+The rule pack also handles:
+- **AWS key ID:** `medium` alone, `critical` (`aws-key-pair`) when the secret access key is next to it.
+- **JWTs:** `critical` when the claims show `service_role`/admin.
+- **Base64:** JSON leaves and literals of at least 20 base64 characters are decoded once and rescanned with the anchored and public rules.
+
+A **generic** `key = "value"` rule runs last and is strict: the key must be secret-ish, and the value must be a string literal. Routes, i18n keys, key echoes (`USER_RESET_PASSWORD="…reset_password"`), placeholders, redactions (`%filtered%`) and identifiers are rejected. The value needs entropy ≥ 3.5 and length ≥ 16. The rule runs on first-party sources only, and its findings are capped at `medium`. `context` rows are capped at `low`. Values are masked in every snippet.
+
+Each finding includes **`role`**: `leak` (credential exposure that should be fixed) or `context` (expected session/debug surface — still reported). **`AssertSecretsClean`** / audit cleanliness use **leaks only** (`isLeakFree`, `leakCount`); **`totalFindings`** still counts context rows (e.g. JWT in `localStorage`).
+
+**Response:**
+- Counts: `url`, `totalFindings`, `leakCount`, `contextCount`, `isLeakFree` (triaged findings excluded), `newCount`, `triagedCount`, `memoryHost`, `filteredNoise` (findings dropped by hard suppress and per-script comment caps).
+- `findings[]`: source, category, **role**, severity, location, description, snippet (masked), `ruleId`, `keyPath`, `hint`, `fingerprint`, `isNew`, `triage`.
+- `coverage`:
+  - scripts: `scriptsDiscovered`, `scriptsScanned`, `firstPartyScriptsDiscovered`, `firstPartyScriptsScanned`, `scriptsSkippedThirdParty`, `scriptsSkippedHosts`, `scriptsSkippedCap`, `scriptsFromCapture`, `scriptsRefetched`, `scriptsFromCache`, `scriptsFetchFailed`, `inlineScripts`, `ssrBlobs`;
+  - responses: `responsesScanned`, `responsesTruncated`;
+  - budget: `budgetMs`, `budgetExhausted`;
+  - page: `pageStatus`, `pageLooksLikeError`, `pageErrorReason`;
+  - rules: `rulesLoaded`, `userRulesLoaded`, `userRuleErrors`, `rulesVersion`.
+- `warnings[]`: large-bundle truncation, plus coverage warnings when the page looks like an error page, the budget ran out, or fewer than half the first-party scripts were scanned. These are not counted as secrets. `summary` (critical, high, medium, low, info, bySource, byCategory), `sourcesScanned[]`, `passiveOnly` (true when JS/source-map fetching was skipped under safe), `errors[]`, `elapsedMs`. Generic API keys/tokens require entropy/shape gates; format-anchored server secrets (`sk_live_`, `ghp_`, …) and hardcoded passwords remain high/critical. Accessible source maps may be scanned (`sourcesContent`, anchored rules only under active).
+
+**Audit-all** `secrets-harvest` step: `isClean` is true when `leakCount == 0` (context findings do not fail the step). Findings are sorted with leaks before context before the 25-item cap.
 
 **MCP:** `browser_security_secrets_harvest`.
+
+### POST /api/security/secrets-harvest/triage
+Set the triage state of a finding's `fingerprint` in **per-host harvest memory**, stored at `%LocalAppData%\Trowser\SecretsHarvest\{host}.json`.
+
+- **States:** `accepted` means known public or acknowledged; `ignored` means a false positive; `open` resets the entry.
+- **Effect on later runs:** accepted and ignored findings are still listed with `triage` set and are counted in `triagedCount`. They no longer count for `isLeakFree`, `AssertSecretsClean`, or the quicktest. Fingerprints not seen before are flagged `isNew`; the first run on a host has no baseline.
+- **What is stored:** the fingerprint (truncated SHA-256 of the value), the rule id, the category, and first/last-seen times. The value itself is never stored.
+- **Safe mode:** this changes local Trowser state only and sends nothing to the target, so it is allowed in safe mode.
+
+| Field | Default | Description |
+|-------|---------|-------------|
+| `fingerprint` | required | Hex fingerprint from a harvest finding |
+| `state` | required | `open` \| `accepted` \| `ignored` |
+| `note` | — | Optional note (≤ 500 chars) |
+| `host` | current page host | Target host whose memory to update |
+
+**Response:** `ok`, `entry` (fingerprint, ruleId, category, state, note, firstSeen, lastSeen, timesSeen).
+
+**MCP:** `browser_security_secrets_harvest_triage`. **Script:** `SecretsHarvestTriage(fingerprint, state, note?, host?)`.
+
+### GET /api/security/secrets-harvest/memory
+Read per-host harvest memory. Query: `host` (default: current page host). **Response:** `host`, `updatedAt`, `runs`, `total`, `accepted`, `ignored`, `entries[]`. **MCP:** `browser_security_secrets_harvest_memory`. **Script:** `GetSecretsHarvestMemory(host?)`, `ClearSecretsHarvestMemory(host?)`.
 
 ### POST /api/security/oidc-analyze
 **OIDC session dossier, optional provider metadata, and relying-party JWT checks.** Tries `/.well-known/openid-configuration` and `/.well-known/oauth-authorization-server`. **Many issuers omit discovery** — the call still returns **`dossier`**, **`session`**, and **`rpTokenFindings`** when the browser captured a login. When discovery exists, provider checks include:

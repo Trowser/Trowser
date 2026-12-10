@@ -3,7 +3,7 @@
 Quick-scan table of contents for all Trowser REST endpoints and MCP tools.
 No arguments — just method, path, and one-line purpose.
 
-> **Auto-generated** from `TrowserApiServer*.cs` and `McpHandler.ToolDefinitions.cs` on 2026-12-07.
+> **Auto-generated** from `TrowserApiServer*.cs` and `McpHandler.ToolDefinitions.cs` on 2026-12-10.
 > Do not edit by hand — run `scripts/generate-api-index.ps1` after API changes.
 > Full details: [trowser-api-reference.md](trowser-api-reference.md) · Doc map: [DOCUMENTATION.md](../DOCUMENTATION.md)
 
@@ -372,6 +372,8 @@ No arguments — just method, path, and one-line purpose.
 | POST | `/api/security/saml-decode` | Decode SAML messages from the network log or raw input. |
 | POST | `/api/security/saml-replay` | Replay a captured SAML assertion with modifications for security testing. |
 | POST | `/api/security/secrets-harvest` | Unified secret/credential harvesting: JS bundles, cookies, storage, network responses, request URLs (JWTs in query or fr… |
+| GET | `/api/security/secrets-harvest/memory` | Per-host secrets-harvest memory: fingerprints, rule ids, first/last seen, triage states (never values). |
+| POST | `/api/security/secrets-harvest/triage` | Set a secrets-harvest finding's triage state in local per-host memory: { fingerprint, state: open/accepted/ignored, note?, host? }. |
 | POST | `/api/security/service-worker-audit` | Browser-native **service worker** review on the **current origin** (callable without running client-surface first). |
 | POST | `/api/security/session-fixation-scan` | Detects **session fixation** — captures **all** cookies before login, authenticates, flags unchanged **session-like** co… |
 | POST | `/api/security/session-id` | Session identifier strength analysis. |
@@ -815,6 +817,8 @@ No arguments — just method, path, and one-line purpose.
 | `browser_security_response_field_diff` | POST /api/security/response-field-diff | Excessive data exposure probe: compares JSON field paths between two captured identities on the same endpoints. |
 | `browser_security_rest_scaffold` | POST /api/security/rest-scaffold | Probes ~20 common REST collection paths for unauthenticated JSON leaks when traffic is sparse. |
 | `browser_security_secrets_harvest` | POST /api/security/secrets-harvest | Unified secret/credential harvesting across all browser sources: |
+| `browser_security_secrets_harvest_memory` | GET /api/security/secrets-harvest/memory | Show per-host secrets-harvest memory: fingerprints, rule ids, first/last seen, triage states. Never values. |
+| `browser_security_secrets_harvest_triage` | POST /api/security/secrets-harvest/triage | Mark a secrets-harvest finding by fingerprint in local per-host memory: accepted (known public / acknowledged), |
 | `browser_security_service_worker_audit` | POST /api/security/service-worker-audit | Structured service worker audit on the current origin: registrations, controlling worker, Cache Storage names, |
 | `browser_security_session_fixation_scan` | POST /api/security/session-fixation-scan | Detects session fixation — compares cookies before/after login (excludes CSRF/analytics; ignores stable cookies when a n… |
 | `browser_security_session_id` | POST /api/security/session-id | Analyze session identifier cookies for weak entropy and predictable generation (sequential, timestamp-embedded, MD5-of-c… |

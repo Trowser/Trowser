@@ -34,6 +34,26 @@ public class SecretsHarvestNoiseTests
     }
 
     [Fact]
+    public void StorageAudit_SkipsPiiChecksOnSdkCachesAndEpochs()
+    {
+        var checker = new StorageAuditChecker();
+        var result = checker.Run(
+            "https://example.test/",
+            localStorage: new Dictionary<string, string>
+            {
+                ["statsig.cached.evaluations.123"] = "{\"user\":{\"email\":\"a.tester@example.test\"},\"hash\":\"123-45-6789\"}",
+                ["ajs_user_traits"] = "{\"email\":\"a.tester@example.test\"}",
+                ["lastSeen"] = "1234567890",
+                ["profile"] = "ssn 123-45-6789"
+            },
+            sessionStorage: []);
+
+        Assert.DoesNotContain(result.Findings, f => f.Key.StartsWith("statsig", StringComparison.Ordinal) || f.Key == "ajs_user_traits");
+        Assert.DoesNotContain(result.Findings, f => f.Key == "lastSeen" && f.Category == "SsnInStorage");
+        Assert.Contains(result.Findings, f => f.Key == "profile" && f.Category == "SsnInStorage");
+    }
+
+    [Fact]
     public void StorageAudit_SkipsNumericUnleashSessionId()
     {
         var checker = new StorageAuditChecker();
@@ -301,5 +321,102 @@ public class SecretsHarvestNoiseTests
         foreach (var finding in result.Findings)
             SecretsHarvestHeuristics.CalibrateFinding(finding);
         return result;
+    }
+
+    [Fact]
+    public void MaskValue_KeepsFullJwtForReportSnippets()
+    {
+        Assert.Equal(SampleJwt, SecretsHarvestValueGates.MaskValue(SampleJwt));
+        Assert.Equal(SampleJwt, SecretsHarvestValueGates.MaskValue("Bearer " + SampleJwt));
+    }
+
+    [Fact]
+    public void ValueGates_IdentifierLikeApiKeyIsNotReported()
+    {
+        var result = new SecretsHarvestPipeline.HarvestResult();
+        SecretsHarvestPipeline.ScanTextForSecrets(
+            "config = { apiKey: \"getApiKeyFromStore\" };",
+            "https://app.example.test/bundle.js",
+            "js-bundle",
+            result,
+            mode: SecretsHarvestPipeline.TextScanMode.Full,
+            scopeHost: "app.example.test");
+
+        foreach (var f in result.Findings)
+            SecretsHarvestHeuristics.CalibrateFinding(f, "app.example.test");
+
+        Assert.DoesNotContain(result.Findings, f => f.Category == "api-key");
+    }
+
+    [Fact]
+    public void ValueGates_SkLivePrefixIsLeak()
+    {
+        var result = new SecretsHarvestPipeline.HarvestResult();
+        var secret = "sk_live_" + "Qm7xT2vLp9RkZ4wN8sYc3HdJ6bFa";
+        SecretsHarvestPipeline.ScanTextForSecrets(
+            $"var k=\"{secret}\";",
+            "https://app.example.test/app.js",
+            "js-bundle",
+            result,
+            mode: SecretsHarvestPipeline.TextScanMode.AnchoredOnly,
+            scopeHost: "app.example.test");
+
+        foreach (var f in result.Findings)
+            SecretsHarvestHeuristics.CalibrateFinding(f, "app.example.test");
+
+        var hit = Assert.Single(result.Findings);
+        Assert.Equal("leak", hit.Role);
+        Assert.Equal("critical", hit.Severity);
+        Assert.DoesNotContain(secret, hit.Snippet);
+    }
+
+    [Fact]
+    public void ValueGates_GoogleBrowserKeyIsContext()
+    {
+        var key = "AIza" + "z9w3QlY7Zkuvqdt7s8Stqcbnr3yBdGBLEPH";
+        var result = new SecretsHarvestPipeline.HarvestResult();
+        SecretsHarvestPipeline.ScanTextForSecrets(key, "https://app.example.test/", "page-text", result,
+            scopeHost: "app.example.test");
+        foreach (var f in result.Findings)
+            SecretsHarvestHeuristics.CalibrateFinding(f, "app.example.test");
+
+        Assert.Contains(result.Findings, f => f.Category == "public-client-key" && f.Role == "context");
+    }
+
+    [Fact]
+    public void ValueGates_NpmWebpackModuleIdIsNotPublishToken()
+    {
+        var result = new SecretsHarvestPipeline.HarvestResult();
+        SecretsHarvestPipeline.ScanTextForSecrets(
+            "var x = \"npm__react-simple-code-editor\";",
+            "https://jwt.io/bundle.js",
+            "js-bundle",
+            result,
+            mode: SecretsHarvestPipeline.TextScanMode.AnchoredOnly,
+            scopeHost: "jwt.io");
+        Assert.DoesNotContain(result.Findings, f => f.Category == "format-anchored-secret");
+    }
+
+    [Fact]
+    public void CredentialExposure_FindsSmtpPasswordInJson()
+    {
+        var json = "{\"smtpPassword\":\"Mail!Pass123\",\"hasPassword\":true}";
+        var hits = ResponseBodySecurityHeuristics.DetectCredentialExposure(json);
+        Assert.Contains(hits, h => h.Kind.Contains("plaintext-password", StringComparison.OrdinalIgnoreCase));
+    }
+
+    [Fact]
+    public void DeduplicateFindings_KeepsDistinctValuesWithSharedPrefix()
+    {
+        var a = "sk_live_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+        var b = "sk_live_bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
+        var result = new SecretsHarvestPipeline.HarvestResult();
+        SecretsHarvestPipeline.ScanTextForSecrets($"{a}\n{b}", "https://app.example.test/x.js", "js-bundle",
+            result, mode: SecretsHarvestPipeline.TextScanMode.AnchoredOnly);
+        foreach (var f in result.Findings)
+            SecretsHarvestHeuristics.CalibrateFinding(f, "app.example.test");
+        SecretsHarvestPipeline.DeduplicateFindings(result);
+
+        Assert.Equal(2, result.Findings.Count);
     }
 }

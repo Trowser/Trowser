@@ -27,13 +27,16 @@ public static class AssetSecretsCommentMiner
         @"<!--([\s\S]*?)-->",
         RegexOptions.Compiled, TimeSpan.FromSeconds(3));
 
+    // A `/*` preceded by `*` (e.g. `**/*.js` in a string) is not a comment opener.
     private static readonly Regex JsBlockComment = new(
-        @"/\*([\s\S]*?)\*/",
+        @"(?<![*/])/\*([\s\S]*?)\*/",
         RegexOptions.Compiled, TimeSpan.FromSeconds(3));
 
+    // Only `//` at line start or after whitespace / a statement boundary: `https://host/...` inside a
+    // string literal is not a comment.
     private static readonly Regex JsLineComment = new(
-        @"//([^\n\r]+)",
-        RegexOptions.Compiled, TimeSpan.FromSeconds(2));
+        @"(?<=^|[\s;{}(),])//([^\n\r]+)",
+        RegexOptions.Compiled | RegexOptions.Multiline, TimeSpan.FromSeconds(2));
 
     private static readonly Regex Base64Token = new(
         @"(?<![A-Za-z0-9+/=])([A-Za-z0-9+/]{32,}={0,2})(?![A-Za-z0-9+/=])",

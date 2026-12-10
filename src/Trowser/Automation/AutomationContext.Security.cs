@@ -580,9 +580,9 @@ public partial class AutomationContext
 
     private Security.SourceMapChecker GetSourceMapChecker() => new Security.SourceMapChecker(ActiveTab.WebView);
 
-    public async Task<Security.SourceMapResult> CheckSourceMaps()
+    public async Task<Security.SourceMapResult> CheckSourceMaps(bool scanMapSourcesForSecrets = false)
     {
-        return await GetSourceMapChecker().RunAsync();
+        return await GetSourceMapChecker().RunAsync(scanMapSourcesForSecrets: scanMapSourcesForSecrets);
     }
 
     public async Task<Security.SourceMapResult> PrintSourceMapReport(bool includeDetails = true)
@@ -1150,9 +1150,14 @@ public partial class AutomationContext
         bool includeNetworkResponses = true,
         bool includePageText = true,
         bool includeSourceMaps = true,
-        int maxJsScripts = 20,
+        int maxJsScripts = 150,
         int maxNetworkResponses = 100,
-        int timeoutMs = 30000)
+        int timeoutMs = 30000,
+        bool includeThirdParty = false,
+        string[]? skipHosts = null,
+        int timeBudgetMs = 15000,
+        string scope = "session",
+        bool useMemory = true)
     {
         var options = new Security.SecretsHarvestPipeline.HarvestOptions
         {
@@ -1163,9 +1168,48 @@ public partial class AutomationContext
             IncludeSourceMaps = includeSourceMaps,
             MaxJsScripts = maxJsScripts,
             MaxNetworkResponses = maxNetworkResponses,
-            TimeoutMs = timeoutMs
+            TimeoutMs = timeoutMs,
+            IncludeThirdParty = includeThirdParty,
+            SkipHosts = skipHosts?.ToList(),
+            TimeBudgetMs = timeBudgetMs,
+            Scope = Security.SecretsHarvestPipeline.NormalizeScope(scope),
+            UseMemory = useMemory
         };
         return await Security.SecretsHarvestPipeline.RunAsync(this, options);
+    }
+
+    /// <summary>
+    /// Set the triage state of a secrets-harvest finding in local per-host memory (no request to the target).
+    /// <paramref name="state"/>: <c>open</c>, <c>accepted</c> (known public / acknowledged), or <c>ignored</c> (false positive).
+    /// Accepted and ignored findings are still listed but no longer fail <see cref="AssertSecretsClean"/>.
+    /// </summary>
+    public async Task<Security.SecretsHarvestMemory.Entry> SecretsHarvestTriage(
+        string fingerprint, string state, string? note = null, string? host = null)
+    {
+        var h = await ResolveSecretsHarvestHost(host);
+        var entry = Security.SecretsHarvestMemory.Default.Triage(h, fingerprint, state, note);
+        _log($"Secrets harvest triage: {entry.Fingerprint} -> {entry.State} ({h})");
+        return entry;
+    }
+
+    /// <summary>Per-host secrets-harvest memory (fingerprints, rule ids, triage states; never values).</summary>
+    public async Task<Security.SecretsHarvestMemory.HostMemory> GetSecretsHarvestMemory(string? host = null) =>
+        Security.SecretsHarvestMemory.Default.Load(await ResolveSecretsHarvestHost(host));
+
+    /// <summary>Delete the per-host secrets-harvest memory. Returns false when there was none.</summary>
+    public async Task<bool> ClearSecretsHarvestMemory(string? host = null) =>
+        Security.SecretsHarvestMemory.Default.Clear(await ResolveSecretsHarvestHost(host));
+
+    private async Task<string> ResolveSecretsHarvestHost(string? host)
+    {
+        if (!string.IsNullOrWhiteSpace(host))
+            return host.Trim().ToLowerInvariant();
+        string? url = null;
+        try { url = await GetCurrentUrl(); } catch { }
+        var resolved = Security.SecurityHostScope.ResolveScopeHost(null, url);
+        if (string.IsNullOrWhiteSpace(resolved))
+            throw new ArgumentException("No host: pass host, or navigate to the target first.");
+        return resolved.ToLowerInvariant();
     }
 
     public async Task<Security.SecretsHarvestPipeline.HarvestResult> PrintSecretsHarvestReport(
@@ -1175,11 +1219,12 @@ public partial class AutomationContext
         bool includeNetworkResponses = true,
         bool includePageText = true,
         bool includeSourceMaps = true,
-        int maxJsScripts = 20,
+        int maxJsScripts = 150,
         int maxNetworkResponses = 100,
-        int timeoutMs = 30000)
+        int timeoutMs = 30000,
+        Security.SecretsHarvestPipeline.HarvestResult? result = null)
     {
-        var result = await RunSecretsHarvest(includeJsBundles, includeCookiesAndStorage,
+        result ??= await RunSecretsHarvest(includeJsBundles, includeCookiesAndStorage,
             includeNetworkResponses, includePageText, includeSourceMaps,
             maxJsScripts, maxNetworkResponses, timeoutMs);
 
@@ -1207,15 +1252,17 @@ public partial class AutomationContext
         string? message = null)
     {
         var result = await RunSecretsHarvest();
-        var desc = message ?? "Secrets harvest should find no exposed secrets or credentials";
+        var desc = message ?? "Secrets harvest should find no credential leaks";
 
-        var flagged = string.IsNullOrEmpty(minSeverity) ? result.Findings : result.GetByMinSeverity(minSeverity);
+        var flagged = string.IsNullOrEmpty(minSeverity)
+            ? result.Findings.Where(f => f.Role == "leak").ToList()
+            : result.GetLeaksByMinSeverity(minSeverity);
 
         if (flagged.Count == 0)
-            Assert.Pass($"{desc} ({string.Join(", ", result.SourcesScanned)})");
+            Assert.Pass($"{desc} ({result.LeakCount} leaks, {result.ContextCount} context; {string.Join(", ", result.SourcesScanned)})");
         else
         {
-            Assert.Fail($"{desc}: {flagged.Count} finding(s)");
+            Assert.Fail($"{desc}: {flagged.Count} leak(s) at or above {(minSeverity ?? "any")} severity");
             foreach (var f in flagged)
                 _logColored($"    [{f.Severity.ToUpper()}] [{f.Source}] {f.Description} — {f.Location}", "#F44747");
         }

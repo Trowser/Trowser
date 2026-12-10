@@ -2157,8 +2157,10 @@ public partial class TrowserApiServer : IDisposable
                     var r = await Security.SecretsHarvestPipeline.RunAsync(_context, harvestOpts);
                     return new
                     {
-                        isClean = r.TotalFindings == 0,
+                        isClean = r.IsLeakFree(),
                         totalFindings = r.TotalFindings,
+                        leakCount = r.LeakCount,
+                        contextCount = r.ContextCount,
                         warnings = r.Warnings,
                         summary = r.Summary,
                         sourcesScanned = r.SourcesScanned,
@@ -2166,6 +2168,7 @@ public partial class TrowserApiServer : IDisposable
                         {
                             f.Source,
                             f.Category,
+                            f.Role,
                             f.Severity,
                             f.Location,
                             f.Description,

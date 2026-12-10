@@ -1144,7 +1144,7 @@ public class SecurityShadowManager
         try
         {
             var checker = new SourceMapChecker(webView);
-            var result = await checker.RunAsync(ct);
+            var result = await checker.RunAsync(cancellationToken: ct);
             ct.ThrowIfCancellationRequested();
 
             foreach (var finding in result.Findings)

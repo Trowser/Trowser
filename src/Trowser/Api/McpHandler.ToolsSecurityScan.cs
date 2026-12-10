@@ -248,6 +248,12 @@ private Task<object> ToolSecurityAutoScan(JsonElement args)
 private Task<object> ToolSecuritySecretsHarvest(JsonElement args) =>
     RenderHostSafe(args, h => h.BuildSecuritySecretsHarvestAsync);
 
+private Task<object> ToolSecuritySecretsHarvestTriage(JsonElement args) =>
+    RenderHostSafe(args, h => h.BuildSecuritySecretsHarvestTriageAsync);
+
+private Task<object> ToolSecuritySecretsHarvestMemory(JsonElement args) =>
+    RenderHostSafe(args, h => h.BuildSecuritySecretsHarvestMemoryAsync);
+
 private Task<object> ToolSecurityGraphqlAnalyze(JsonElement args) =>
     RenderHostSafe(args, h => h.BuildSecurityGraphqlAnalyzeAsync);
 

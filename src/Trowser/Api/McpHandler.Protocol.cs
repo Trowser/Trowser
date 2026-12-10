@@ -211,6 +211,8 @@ public partial class McpHandler
                 "browser_security_sse_audit" => await ToolSecuritySseAudit(arguments),
                 "browser_security_auto_scan" => await ToolSecurityAutoScan(arguments),
                 "browser_security_secrets_harvest" => await ToolSecuritySecretsHarvest(arguments),
+                "browser_security_secrets_harvest_triage" => await ToolSecuritySecretsHarvestTriage(arguments),
+                "browser_security_secrets_harvest_memory" => await ToolSecuritySecretsHarvestMemory(arguments),
                 "browser_security_oidc_analyze" => await ToolSecurityOidcAnalyze(arguments),
                 "browser_security_oauth_flow_test" => await ToolSecurityOAuthFlowTest(arguments),
                 "browser_security_graphql_analyze" => await ToolSecurityGraphqlAnalyze(arguments),

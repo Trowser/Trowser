@@ -217,7 +217,7 @@ public static class ResponseBodySecurityHeuristics
     private static readonly Regex BearerInJson = new(@"""authorization""\s*:\s*""Bearer\s+([A-Za-z0-9_\-.]+)""", RegexOptions.IgnoreCase | RegexOptions.Compiled);
     private static readonly Regex Email = new(@"\b[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}\b", RegexOptions.IgnoreCase | RegexOptions.Compiled);
     private static readonly Regex JsonPlaintextPassword = new(
-        @"""(?:password|passwd|pwd|pass)""\s*:\s*""([^""]{1,200})""",
+        @"""(?:[^""\n]*(?:password|passwd|pwd|pass|secret))""\s*:\s*""([^""]{3,200})""",
         RegexOptions.IgnoreCase | RegexOptions.Compiled);
     private static readonly Regex JsonEmailPasswordCombo = new(
         @"""(?:email|username|user)""\s*:\s*""([^""]{1,200})""[\s\S]{0,240}?""(?:password|passwd|pwd|pass)""\s*:\s*""([^""]{1,200})""",
@@ -269,7 +269,12 @@ public static class ResponseBodySecurityHeuristics
             hits.Add(new CredentialHit("credential-like-key", ak.Groups[1].Value.Length > 8 ? ak.Groups[1].Value[..8] + "…" : ak.Groups[1].Value));
         var br = BearerInJson.Match(scan);
         if (br.Success)
-            hits.Add(new CredentialHit("bearer-token-in-json", "Bearer …"));
+        {
+            var tok = br.Groups[1].Value;
+            var jwt = SecretsHarvestValueGates.TryExtractJwt(tok);
+            hits.Add(new CredentialHit("bearer-token-in-json",
+                jwt != null ? "Bearer " + SecretsHarvestValueGates.MaskValue(jwt) : "Bearer …"));
+        }
 
         foreach (Match m in JsonEmailPasswordCombo.Matches(scan))
         {

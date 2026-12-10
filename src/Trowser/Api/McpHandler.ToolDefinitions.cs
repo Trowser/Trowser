@@ -2060,10 +2060,12 @@ public partial class McpHandler
 
         Tool("browser_security_secrets_harvest",
             "Unified secret/credential harvesting across all browser sources: " +
-            "JS bundles (hardcoded creds, API keys), cookies & storage (JWTs, tokens, PII), " +
-            "network responses (leaked credentials, bearer tokens), request URLs (JWTs in the query " +
-            "or fragment, plus named secret query params), visible page text (debug output), " +
-            "and source maps (exposed source code). Returns deduplicated, severity-prioritized findings. " +
+            "JS bundles (whole session's scripts, captured bodies reused), inline scripts and SSR state (__NEXT_DATA__, __NUXT__, …), " +
+            "cookies & storage (JWTs, tokens, PII), network responses (JSON deep-walk, base64 rescan), request URLs and headers, " +
+            "visible page text, and source maps. A data-driven rule pack (provider formats, context-gated keys, public-by-design " +
+            "keys as context inventory) runs first; a strict generic key=value gate runs last and is capped at medium. " +
+            "Each finding has role (leak | context), ruleId, keyPath, hint, fingerprint, isNew, and triage. coverage reports " +
+            "scripts discovered/scanned/skipped, budget, and whether the page looks like an error page. " +
             "safetyMode 'safe' runs passive sources (cookies/storage, network log, page text); 'active' also " +
             "fetches JS bundles and source maps. REST: POST /api/security/secrets-harvest.",
             Schema(
@@ -2073,11 +2075,35 @@ public partial class McpHandler
                 ("includeNetworkResponses", SBool("Scan captured network bodies, request headers, and JWTs in request URLs (default true)")),
                 ("includePageText", SBool("Scan visible page text for secrets/debug output (default true)")),
                 ("includeSourceMaps", SBool("Check for exposed source maps and debug mode (active only; default true)")),
-                ("maxJsScripts", SInt("Max JS scripts to fetch and scan (default 20)")),
+                ("maxScripts", SInt("Max external scripts to scan, first-party first (default 150; alias maxJsScripts)")),
                 ("maxNetworkResponses", SInt("Max network response bodies to scan (default 100)")),
                 ("maxBytesPerFile", SInt("Max bytes read per JS bundle (default 1048576)")),
                 ("includeHtmlComments", SBool("Scan HTML comments in page source (default true)")),
-                ("timeoutMs", SInt("Timeout for JS bundle fetches in ms (default 30000)"))
+                ("timeoutMs", SInt("Per-request timeout for JS bundle fetches in ms (default 30000)")),
+                ("includeThirdParty", SBool("Also scan known library/analytics hosts and report generic and public-key hits from third-party scripts (default false; provider-format rules always run)")),
+                ("skipHosts", SArr("Hosts (and subdomains) whose scripts are never fetched or scanned")),
+                ("timeBudgetMs", SInt("Stop fetching scripts after this many ms; coverage.budgetExhausted reports it (default 15000)")),
+                ("scope", SStr("session (default: scripts from the whole network log plus the DOM) | page (DOM only)")),
+                ("useMemory", SBool("Read/update per-host memory: isNew, triage states (default true)"))
+            )),
+
+        Tool("browser_security_secrets_harvest_triage",
+            "Mark a secrets-harvest finding by fingerprint in local per-host memory: accepted (known public / acknowledged), " +
+            "ignored (false positive), or open. Accepted and ignored findings stay listed but no longer fail the leak assert; " +
+            "new fingerprints on later runs are flagged isNew. Local Trowser state only; nothing is sent to the target. " +
+            "REST: POST /api/security/secrets-harvest/triage.",
+            Schema(
+                ("fingerprint", SStr("Finding fingerprint (hex) from browser_security_secrets_harvest")),
+                ("state", SStr("open | accepted | ignored")),
+                ("note", SStr("Optional note, e.g. why it was accepted")),
+                ("host", SStr("Target host (default: current page host)"))
+            ), ["fingerprint", "state"]),
+
+        Tool("browser_security_secrets_harvest_memory",
+            "Show per-host secrets-harvest memory: fingerprints, rule ids, first/last seen, triage states. Never values. " +
+            "REST: GET /api/security/secrets-harvest/memory?host=.",
+            Schema(
+                ("host", SStr("Target host (default: current page host)"))
             )),
 
         Tool("browser_security_oidc_analyze",

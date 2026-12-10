@@ -13,6 +13,18 @@ public class OpenApiSweepTests
     private static string ResolvePath(string template) =>
         System.Text.RegularExpressions.Regex.Replace(template, @"\{[^}]+\}", "test");
 
+    /// <summary>
+    /// Path used for OpenAPI sweeps. Some GET routes return raw documents unless <c>json=true</c>;
+    /// the sweep <see cref="RestClient"/> always parses JSON.
+    /// </summary>
+    private static string ResolveSweepPath(HttpMethod method, string pathTemplate)
+    {
+        var path = ResolvePath(pathTemplate);
+        if (method == HttpMethod.Get && pathTemplate == "/api/journal/export")
+            path += "?json=true";
+        return path;
+    }
+
     private static OpenApiDocument LoadOpenApi()
     {
         var path = Path.Combine(RepoPaths.Root(), "trowserkit", "swagger", "openapi.yaml");
@@ -56,7 +68,7 @@ public class OpenApiSweepTests
 
             foreach (var (method, pathTemplate) in ops)
             {
-                var path = ResolvePath(pathTemplate);
+                var path = ResolveSweepPath(method, pathTemplate);
                 if (deny.Contains((method.Method, pathTemplate)))
                     continue;
 

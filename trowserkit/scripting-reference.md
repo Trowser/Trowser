@@ -103,7 +103,7 @@ The **Quicktests ▾** dropdown in the Script Console toolbar provides ready-mad
 | `3 XsLeaks` | Cross-site leak differentials (`autoStates` from session traffic/identities; fallback current vs synthetic miss — informational tier; uses mocks — not `--safe`) |
 | `LinkCheck` | Check all links on the page for broken URLs |
 | `MonkeyTest` | Random actions with gremlins.js and Monkey Trowser |
-| `3 OidcFromNetwork` | OIDC session posture, then provider audit. Set `issuer` in the script when a BFF/proxy login hides it |
+| `3 OAuthOidcFromNetwork` | OAuth/OIDC from the network log: session posture, provider audit, front-channel flow (state, PKCE, fragment and Referer leaks). Set `issuer` when a BFF/proxy login hides it; set `runActiveProbes` for redirect_uri and code-replay probes (lab only) |
 | `PerformanceCheck` | Web Vitals performance check on the current page |
 | `ResponsiveAccessibility` | WCAG AA check across all viewport presets |
 | `TabOrderCheck` | Real Tab + Shift+Tab walk; skipped focusables, traps, reading order, Shift+Tab consistency |
@@ -122,7 +122,6 @@ The **Quicktests ▾** dropdown in the Script Console toolbar provides ready-mad
 | `3 CostlyOperations` | Single-request cost risks from captured traffic (passive; re-run with `safetyMode` active to confirm). Also under **Performance** |
 | `GetAllPageStrings` | Every text node on the page, one line per segment, for proof-reading |
 | `3 NucleiScan` | Curated nuclei HTTP templates (embedded subset and/or your own) against one or more targets |
-| `4 OAuthFlowFromNetwork` | OAuth/OIDC front-channel flow from the network log: state, PKCE, fragment leaks, mix-up hints |
 | `RequiredForbiddenStrings` | Check that strings must or must not appear on a page |
 | `ResourceLeakProbe` | Before/after resource comparison (GC-forced) around manual or scripted actions |
 | `ScreenReaderTexts` | Screen reader strings: alt, aria-*, title, SVG title/desc (including shadow DOM) |
@@ -1627,18 +1626,25 @@ Decodes JWT-shaped tokens from `document.cookie`, `localStorage`, `sessionStorag
 | `RunOidcSessionReport` | _(none)_ | `Task<SessionResult>` |
 | `PrintOidcSessionReport` | _(none)_ | `Task<SessionResult>` |
 | `AssertOidcSessionClean` | `string? minSeverity = null, string? message = null` | `Task` |
+| `AssertOidcSessionClean` | `SessionResult result, string? minSeverity = null, string? message = null` | `void` |
 | `RunOidcAnalysis` | `string? issuer = null, bool autoDetect = true, bool probeEndpoints = true, bool testDynamicRegistration = false, bool testGrantTypes = false, string? clientId = null, bool validateRpTokens = true, int timeoutMs = 20000` | `Task<OidcResult>` |
 | `PrintOidcAnalysisReport` | `bool includeDetails = true, ...same as Run...` | `Task<OidcResult>` |
 | `AssertOidcAnalysisClean` | `string? minSeverity = null, string? issuer = null, bool testGrantTypes = false, string? message = null` | `Task` |
+| `AssertOidcAnalysisClean` | `OidcResult result, string? minSeverity = null, string? message = null` | `void` |
 | `RunOAuthFlowTest` | `bool passiveOnly = true, ...` | `Task<OAuthFlowResult>` |
+| `RunOAuthFlowTest` | `OAuthFlowTester.OAuthFlowOptions options` (pick probe groups with `Skip*`) | `Task<OAuthFlowResult>` |
 | `PrintOAuthFlowReport` | `bool passiveOnly = true, bool includeDetails = true, ...` | `Task<OAuthFlowResult>` |
+| `PrintOAuthFlowReport` | `OAuthFlowTester.OAuthFlowOptions options, bool includeDetails = true` | `Task<OAuthFlowResult>` |
 | `AssertOAuthFlowClean` | `string? minSeverity = null, bool passiveOnly = true, string? message = null` | `Task` |
+| `AssertOAuthFlowClean` | `OAuthFlowResult result, string? minSeverity = null, string? message = null` | `void` |
 
 **SessionResult:** `Trowser.Security.OidcSessionAnalyzer.SessionResult` (`Binding`, `Issuer`, `LoginUi`, `ClaimTypes`, `Findings`, `NotTestable`, `NextActions`). Claim values are not included. `Binding` is `front-channel`, `bearer`, `token`, `bff-proxy`, `claims-only`, `discovery`, or `none`. No session recognized → assertion **passes (skipped)**.
 
 **OidcResult:** includes `Session`, **`Dossier`**, **`RpTokenFindings`**. When discovery is missing but a session was observed, **`AssertOidcAnalysisClean`** passes if there are no findings above the threshold (discovery info is excluded).
 
-**OAuth flow:** Quicktest **`4 OAuthFlowFromNetwork.csx`** — passive flow analysis after login.
+The result overloads of the `Assert*Clean` methods assert on a report you already printed, so the provider is fetched and active probes are sent once.
+
+**OAuth flow:** Quicktest **`3 OAuthOidcFromNetwork.csx`** runs session posture, provider audit, and passive flow analysis after login. Set `runActiveProbes = true` in the script for the redirect_uri and code-replay probes (lab only).
 
 ---
 

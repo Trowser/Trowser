@@ -14,11 +14,13 @@ public static class OidcIssuerDetector
     [
         "/protocol/openid-connect/auth",
         "/oauth2/v2.0/authorize",
+        "/oauth2/v1/authorize",
         "/oauth2/authorize",
         "/oauth/authorize",
         "/connect/authorize",
         "/login/oauth/authorize",
         "/o/oauth2/v2/auth",
+        "/v1/authorize",
         "/authorize"
     ];
 
@@ -97,6 +99,9 @@ public static class OidcIssuerDetector
             var idx = path.IndexOf(hint, StringComparison.OrdinalIgnoreCase);
             if (idx < 0) continue;
             var prefix = path[..idx].TrimEnd('/');
+            // Entra v2 endpoints live under /{tenant}/oauth2/v2.0/ but the issuer is /{tenant}/v2.0.
+            if (hint == "/oauth2/v2.0/authorize")
+                prefix += "/v2.0";
             return $"{uri.Scheme}://{uri.Authority}{prefix}";
         }
         return null;

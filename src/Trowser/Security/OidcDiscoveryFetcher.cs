@@ -1,5 +1,7 @@
+using System.Collections.Concurrent;
 using System.Net.Http;
 using System.Text.Json;
+using Trowser.Automation;
 
 namespace Trowser.Security;
 
@@ -9,6 +11,8 @@ namespace Trowser.Security;
 /// </summary>
 public static class OidcDiscoveryFetcher
 {
+    private static readonly ConcurrentDictionary<string, DiscoveryResult> IssuerCache = new(StringComparer.OrdinalIgnoreCase);
+
     private static readonly HttpClient Http = new(new HttpClientHandler
     {
         AllowAutoRedirect = true,
@@ -39,7 +43,116 @@ public static class OidcDiscoveryFetcher
         ];
     }
 
+    internal static void ClearIssuerCacheForTests() => IssuerCache.Clear();
+
+    public static string NormalizeIssuer(string issuer) =>
+        issuer.Trim().TrimEnd('/');
+
+    /// <summary>
+    /// Resolves discovery for an issuer: in-process cache, then captured network responses, then HTTP.
+    /// oidc-analyze and oauth-flow-test share the same result within a Trowser process for a given issuer.
+    /// </summary>
+    public static async Task<DiscoveryResult> TryResolveAsync(
+        string issuer,
+        IEnumerable<NetworkEntry>? networkEntries = null,
+        int timeoutMs = 15000,
+        CancellationToken ct = default)
+    {
+        var key = NormalizeIssuer(issuer);
+        if (IssuerCache.TryGetValue(key, out var cached))
+            return cached;
+
+        var fromNetwork = TryParseFromNetwork(networkEntries, issuer);
+        if (fromNetwork.Found)
+        {
+            IssuerCache[key] = fromNetwork;
+            return fromNetwork;
+        }
+
+        var fetched = await FetchOverHttpAsync(issuer, timeoutMs, ct);
+        IssuerCache[key] = fetched;
+        return fetched;
+    }
+
     public static async Task<DiscoveryResult> TryFetchAsync(string issuer, int timeoutMs, CancellationToken ct = default)
+    {
+        var key = NormalizeIssuer(issuer);
+        if (IssuerCache.TryGetValue(key, out var cached))
+            return cached;
+
+        var fetched = await FetchOverHttpAsync(issuer, timeoutMs, ct);
+        IssuerCache[key] = fetched;
+        return fetched;
+    }
+
+    /// <summary>Parses a successful discovery document already present in the network log.</summary>
+    public static DiscoveryResult TryParseFromNetwork(IEnumerable<NetworkEntry>? networkEntries, string? expectedIssuer = null)
+    {
+        if (networkEntries == null) return NotFound([]);
+
+        var expected = string.IsNullOrWhiteSpace(expectedIssuer)
+            ? null
+            : NormalizeIssuer(expectedIssuer);
+
+        NetworkEntry? best = null;
+        JsonElement? bestConfig = null;
+
+        foreach (var entry in networkEntries)
+        {
+            if (entry.StatusCode is < 200 or >= 400) continue;
+            if (OidcIssuerDetector.IssuerFromDiscoveryUrl(entry.Url) == null
+                && !entry.Url.Contains("/.well-known/openid-configuration", StringComparison.OrdinalIgnoreCase)
+                && !entry.Url.Contains("/.well-known/oauth-authorization-server", StringComparison.OrdinalIgnoreCase))
+                continue;
+
+            var fromUrl = OidcIssuerDetector.IssuerFromDiscoveryUrl(entry.Url);
+            if (expected != null && fromUrl != null
+                && !NormalizeIssuer(fromUrl).Equals(expected, StringComparison.OrdinalIgnoreCase))
+                continue;
+
+            var body = entry.ResponseBody;
+            if (string.IsNullOrWhiteSpace(body) || body.TrimStart().StartsWith('<')) continue;
+
+            try
+            {
+                using var doc = JsonDocument.Parse(body);
+                var root = doc.RootElement.Clone();
+                if (!LooksLikeDiscoveryDocument(root)) continue;
+
+                if (expected != null)
+                {
+                    var iss = GetString(root, "issuer");
+                    if (!string.IsNullOrEmpty(iss)
+                        && !NormalizeIssuer(iss).Equals(expected, StringComparison.OrdinalIgnoreCase))
+                        continue;
+                }
+
+                best = entry;
+                bestConfig = root;
+            }
+            catch
+            {
+                /* skip malformed bodies */
+            }
+        }
+
+        if (best == null || bestConfig is not { } cfg)
+            return NotFound([]);
+
+        return new DiscoveryResult
+        {
+            Found = true,
+            Configuration = cfg,
+            ConfigurationUrl = best.Url,
+            AttemptedUrls = [best.Url],
+            LastError = null
+        };
+    }
+
+    private static DiscoveryResult NotFound(List<string> attempted) =>
+        new() { Found = false, AttemptedUrls = attempted };
+
+    private static async Task<DiscoveryResult> FetchOverHttpAsync(string issuer, int timeoutMs, CancellationToken ct)
     {
         var attempted = new List<string>();
         string? lastError = null;

@@ -172,23 +172,22 @@ Public-by-design keys (Google `AIza`, Stripe `pk_live`, Mapbox `pk.`, PostHog, S
 
 **What to look for:** **`exploitable`** tier with `distinguishable` and no effective isolation (see `mitigationReason`). Ignore informational hits from existence-only pairs unless you are auditing public resource enumeration. Re-run with `safetyMode: active` for timing/popup techniques.
 
-### Quicktest: 3 OidcFromNetwork
+### Quicktest: 3 OAuthOidcFromNetwork
 
-**What it does:** Reads the OIDC login the browser actually saw, then (when an issuer is known) fetches the discovery document and runs provider checks. Session posture covers a normal `/authorize` redirect, a bearer token, and a reverse-proxy / BFF login (session cookie such as `oidcproxy.cookie`, a hop to the login UI, OIDC claims on an app API, no authorize request). Claim values are not printed. Provider checks cover grant types, PKCE, scopes, signing algorithms, and endpoint reachability. Live grant-type probes stay off (`testGrantTypes: false`).
+**What it does:** One OAuth 2.0 / OpenID Connect pass over the login the browser actually saw, in two steps.
+
+*Step 1 (passive, default):*
+- **Session posture.** A normal `/authorize` redirect, a bearer token, or a reverse-proxy / BFF login (session cookie such as `oidcproxy.cookie`, a hop to the login UI, OIDC claims on an app API, no authorize request). Also tokens in URLs, ID-token claims (`iss`, `aud`/`azp` against the captured `client_id`, `nonce` against the captured authorize request, `exp`), signatures against the issuer's JWKS (RS, PS, ES), and app APIs that return 2xx for an expired bearer token. Claim values are not printed.
+- **Provider audit** when an issuer is known and discovery exists: grant types, PKCE methods, scopes, signing algorithms, endpoint reachability. Live grant-type probes stay off. A weakness that is only *advertised* (implicit, ROPC, `plain` PKCE) is **low**; what the flow actually used is graded in the next part.
+- **Front-channel flow** (`oauth-flow-test`, passive): `state`, PKCE, `response_type`, tokens in fragments, cross-site `Referer` leaks, mix-up hints, plus **`dossier`**.
+
+*Step 2 (active, off):* set `bool runActiveProbes = true;` at the top of the script, on a lab or authorised target only. It sends crafted `/authorize` requests with tampered `redirect_uri` values (foreign host, subdomain, path traversal, scheme downgrade, query injection) and replays an authorization code the browser already exchanged, with the captured `code_verifier` and `redirect_uri`. An IdP that follows RFC 6749 may revoke the tokens issued for that code, so you may need to log in again. `state`, PKCE, scope, and `response_type` mutation probes stay off; use `POST /api/security/oauth-flow-test` for those.
 
 **Pass an issuer yourself** when auto-detect finds nothing. That is normal for a BFF: the issuer is not the login UI host. At the top of the script set `string? issuer = "https://login.example.com/realms/myrealm";` and run again. The same string is the `issuer` field on `POST /api/security/oidc-analyze`.
 
-**Prerequisites:** Browse the app or complete an OIDC login so the network log contains the login.
+**Prerequisites:** Log in through the app with the network log on. Step 2 needs a captured `/authorize` request (not a BFF-only login).
 
-**What to look for:** Session cookie flags, national-identifier claim types exposed to the page, tokens left in URLs. On the provider audit: implicit or ROPC grants, `plain` PKCE, HTTP endpoints, weak signing algorithms, open dynamic registration. Missing discovery is normal — read **`dossier`** and **`rpTokenFindings`**.
-
-### Quicktest: 4 OAuthFlowFromNetwork
-
-**What it does:** Passive **`oauth-flow-test`** from the network log: state, PKCE, fragment leaks, mix-up hints, plus **`dossier`**. Use after a front-channel login (not BFF-only).
-
-**Prerequisites:** Browse through OAuth login so `/authorize` and callback appear in the network log.
-
-**What to look for:** Missing state, PKCE stripped, tokens in fragment, weak state. Active redirect_uri and code-replay probes need API `safetyMode: active`.
+**What to look for:** Access tokens in URL fragments or query strings, tokens or codes in a cross-site `Referer`, a used `response_type=token`, `plain` PKCE, missing `state` without PKCE, ID tokens with the wrong `aud` or an unsigned (`alg: none`) header, a failed signature check, APIs that accept expired tokens. In step 2: a `redirect_uri` probe that redirects a code to a foreign host, or a replayed code that returns tokens. Missing discovery is normal — read **`dossier`** and **`rpTokenFindings`**. Probes the server answered with a login page or an IdP-hosted error are **inconclusive**, not passes.
 
 ---
 
@@ -383,7 +382,7 @@ See also **[SecurityTestingWithTrowser.md — Report Compilation](SecurityTestin
 | 2 | Client Surface | Automated Scans | `POST /api/security/client-surface` | Browse first; Shadow runtime helps |
 | 3 | Dom Flows | Automated Scans | `POST /api/security/dom-flows` | Navigate; interact with the page |
 | 3 | Xssi Scan | Automated Scans | `POST /api/security/xssi-scan` | Browse APIs/JSONP first |
-| 3 | Oidc From Network | Automated Scans | `POST /api/security/oidc-analyze` | Browse / OIDC login first |
+| 3 | OAuth OIDC From Network | Federation | `POST /api/security/oidc-analyze` · `POST /api/security/oauth-flow-test` | OAuth/OIDC login in network log |
 | 3 | Costly Operations | Automated Scans | `POST /api/security/costly-operations` | Browse the app first |
 | 3 | Auto Scan | Active Testing | `POST /api/security/auto-scan` (`safetyMode: active`) | Browse the app first |
 | 3 | Cache Probe | Active Testing | cache-map / pollution / poison APIs | Navigate to target page |
@@ -393,7 +392,6 @@ See also **[SecurityTestingWithTrowser.md — Report Compilation](SecurityTestin
 | 3 | Xs Leaks | Active Testing | `POST /api/security/xs-leaks` | Not `--safe`; browse for autoStates |
 | 3 | Saml From Network | SAML / Federation (Phase 4) | `POST /api/security/saml-decode` | Complete an SSO flow |
 | 4 | Total Logout Test | Active Testing | `logout-invalidation-probe` (when URL known) | Authenticated-only URL |
-| 4 | OAuth Flow From Network | Federation | `POST /api/security/oauth-flow-test` | OAuth login in network log |
 
 ---
 

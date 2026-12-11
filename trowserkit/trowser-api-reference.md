@@ -3813,18 +3813,21 @@ Read per-host harvest memory. Query: `host` (default: current page host). **Resp
 ### POST /api/security/oidc-analyze
 **OIDC session dossier, optional provider metadata, and relying-party JWT checks.** Tries `/.well-known/openid-configuration` and `/.well-known/oauth-authorization-server`. **Many issuers omit discovery** — the call still returns **`dossier`**, **`session`**, and **`rpTokenFindings`** when the browser captured a login. When discovery exists, provider checks include:
 
-- **Grant types:** flags `implicit` (HIGH) and `password`/ROPC (HIGH) as deprecated/dangerous
-- **Grant type live probing** (`testGrantTypes: true`): POSTs to the token endpoint with detected client IDs and dangerous grant types (`password`, `client_credentials`). Distinguishes `unauthorized_client` (client blocked — INFO) from `invalid_grant` (grant accepted, creds wrong — CRITICAL for password, HIGH for client_credentials). Auto-detects client IDs from authorize URLs, token request bodies, and JWT `aud`/`azp` claims.
-- **PKCE:** flags `plain` method (HIGH), missing S256 (MEDIUM), no PKCE advertised (MEDIUM)
-- **Scopes:** categorizes all scopes (admin, financial, user-data, standard, other); flags admin/financial scopes (MEDIUM)
-- **Signing algorithms:** flags `none` (CRITICAL), symmetric HS* (MEDIUM); reports full algorithm inventory
-- **ACR values:** flags test/mock/bypass authenticators (HIGH); reports low-assurance levels
+Metadata only says what the provider *supports*, not what this client uses, so advertised-only weaknesses are LOW. What the captured flow actually did is graded by `oauth-flow-test`, and live grant probes prove usability.
+
+- **Grant types:** flags advertised `implicit`, `password`/ROPC and `response_type=token` (LOW)
+- **Grant type live probing** (`testGrantTypes: true`): POSTs to the token endpoint with detected client IDs and dangerous grant types (`password`, `client_credentials`). Distinguishes `unauthorized_client` / `unsupported_grant_type` (blocked) from `invalid_grant`, `invalid_scope` or a 2xx (grant usable — CRITICAL for password, HIGH for client_credentials). `invalid_client` (the probe cannot authenticate as a confidential client) is `inconclusive`; `invalid_request` or a bare 400/401 is `unknown`. Neither raises a finding. Auto-detects client IDs from authorize URLs, token request bodies, and JWT `aud`/`azp` claims.
+- **PKCE:** flags missing S256 (MEDIUM), `plain` advertised (LOW), no PKCE advertised (LOW)
+- **Scopes:** categorizes all scopes (admin, financial, user-data, standard, other); lists admin/financial scopes (INFO)
+- **Signing algorithms:** flags advertised `none` (MEDIUM), symmetric HS* (LOW); reports full algorithm inventory. An ID token the browser received with `alg: none` is HIGH in `rpTokenFindings`
+- **ACR values:** flags test/mock/bypass authenticators by whole word (MEDIUM); reports low-assurance levels
 - **Dynamic Client Registration:** probes registration endpoint; flags open (unauthenticated) registration (HIGH)
 - **Endpoint probes:** tests reachability of authorization, token, userinfo, JWKS, introspection, revocation, end_session, device_authorization, PAR endpoints
 - **JWKS analysis:** key count, types, algorithms; flags weak RSA keys (< 2048 bits)
-- **Misconfiguration:** HTTP endpoints (CRITICAL), issuer mismatch (HIGH), request_uri SSRF risk (MEDIUM)
+- **Misconfiguration:** HTTP endpoints (CRITICAL), issuer mismatch (LOW; Entra `{tenantid}` templates match any tenant), request_uri SSRF risk (LOW), public clients supported (INFO)
+- **Relying-party tokens** (`rpTokenFindings`): only JWTs whose `iss` matches the issuer. Signature against the issuer's JWKS (RS*, PS*, ES*; skipped for HS*, JWE, and Graph tokens with a header `nonce`; no key with a matching `kid` is not a failure). On ID tokens only: missing or mismatched `iss`, `aud`/`azp` not a captured `client_id` (MEDIUM), `nonce` not from a captured authorize request (INFO), no `nonce` (LOW). Expired tokens are INFO; an app API that returned 2xx for a bearer token expired more than 5 minutes earlier is MEDIUM
 
-**Auto-detection** (when `issuer` is omitted): scans the network log for `.well-known/openid-configuration` (and `oauth-authorization-server`) fetches, JWT `iss` in Bearer tokens, cookie values, and JSON bodies, and authorize URLs with `client_id` (`/authorize`, `/protocol/openid-connect/auth`, `/oauth2/v2.0/authorize`, `/o/oauth2/v2/auth`, and the other standard paths).
+**Auto-detection** (when `issuer` is omitted): scans the network log for `.well-known/openid-configuration` (and `oauth-authorization-server`) fetches, JWT `iss` in Bearer tokens, cookie values, and JSON bodies, and authorize URLs with `client_id` (`/authorize`, `/protocol/openid-connect/auth`, `/oauth2/v2.0/authorize` (issuer gets `/v2.0`), `/oauth2/v1/authorize` (Okta), `/o/oauth2/v2/auth`, and the other standard paths).
 
 **Reverse-proxy / BFF logins** never put the issuer in the browser. The response still includes **`session`**: `binding` `bff-proxy` or `claims-only`, login UI path (query stripped), claim type names (not values), cookie flags, and what cannot be tested until you pass `issuer`. Do not use the login UI host as the issuer.
 
@@ -3848,18 +3851,21 @@ Read per-host harvest memory. Query: `host` (default: current page host). **Resp
 
 **Passive analysis** (`passiveOnly: true` or `safetyMode: "passive"` — allowed under CLI `--safe` on REST; not blocked by `--safe-probes-only`):
 - Parses `/authorize` and callback URLs from the network log (or `authorizationUrl`)
-- Flags missing/weak `state`, missing PKCE, `code_challenge_method=plain`, implicit `response_type=token`
-- Detects tokens in URL fragment, mix-up indicators (multiple issuers/clients), Referer leakage of OAuth params
-- Optional `checkBrowserLeaks`: `window.opener`, `document.referrer`, `location.hash` on the current page
+- `state`: missing is HIGH without PKCE, MEDIUM with `openid` + `nonce`, LOW with S256 PKCE; short or predictable `state` is MEDIUM (LOW with S256)
+- PKCE: `code_challenge_method=plain` used (HIGH); no PKCE is MEDIUM, or LOW for a confidential client that sends `nonce`
+- `response_type`: `token` (HIGH); hybrid or `id_token` alone is INFO, MEDIUM without `nonce`
+- Tokens in the callback fragment (`access_token` HIGH, `id_token` LOW), mix-up hints (multiple issuers LOW — see RFC 9207; multiple clients INFO)
+- `Referer` leakage, cross-host only: tokens and `client_secret` HIGH (MEDIUM between hosts of the same site), a `code` from a callback page HIGH, `state` from an authorize URL MEDIUM
+- Optional `checkBrowserLeaks`: `window.opener` on a callback page, `document.referrer` (cross-origin HIGH, same-origin LOW), `location.hash` on the current page
 
 **Active probes** (require `safetyMode: "active"`, skipped when `passiveOnly: true`):
-- `redirect_uri` manipulation (evil.com, subdomain/suffix/scheme attacks)
-- State removal and fixed-state acceptance
-- PKCE stripped / `plain` method
-- Scope escalation (admin, offline_access, etc.)
-- Implicit flow downgrade (`response_type=token`)
-- Authorization-code **replay** at the token endpoint (uses a code captured from the network log; `useCanaryTokenExchange: true` for legacy forged-code canary)
-- Same-origin `redirect_uri` variants (path/query tricks) in addition to evil-origin tests
+- `redirect_uri` manipulation (evil.com, subdomain/suffix/scheme attacks) and same-origin variants (path/query tricks). Only the host and scheme of the resolved `Location` are judged: a code or token sent to a foreign host is CRITICAL, a redirect there without one HIGH, an IdP error redirect there MEDIUM. A `Location` on the IdP itself (login page, `fromURI`) and a 200 login page are `inconclusive`; a 200 error page about `redirect_uri` is `rejected`
+- State removal and fixed-state acceptance (`accepted`, INFO — the IdP is not required to validate `state`; the client is)
+- PKCE stripped / `plain` method (MEDIUM for a public client, LOW otherwise)
+- Scope escalation (`accepted`, INFO; the IdP may show consent or silently trim scopes)
+- Implicit flow downgrade (`response_type=token`; CRITICAL only when the `Location` carries `access_token`)
+- Authorization-code **replay** at the token endpoint. Prefers a code the browser already exchanged and sends the captured `code_verifier` and `redirect_uri`. Tokens back is CRITICAL (HIGH for a code only seen on a callback); `invalid_grant` is `rejected` — or `inconclusive` when the flow used PKCE and no verifier was captured; `invalid_client`/`unauthorized_client`/`invalid_request`/401 are `inconclusive`. `useCanaryTokenExchange: true` for the legacy forged-code canary
+- Mutation probes answered with a 4xx or an error redirect are `rejected`; anything else that is not clearly accepted is `inconclusive`
 
 Uses browser `fetch` with `redirect: "manual"` (server-side fallback with session cookies) for redirect chain analysis.
 
@@ -3887,7 +3893,7 @@ Uses browser `fetch` with `redirect: "manual"` (server-side fallback with sessio
 | `mutations` | — | Explicit authorize URLs for flowBreaker browser steps |
 | `timeoutMs` | `15000` | Per-probe timeout |
 
-**Response:** `flowsCaptured`, `capturedFlows[]`, `totalFindings`, `findings[]`, `probes[]`, `summary`, `errors[]`, **`dossier`**, **`authSignals[]`**, **`nextActions[]`**, `elapsedMs`. With `flowBreaker`, findings may include `category: flow-breaker` and landing surface (`query`, `fragment`, `postMessage`, `window.name`, `form_post`, **`saml-acs-post`** when a SAMLResponse lands on ACS).
+**Response:** `flowsCaptured`, `capturedFlows[]` (with `isPublicClient` when the token request was seen), `totalFindings`, `findings[]`, `probes[]`, `summary`, `errors[]`, **`dossier`**, **`authSignals[]`**, **`nextActions[]`**, `elapsedMs`. With `flowBreaker`, findings may include `category: flow-breaker` and landing surface (`query`, `fragment`, `postMessage`, `window.name`, `form_post`, **`saml-acs-post`** when a SAMLResponse lands on ACS).
 
 **MCP:** `browser_security_oauth_flow_test`.
 

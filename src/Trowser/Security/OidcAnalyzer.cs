@@ -131,7 +131,7 @@ public static class OidcAnalyzer
             try
             {
                 discovery = !string.IsNullOrEmpty(issuer)
-                    ? await OidcDiscoveryFetcher.TryFetchAsync(issuer, options.TimeoutMs, ct)
+                    ? await OidcDiscoveryFetcher.TryResolveAsync(issuer, ctx.Network.Entries, options.TimeoutMs, ct)
                     : null;
                 result.Dossier = await OidcSessionDossier.BuildAsync(ctx, result.Session, discovery, ct);
                 if (string.IsNullOrEmpty(issuer))
@@ -146,7 +146,7 @@ public static class OidcAnalyzer
         if (string.IsNullOrEmpty(issuer))
         {
             if (options.ValidateRpTokens && ctx != null)
-                await AppendRpTokenFindingsAsync(ctx, result, options, null, null, ct);
+                await AppendRpTokenFindingsAsync(ctx, result, options, null, null, null, null, ct);
 
             if (result.Session is { Observed: true } session)
                 result.Errors.Add(OidcSessionAnalyzer.MissingIssuerMessage(session));
@@ -162,7 +162,8 @@ public static class OidcAnalyzer
 
         result.Issuer = issuer;
 
-        discovery ??= await OidcDiscoveryFetcher.TryFetchAsync(issuer, options.TimeoutMs, ct);
+        discovery ??= await OidcDiscoveryFetcher.TryResolveAsync(
+            issuer, ctx?.Network.Entries, options.TimeoutMs, ct);
         if (discovery.Found && discovery.Configuration is { } cfgEl)
         {
             config = cfgEl;
@@ -239,7 +240,9 @@ public static class OidcAnalyzer
         {
             var flows = OAuthFlowTester.CaptureFlowsFromNetwork(ctx.Network.Entries);
             var primary = flows.FirstOrDefault();
-            await AppendRpTokenFindingsAsync(ctx, result, options, config, primary, ct);
+            var nonces = flows.Select(f => f.Nonce).OfType<string>().Where(n => n.Length > 0).Distinct().ToList();
+            var flowClientIds = flows.Select(f => f.ClientId).OfType<string>().Where(c => c.Length > 0).Distinct().ToList();
+            await AppendRpTokenFindingsAsync(ctx, result, options, config, primary, nonces, flowClientIds, ct);
         }
 
         result.Summary = BuildSummary(result);
@@ -253,6 +256,8 @@ public static class OidcAnalyzer
         OidcOptions options,
         JsonElement? config,
         OAuthFlowTester.CapturedOAuthFlow? flow,
+        IReadOnlyCollection<string>? nonces,
+        IReadOnlyCollection<string>? clientIds,
         CancellationToken ct)
     {
         var rpOpts = new OidcRpTokenValidator.RpTokenOptions
@@ -260,6 +265,8 @@ public static class OidcAnalyzer
             ExpectedClientId = options.ClientId ?? flow?.ClientId ?? result.Dossier?.ClientId,
             ExpectedIssuer = result.Issuer,
             ExpectedNonce = flow?.Nonce,
+            ExpectedNonces = nonces ?? [],
+            ExpectedClientIds = clientIds ?? [],
             DiscoveryConfiguration = config
         };
 
@@ -405,14 +412,14 @@ public static class OidcAnalyzer
             return;
         }
 
-        if (!configIssuer.TrimEnd('/').Equals(issuer.TrimEnd('/'), StringComparison.OrdinalIgnoreCase))
+        if (!IssuerMatchesDiscoveryPrefix(configIssuer, issuer))
         {
             result.Findings.Add(new OidcFinding
             {
                 Category = "issuer",
-                Severity = "high",
+                Severity = "low",
                 Title = "Issuer mismatch",
-                Description = $"The issuer in the configuration ({configIssuer}) does not match the discovery URL prefix ({issuer}). This could indicate a misconfiguration or a token confusion attack vector.",
+                Description = $"The issuer in the configuration ({configIssuer}) does not match the discovery URL prefix ({issuer}). Relying parties that validate iss strictly will reject tokens; ones that skip the check are open to issuer confusion. Also check the issuer you passed in.",
                 Recommendation = "Ensure the issuer exactly matches the URL used to fetch the configuration."
             });
         }
@@ -430,6 +437,21 @@ public static class OidcAnalyzer
         }
     }
 
+    /// <summary>
+    /// Multi-tenant metadata (Entra /common, /organizations) publishes a templated issuer such as
+    /// https://login.microsoftonline.com/{tenantid}/v2.0; a template segment matches any value.
+    /// </summary>
+    internal static bool IssuerMatchesDiscoveryPrefix(string configIssuer, string issuer)
+    {
+        var a = configIssuer.TrimEnd('/');
+        var b = issuer.TrimEnd('/');
+        if (a.Equals(b, StringComparison.OrdinalIgnoreCase)) return true;
+        if (!a.Contains('{')) return false;
+        var pattern = "^" + string.Join("[^/]+",
+            System.Text.RegularExpressions.Regex.Split(a, @"\{[^}/]+\}").Select(System.Text.RegularExpressions.Regex.Escape)) + "$";
+        return System.Text.RegularExpressions.Regex.IsMatch(b, pattern, System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+    }
+
     private static void CheckGrantTypes(JsonElement config, OidcResult result)
     {
         var grants = GetStringArray(config, "grant_types_supported");
@@ -440,9 +462,9 @@ public static class OidcAnalyzer
             result.Findings.Add(new OidcFinding
             {
                 Category = "grant-types",
-                Severity = "high",
-                Title = "Implicit grant type supported",
-                Description = "The implicit grant type exposes tokens in URL fragments, making them vulnerable to browser history, referrer leakage, and access token replay attacks.",
+                Severity = "low",
+                Title = "Implicit grant type advertised",
+                Description = "The provider advertises the implicit grant, which returns tokens in URL fragments (history, referrer leakage, replay). Advertised support is provider-wide; it is a risk only where a client is allowed to use it. The passive flow check reports an observed implicit flow as high, and testGrantTypes probes whether this client may use it.",
                 Recommendation = "Disable the implicit grant type and use the authorization code flow with PKCE instead.",
                 Detail = new { grantType = "implicit" }
             });
@@ -453,9 +475,9 @@ public static class OidcAnalyzer
             result.Findings.Add(new OidcFinding
             {
                 Category = "grant-types",
-                Severity = "high",
-                Title = "Resource Owner Password Credentials (ROPC) grant supported",
-                Description = "The password grant type requires clients to handle user credentials directly, bypassing the authorization server's login UI. This is deprecated in OAuth 2.1 and vulnerable to credential phishing.",
+                Severity = "low",
+                Title = "Resource Owner Password Credentials (ROPC) grant advertised",
+                Description = "The provider advertises the password grant, which lets clients handle user credentials directly and bypasses MFA in the login UI. It is deprecated in OAuth 2.1. Advertised support is provider-wide; run with testGrantTypes to see whether this client may use it.",
                 Recommendation = "Disable the password grant type. Use authorization code flow with PKCE for user authentication.",
                 Detail = new { grantType = "password" }
             });
@@ -480,16 +502,15 @@ public static class OidcAnalyzer
     {
         var types = GetStringArray(config, "response_types_supported");
 
-        if (types.Any(t => t.Equals("token", StringComparison.OrdinalIgnoreCase) ||
-                           t.Contains("token", StringComparison.OrdinalIgnoreCase) &&
-                           !t.Contains("id_token", StringComparison.OrdinalIgnoreCase)))
+        if (types.Any(t => t.Split(' ', StringSplitOptions.RemoveEmptyEntries)
+                .Any(part => part.Equals("token", StringComparison.OrdinalIgnoreCase))))
         {
             result.Findings.Add(new OidcFinding
             {
                 Category = "response-types",
-                Severity = "medium",
-                Title = "Token response type in URL fragments",
-                Description = $"Response type 'token' returns access tokens in URL fragments. Supported types: {string.Join(", ", types)}",
+                Severity = "low",
+                Title = "Token response type advertised",
+                Description = $"A response type containing 'token' returns access tokens in URL fragments. This is provider-wide support, not proof any client uses it. Supported types: {string.Join(", ", types)}",
                 Recommendation = "Prefer 'code' response type with PKCE. Avoid returning tokens in URL fragments."
             });
         }
@@ -504,9 +525,9 @@ public static class OidcAnalyzer
             result.Findings.Add(new OidcFinding
             {
                 Category = "pkce",
-                Severity = "medium",
+                Severity = "low",
                 Title = "PKCE support not advertised",
-                Description = "The configuration does not list code_challenge_methods_supported. PKCE (RFC 7636) is essential for public clients to prevent authorization code interception.",
+                Description = "The configuration does not list code_challenge_methods_supported. Several providers (Entra ID among them) support PKCE without advertising it; the passive flow check shows whether this login actually uses it.",
                 Recommendation = "Enable PKCE with S256 method and advertise it in the OIDC configuration."
             });
             return;
@@ -517,9 +538,9 @@ public static class OidcAnalyzer
             result.Findings.Add(new OidcFinding
             {
                 Category = "pkce",
-                Severity = "high",
-                Title = "PKCE plain method supported",
-                Description = "The 'plain' code_challenge_method provides no security benefit — the verifier is sent in cleartext. Only S256 (SHA-256 hash) provides meaningful protection against code interception.",
+                Severity = "low",
+                Title = "PKCE plain method advertised",
+                Description = "The 'plain' code_challenge_method sends the verifier as the challenge, so it gives no protection when the authorize request leaks. Advertised support matters only if a client uses it or the server lets a client downgrade from S256; the passive flow check reports observed plain PKCE.",
                 Recommendation = "Disable the 'plain' method and require S256 for all PKCE flows.",
                 Detail = new { methods }
             });
@@ -581,9 +602,9 @@ public static class OidcAnalyzer
             result.Findings.Add(new OidcFinding
             {
                 Category = "scopes",
-                Severity = "medium",
-                Title = "Administrative scopes exposed in discovery",
-                Description = $"Administrative scopes visible in OIDC configuration: {string.Join(", ", categorized["admin"])}. Attackers can request these scopes in authorization flows.",
+                Severity = "info",
+                Title = "Administrative scopes listed in discovery",
+                Description = $"Administrative-looking scopes visible in OIDC configuration: {string.Join(", ", categorized["admin"])}. Listing a scope is not a flaw; check that requesting one without entitlement is refused.",
                 Recommendation = "Consider restricting scope visibility or requiring additional authorization for admin scopes.",
                 Detail = new { adminScopes = categorized["admin"] }
             });
@@ -594,8 +615,8 @@ public static class OidcAnalyzer
             result.Findings.Add(new OidcFinding
             {
                 Category = "scopes",
-                Severity = "medium",
-                Title = "Financial/payment scopes exposed in discovery",
+                Severity = "info",
+                Title = "Financial/payment scopes listed in discovery",
                 Description = $"Financial scopes visible: {string.Join(", ", categorized["financial"])}.",
                 Recommendation = "Ensure financial scopes require explicit admin consent and are not auto-granted.",
                 Detail = new { financialScopes = categorized["financial"] }
@@ -624,9 +645,9 @@ public static class OidcAnalyzer
             result.Findings.Add(new OidcFinding
             {
                 Category = "signing",
-                Severity = "critical",
-                Title = "Algorithm 'none' supported for ID tokens",
-                Description = "The provider advertises 'none' as a supported signing algorithm. This allows unsigned tokens to be accepted, enabling trivial token forgery.",
+                Severity = "medium",
+                Title = "Algorithm 'none' advertised for ID tokens",
+                Description = "The provider advertises 'none' as an ID token signing algorithm (allowed by OIDC only when tokens come straight from the token endpoint). A relying party that honors alg none can be fed forged tokens. The RP token check reports an observed unsigned token as high.",
                 Recommendation = "Remove 'none' from id_token_signing_alg_values_supported immediately.",
                 Detail = new { algorithms = algs }
             });
@@ -638,7 +659,7 @@ public static class OidcAnalyzer
             result.Findings.Add(new OidcFinding
             {
                 Category = "signing",
-                Severity = "medium",
+                Severity = "low",
                 Title = "Symmetric signing algorithms supported",
                 Description = $"Symmetric algorithms ({string.Join(", ", symmetricAlgs)}) use a shared secret for signing. If the client secret is compromised, tokens can be forged. Asymmetric algorithms (RS256, ES256) are preferred.",
                 Recommendation = "Prefer asymmetric signing algorithms (RS256, ES256) and disable symmetric algorithms unless required.",
@@ -646,13 +667,6 @@ public static class OidcAnalyzer
             });
         }
 
-        var weakAlgs = algs.Where(a => a.Equals("RS384", StringComparison.OrdinalIgnoreCase) == false &&
-                                        (a.Contains("1", StringComparison.Ordinal) &&
-                                         a.StartsWith("PS", StringComparison.OrdinalIgnoreCase) == false &&
-                                         a.StartsWith("RS", StringComparison.OrdinalIgnoreCase) == false &&
-                                         a.StartsWith("ES", StringComparison.OrdinalIgnoreCase) == false))
-            .ToList();
-        // Just report algorithm inventory
         result.Findings.Add(new OidcFinding
         {
             Category = "signing",
@@ -669,25 +683,23 @@ public static class OidcAnalyzer
         if (acrs.Count == 0) return;
 
         var testPatterns = new[] { "mock", "test", "dummy", "fake", "dev", "debug", "bypass", "noauth", "simulator" };
-        var testAcrs = acrs.Where(a => testPatterns.Any(p =>
-            a.Contains(p, StringComparison.OrdinalIgnoreCase))).ToList();
+        var testAcrs = acrs.Where(a => testPatterns.Any(p => ContainsToken(a, p))).ToList();
 
         if (testAcrs.Count > 0)
         {
             result.Findings.Add(new OidcFinding
             {
                 Category = "acr-values",
-                Severity = "high",
+                Severity = "medium",
                 Title = "Test/mock authenticators in ACR values",
-                Description = $"Found test/mock authenticators in acr_values_supported: {string.Join(", ", testAcrs)}. These may allow authentication bypass in production.",
+                Description = $"Found test/mock-looking authenticators in acr_values_supported: {string.Join(", ", testAcrs)}. If a client can request one in production it may weaken or bypass authentication; confirm by requesting acr_values with it.",
                 Recommendation = "Remove test and mock authenticators from production OIDC configurations.",
                 Detail = new { testAcrs, allAcrs = acrs }
             });
         }
 
         var lowAssurancePatterns = new[] { "password", "pwd", "level0", "loa1" };
-        var lowAcrs = acrs.Where(a => lowAssurancePatterns.Any(p =>
-            a.Contains(p, StringComparison.OrdinalIgnoreCase))).ToList();
+        var lowAcrs = acrs.Where(a => lowAssurancePatterns.Any(p => ContainsToken(a, p))).ToList();
 
         if (lowAcrs.Count > 0)
         {
@@ -711,6 +723,12 @@ public static class OidcAnalyzer
         });
     }
 
+    /// <summary>Matches <paramref name="token"/> as a whole word inside an identifier, so "dev" does not match "device".</summary>
+    internal static bool ContainsToken(string value, string token) =>
+        System.Text.RegularExpressions.Regex.IsMatch(value,
+            $@"(?<![a-z0-9]){System.Text.RegularExpressions.Regex.Escape(token)}(?![a-z]{{2}})",
+            System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+
     private static void CheckTokenEndpointAuth(JsonElement config, OidcResult result)
     {
         var methods = GetStringArray(config, "token_endpoint_auth_methods_supported");
@@ -721,8 +739,8 @@ public static class OidcAnalyzer
             result.Findings.Add(new OidcFinding
             {
                 Category = "token-endpoint-auth",
-                Severity = "medium",
-                Title = "Unauthenticated token endpoint access allowed",
+                Severity = "info",
+                Title = "Public clients supported (token endpoint auth 'none')",
                 Description = "token_endpoint_auth_methods_supported includes 'none'. Public clients may be acceptable, but ensure confidential clients are required to authenticate.",
                 Recommendation = "Restrict 'none' to explicitly configured public clients only."
             });
@@ -777,9 +795,9 @@ public static class OidcAnalyzer
             result.Findings.Add(new OidcFinding
             {
                 Category = "misconfiguration",
-                Severity = "medium",
+                Severity = "low",
                 Title = "Request URI parameter supported",
-                Description = "request_uri_parameter_supported is true. This can be abused for SSRF attacks if the IdP fetches arbitrary URLs.",
+                Description = "request_uri_parameter_supported is true. If the IdP fetches arbitrary request_uri values it can be used for SSRF; most providers require pre-registered URIs. Confirm with an out-of-band URL in a lab.",
                 Recommendation = "If not needed, disable request_uri support. If enabled, restrict to pre-registered request URIs only."
             });
         }
@@ -1012,8 +1030,8 @@ public static class OidcAnalyzer
                         Severity = severity,
                         Title = $"Grant type '{grantType}' actively usable by client '{clientId}'",
                         Description = $"Token endpoint accepted grant_type={grantType} for client_id={clientId} " +
-                                      $"(HTTP {probe.StatusCode}, error={probe.ErrorCode}). The error '{probe.ErrorCode}' indicates the " +
-                                      "grant type is enabled for this client — only credentials are missing. " +
+                                      $"(HTTP {probe.StatusCode}, error={probe.ErrorCode}). The error '{probe.ErrorCode}' means the server got past " +
+                                      "the client and grant-type checks and only rejected the probe credentials or scope. " +
                                       "An attacker with valid credentials can obtain tokens via this flow.",
                         Recommendation = grantType == "password"
                             ? $"Disable the ROPC grant for client '{clientId}'. Reconfigure to use authorization_code with PKCE."
@@ -1105,12 +1123,15 @@ public static class OidcAnalyzer
     /// <summary>
     /// Classify the token endpoint response to determine if the grant type is allowed for this client.
     /// <list type="bullet">
-    ///   <item><c>unauthorized_client</c> → the client is explicitly blocked from using this grant</item>
-    ///   <item><c>unsupported_grant_type</c> → the server doesn't support it at all</item>
-    ///   <item><c>invalid_grant</c> / <c>invalid_client</c> / <c>invalid_request</c> → grant accepted, creds wrong</item>
+    ///   <item><c>unauthorized_client</c> / <c>unsupported_grant_type</c> → blocked</item>
+    ///   <item><c>invalid_grant</c>, <c>invalid_scope</c>, <c>access_denied</c>, <c>interaction_required</c>, 2xx →
+    ///     allowed: the server got past client and grant checks to the credentials or scope</item>
+    ///   <item><c>invalid_client</c> → inconclusive: client authentication runs before the grant check,
+    ///     so a confidential client answers this for every grant type</item>
+    ///   <item><c>invalid_request</c> or a bare 400/401 → unknown</item>
     /// </list>
     /// </summary>
-    private static string ClassifyGrantTypeResponse(GrantTypeProbe probe)
+    internal static string ClassifyGrantTypeResponse(GrantTypeProbe probe)
     {
         var error = probe.ErrorCode?.ToLowerInvariant() ?? "";
 
@@ -1120,15 +1141,14 @@ public static class OidcAnalyzer
         if (probe.StatusCode is >= 200 and < 300)
             return "allowed";
 
-        if (error is "invalid_grant" or "invalid_client" or "invalid_request"
-            or "invalid_scope" or "access_denied" or "interaction_required")
+        if (error is "invalid_grant" or "invalid_scope" or "access_denied" or "interaction_required")
             return "allowed";
+
+        if (error == "invalid_client")
+            return "inconclusive";
 
         if (probe.StatusCode == 404 || probe.StatusCode == 405)
             return "blocked";
-
-        if (probe.StatusCode is 401 or 400)
-            return "allowed";
 
         return "unknown";
     }

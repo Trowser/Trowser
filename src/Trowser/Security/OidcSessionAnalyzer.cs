@@ -300,12 +300,20 @@ public static class OidcSessionAnalyzer
         {
             var kinds = string.Join(", ", tokens.InUrl);
             var tokenInUrl = tokens.InUrl.Any(k => k is "access_token" or "id_token");
+            // Fragments never reach servers or proxy logs; queries do. An access token is worth more than an ID token.
+            var severity = tokens.InFragment.Contains("access_token") ? "high"
+                : tokens.InQuery.Contains("access_token") || tokens.InQuery.Contains("id_token") ? "medium"
+                : tokens.InFragment.Contains("id_token") ? "low"
+                : "info";
             result.Findings.Add(new SessionFinding
             {
-                Severity = tokenInUrl ? "high" : "info",
+                Severity = severity,
                 Title = tokenInUrl ? "OIDC token in a browser URL" : "Authorization code in a browser URL",
                 Description = tokenInUrl
                     ? $"Query or fragment contained {kinds}. Tokens in URLs leak via history, logs, and Referer."
+                      + (tokens.InQuery.Contains("access_token")
+                          ? " access_token in a query is also the documented way to authenticate some WebSocket/SignalR connections; it still lands in server logs."
+                          : "")
                     : $"Query contained {kinds}. Normal for a front-channel code flow; the code should be single-use and bound to PKCE.",
                 Recommendation = tokenInUrl
                     ? "Use authorization-code + PKCE and keep tokens in the response body or a server session."
@@ -329,7 +337,7 @@ public static class OidcSessionAnalyzer
         if (string.IsNullOrEmpty(result.Issuer))
         {
             result.NotTestable.Add("Provider metadata (grants, PKCE advertisement, signing algorithms, JWKS) — pass an issuer URL.");
-            result.NextActions.Add("Set issuer in 3 OidcFromNetwork.csx, or pass \"issuer\" to POST /api/security/oidc-analyze.");
+            result.NextActions.Add("Set issuer in 3 OAuthOidcFromNetwork.csx, or pass \"issuer\" to POST /api/security/oidc-analyze.");
         }
 
         if (result.Binding is "bff-proxy" or "claims-only")
@@ -453,8 +461,16 @@ public static class OidcSessionAnalyzer
             if (!Uri.TryCreate(entry.Url, UriKind.Absolute, out var uri)) continue;
             foreach (var key in new[] { "code", "access_token", "id_token" })
             {
-                if (HasQueryKey(uri.Query, key) || HasQueryKey(uri.Fragment, key))
+                if (HasTokenKey(uri.Query, key))
+                {
                     scan.InUrl.Add(key);
+                    scan.InQuery.Add(key);
+                }
+                if (HasTokenKey(uri.Fragment, key))
+                {
+                    scan.InUrl.Add(key);
+                    scan.InFragment.Add(key);
+                }
             }
 
             if (!string.IsNullOrEmpty(entry.ResponseBody)
@@ -476,6 +492,24 @@ public static class OidcSessionAnalyzer
                 && auth.StartsWith("Bearer eyJ", StringComparison.OrdinalIgnoreCase)))
             scan.Visible = true;
         return scan;
+    }
+
+    /// <summary>
+    /// Like <see cref="HasQueryKey"/>, but ignores access_token values that are public by design
+    /// (Mapbox "pk." keys) so map tiles do not read as leaked OAuth tokens.
+    /// </summary>
+    private static bool HasTokenKey(string queryOrFragment, string name)
+    {
+        if (!HasQueryKey(queryOrFragment, name)) return false;
+        if (name != "access_token") return true;
+        foreach (var pair in queryOrFragment.TrimStart('?', '#').Split('&'))
+        {
+            var eq = pair.IndexOf('=');
+            if (eq < 0 || !Uri.UnescapeDataString(pair[..eq]).Equals(name, StringComparison.OrdinalIgnoreCase)) continue;
+            var value = Uri.UnescapeDataString(pair[(eq + 1)..]);
+            if (!value.StartsWith("pk.", StringComparison.Ordinal) && value.Length > 0) return true;
+        }
+        return false;
     }
 
     private static bool HasQueryKey(string queryOrFragment, string name)
@@ -602,6 +636,8 @@ public static class OidcSessionAnalyzer
     {
         public bool Visible { get; set; }
         public HashSet<string> InUrl { get; } = new(StringComparer.OrdinalIgnoreCase);
+        public HashSet<string> InQuery { get; } = new(StringComparer.OrdinalIgnoreCase);
+        public HashSet<string> InFragment { get; } = new(StringComparer.OrdinalIgnoreCase);
     }
 
     private sealed record LoginHop(string LoginUi, string AppHost, bool LoginShaped);

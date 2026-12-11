@@ -64,7 +64,7 @@ public static class FederatedAuthSignals
             RecommendedTools =
             [
                 "Pass issuer to browser_security_oidc_analyze — the login UI host is not the issuer",
-                "3 OidcFromNetwork prints the session posture (claim types, cookie flags) without an issuer",
+                "3 OAuthOidcFromNetwork prints the session posture (claim types, cookie flags) without an issuer",
                 "Front-channel oauth-flow-test needs an /authorize URL; test the session cookie, claim exposure, and logout instead"
             ]
         });

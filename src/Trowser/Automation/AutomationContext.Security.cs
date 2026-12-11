@@ -1674,9 +1674,13 @@ public partial class AutomationContext
         return result;
     }
 
-    public async Task AssertOidcSessionClean(string? minSeverity = null, string? message = null)
+    public async Task AssertOidcSessionClean(string? minSeverity = null, string? message = null) =>
+        AssertOidcSessionClean(await RunOidcSessionReport(), minSeverity, message);
+
+    /// <summary>Asserts on a session report already produced by <see cref="PrintOidcSessionReport"/>.</summary>
+    public void AssertOidcSessionClean(
+        Security.OidcSessionAnalyzer.SessionResult result, string? minSeverity = null, string? message = null)
     {
-        var result = await RunOidcSessionReport();
         var desc = message ?? "OIDC session visible to the browser should have no notable security findings";
         if (!result.Observed)
         {
@@ -1777,10 +1781,15 @@ public partial class AutomationContext
         string? minSeverity = null,
         string? issuer = null,
         bool testGrantTypes = false,
-        string? message = null)
+        string? message = null) =>
+        AssertOidcAnalysisClean(
+            await RunOidcAnalysis(issuer, autoDetect: string.IsNullOrEmpty(issuer), testGrantTypes: testGrantTypes),
+            minSeverity, message);
+
+    /// <summary>Asserts on an analysis already produced by <see cref="PrintOidcAnalysisReport"/>, so the provider is fetched once.</summary>
+    public void AssertOidcAnalysisClean(
+        Security.OidcAnalyzer.OidcResult result, string? minSeverity = null, string? message = null)
     {
-        var result = await RunOidcAnalysis(issuer, autoDetect: string.IsNullOrEmpty(issuer),
-            testGrantTypes: testGrantTypes);
         var desc = message ?? "OIDC provider configuration should have no notable security findings";
         var minRank = string.IsNullOrEmpty(minSeverity) ? 0 : MinSeverityRankFromString(minSeverity);
 
@@ -1857,17 +1866,35 @@ public partial class AutomationContext
             UseCanaryTokenExchange = useCanaryTokenExchange,
             TimeoutMs = timeoutMs
         };
-        return await Security.OAuthFlowTester.RunAsync(this, options, ScriptCancellation);
+        return await RunOAuthFlowTest(options);
     }
+
+    /// <summary>
+    /// Full-control overload: pick individual active probe groups with the Skip* flags
+    /// (for example only redirect_uri and code replay).
+    /// </summary>
+    public async Task<Security.OAuthFlowTester.OAuthFlowResult> RunOAuthFlowTest(
+        Security.OAuthFlowTester.OAuthFlowOptions options) =>
+        await Security.OAuthFlowTester.RunAsync(this, options, ScriptCancellation);
 
     public async Task<Security.OAuthFlowTester.OAuthFlowResult> PrintOAuthFlowReport(
         bool passiveOnly = true,
         bool includeDetails = true,
         string? authorizationUrl = null,
         string? clientId = null,
-        int timeoutMs = 15000)
+        int timeoutMs = 15000) =>
+        await PrintOAuthFlowReport(new Security.OAuthFlowTester.OAuthFlowOptions
+        {
+            PassiveOnly = passiveOnly,
+            AuthorizationUrl = authorizationUrl,
+            ClientId = clientId,
+            TimeoutMs = timeoutMs
+        }, includeDetails);
+
+    public async Task<Security.OAuthFlowTester.OAuthFlowResult> PrintOAuthFlowReport(
+        Security.OAuthFlowTester.OAuthFlowOptions options, bool includeDetails = true)
     {
-        var result = await RunOAuthFlowTest(passiveOnly, authorizationUrl, clientId: clientId, timeoutMs: timeoutMs);
+        var result = await RunOAuthFlowTest(options);
         foreach (var line in Security.OAuthFlowTester.Format(result).Split(Environment.NewLine))
         {
             if (line.Contains("[CRITICAL]") || line.Contains("[HIGH]"))
@@ -1893,9 +1920,13 @@ public partial class AutomationContext
         return result;
     }
 
-    public async Task AssertOAuthFlowClean(string? minSeverity = null, bool passiveOnly = true, string? message = null)
+    public async Task AssertOAuthFlowClean(string? minSeverity = null, bool passiveOnly = true, string? message = null) =>
+        AssertOAuthFlowClean(await RunOAuthFlowTest(passiveOnly), minSeverity, message);
+
+    /// <summary>Asserts on a result already produced by <see cref="PrintOAuthFlowReport(Security.OAuthFlowTester.OAuthFlowOptions, bool)"/>, so active probes run once.</summary>
+    public void AssertOAuthFlowClean(
+        Security.OAuthFlowTester.OAuthFlowResult result, string? minSeverity = null, string? message = null)
     {
-        var result = await RunOAuthFlowTest(passiveOnly);
         var desc = message ?? "OAuth/OIDC front-channel flow should have no notable security findings";
         var minRank = string.IsNullOrEmpty(minSeverity) ? 0 : MinSeverityRankFromString(minSeverity);
         var flagged = string.IsNullOrEmpty(minSeverity)

@@ -8,6 +8,8 @@ namespace Trowser.Security;
 /// </summary>
 public static class OidcSessionDossier
 {
+    private const int DefaultDiscoveryTimeoutMs = 15000;
+
     public sealed class ArtifactHandle
     {
         public string Kind { get; init; } = "";
@@ -68,15 +70,17 @@ public static class OidcSessionDossier
                 : OAuthFlowTester.RedactAuthorizeUrl(primary.AuthorizationUrl)
         };
 
-        if (discovery is { Found: true, Configuration: not null })
+        ApplyDiscovery(dossier, discovery);
+
+        if (!dossier.ConfigurationFound)
         {
-            dossier.ConfigurationFound = true;
-            dossier.ConfigurationUrl = discovery.ConfigurationUrl;
-            var cfg = discovery.Configuration.Value;
-            dossier.Issuer ??= OidcDiscoveryFetcher.GetString(cfg, "issuer")?.TrimEnd('/');
-            dossier.TokenEndpoint ??= OidcDiscoveryFetcher.GetString(cfg, "token_endpoint");
-            dossier.UserinfoEndpoint = OidcDiscoveryFetcher.GetString(cfg, "userinfo_endpoint");
-            dossier.AuthorizationEndpoint ??= OidcDiscoveryFetcher.GetString(cfg, "authorization_endpoint");
+            var issuerForDiscovery = dossier.Issuer ?? session.Issuer;
+            if (!string.IsNullOrEmpty(issuerForDiscovery))
+            {
+                discovery = await OidcDiscoveryFetcher.TryResolveAsync(
+                    issuerForDiscovery, ctx.Network.Entries, DefaultDiscoveryTimeoutMs, ct);
+                ApplyDiscovery(dossier, discovery);
+            }
         }
 
         foreach (var entry in ctx.Network.Entries)
@@ -121,6 +125,19 @@ public static class OidcSessionDossier
 
         BuildGuidance(session, dossier, flows.Count > 0);
         return dossier;
+    }
+
+    private static void ApplyDiscovery(DossierResult dossier, OidcDiscoveryFetcher.DiscoveryResult? discovery)
+    {
+        if (discovery is not { Found: true, Configuration: not null }) return;
+
+        dossier.ConfigurationFound = true;
+        dossier.ConfigurationUrl = discovery.ConfigurationUrl;
+        var cfg = discovery.Configuration.Value;
+        dossier.Issuer ??= OidcDiscoveryFetcher.GetString(cfg, "issuer")?.TrimEnd('/');
+        dossier.TokenEndpoint ??= OidcDiscoveryFetcher.GetString(cfg, "token_endpoint");
+        dossier.UserinfoEndpoint = OidcDiscoveryFetcher.GetString(cfg, "userinfo_endpoint");
+        dossier.AuthorizationEndpoint ??= OidcDiscoveryFetcher.GetString(cfg, "authorization_endpoint");
     }
 
     private static string MapBinding(string sessionBinding, OAuthFlowTester.CapturedOAuthFlow? flow)
@@ -320,7 +337,7 @@ public static class OidcSessionDossier
         {
             dossier.NotTestable.Add("Provider discovery — pass issuer explicitly; login UI host is not the issuer.");
             dossier.NextActions.Add(
-                "Set issuer on oidc-analyze (scripts: top of 3 OidcFromNetwork.csx).");
+                "Set issuer on oidc-analyze (scripts: top of 3 OAuthOidcFromNetwork.csx).");
         }
         else if (!dossier.ConfigurationFound)
         {

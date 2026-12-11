@@ -42,7 +42,7 @@ public static class ClickjackSweep
         CancellationToken ct = default)
     {
         var documentUrl = await ctx.GetCurrentUrl();
-        if (string.IsNullOrWhiteSpace(documentUrl) ||
+        if (!AutomationContext.TryGetHttpPageUrl(documentUrl, out documentUrl) ||
             !Uri.TryCreate(documentUrl, UriKind.Absolute, out var pageUri))
             throw new InvalidOperationException("Navigate to a page before running clickjack sweep.");
 

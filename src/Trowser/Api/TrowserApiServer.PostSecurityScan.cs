@@ -666,6 +666,10 @@ internal async Task<object> BuildSecurityClickjackTestAsync(JsonBody body)
         {
             throw;
         }
+        catch (InvalidOperationException ex)
+        {
+            throw new ApiCommandException(400, ex.Message);
+        }
         catch (Exception ex)
         {
             throw new ApiCommandException(500, $"Clickjack test failed: {ex.Message}");

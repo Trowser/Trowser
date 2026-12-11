@@ -69,6 +69,19 @@ public partial class AutomationContext
             UriFormat.UriEscaped);
     }
 
+    /// <summary>True when <paramref name="raw"/> is an absolute http(s) page URL suitable for probes and capture.</summary>
+    public static bool TryGetHttpPageUrl(string? raw, out string url)
+    {
+        url = FormatUrlForApi(raw);
+        if (string.IsNullOrWhiteSpace(url))
+            return false;
+        if (!Uri.TryCreate(url, UriKind.Absolute, out var uri))
+            return false;
+        if (uri.Scheme != Uri.UriSchemeHttp && uri.Scheme != Uri.UriSchemeHttps)
+            return false;
+        return true;
+    }
+
     /// <summary>
     /// Resolve a fetch URL against the active document when relative. Returns null when the URL cannot be resolved.
     /// </summary>

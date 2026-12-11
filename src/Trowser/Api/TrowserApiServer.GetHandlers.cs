@@ -480,6 +480,14 @@ public partial class TrowserApiServer
 
     private async Task HandleGetScreenshot(HttpListenerRequest request, HttpListenerResponse response)
     {
+        var currentUrl = await _context.GetCurrentUrl();
+        if (!AutomationContext.TryGetHttpPageUrl(currentUrl, out _))
+        {
+            await WriteError(response, 400,
+                "Navigate to an http(s) page before capturing a screenshot.");
+            return;
+        }
+
         var format = (ApiQuery(request)["format"] ?? "png").ToLowerInvariant();
         if (format != "jpeg") format = "png";
 
@@ -531,6 +539,11 @@ public partial class TrowserApiServer
         catch (InvalidOperationException ex)
         {
             await WriteError(response, 400, ex.Message);
+            return;
+        }
+        catch (OperationCanceledException)
+        {
+            await WriteError(response, 504, "Screenshot capture timed out.");
             return;
         }
 

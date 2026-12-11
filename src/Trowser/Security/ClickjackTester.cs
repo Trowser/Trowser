@@ -166,7 +166,7 @@ public static class ClickjackTester
         CancellationToken ct = default)
     {
         var documentUrl = await ctx.GetCurrentUrl();
-        if (string.IsNullOrWhiteSpace(documentUrl))
+        if (!AutomationContext.TryGetHttpPageUrl(documentUrl, out documentUrl))
             throw new InvalidOperationException("Navigate to a page before running clickjack test.");
 
         var document = await TestUrlAsync(ctx, documentUrl, isBaseline: true, options, ct);

@@ -134,15 +134,29 @@ public static class JwtAcceptanceSweep
         if (string.IsNullOrWhiteSpace(explicitToken))
         {
             var analyzed = await HttpSecurityProbes.RunJwtAnalyzeAsync(ctx, null, ct);
-            var pick = analyzed.Tokens
-                .OrderByDescending(t => ScoreJwtSource(t.Source))
-                .FirstOrDefault(t => !string.IsNullOrWhiteSpace(JwtProbeHelpers.TokenForProbe(t)));
+            var candidates2 = analyzed.Tokens
+                .Where(t => !string.IsNullOrWhiteSpace(JwtProbeHelpers.TokenForProbe(t)))
+                .OrderByDescending(ScoreJwtToken)
+                .ToList();
+            var pick = candidates2.FirstOrDefault();
             explicitToken = JwtProbeHelpers.TokenForProbe(pick);
             if (!string.IsNullOrWhiteSpace(explicitToken))
             {
                 jwtSource = pick?.Source;
                 if (cookieName == null && TryExtractCookieName(pick?.Source, out var inferredCookie))
                     cookieName = inferredCookie;
+
+                // Surface the auto-pick decision when other JWT-shaped candidates existed, so a
+                // tester isn't left guessing why e.g. a session/ID cookie was tested instead of a
+                // Bearer access token (or vice versa).
+                if (candidates2.Count > 1)
+                {
+                    var runnerUp = candidates2[1];
+                    authContext =
+                        $"Auto-picked JWT from '{pick!.Source}' ({DescribeTokenKind(pick)}) over " +
+                        $"{candidates2.Count - 1} other candidate(s), e.g. '{runnerUp.Source}' ({DescribeTokenKind(runnerUp)}). " +
+                        "Pass token/cookieName explicitly to pin a different one.";
+                }
             }
         }
 
@@ -208,6 +222,7 @@ public static class JwtAcceptanceSweep
         var rows = new List<SweepRow>();
         var summary = new List<string>();
         var endpointsTested = 0;
+        var totalVariantsTried = 0;
 
         // Bearer always; Cookie transport when a cookie name is known (cookie-JWT apps).
         var transports = new List<(string Name, Dictionary<string, string> Headers)>();
@@ -280,6 +295,7 @@ public static class JwtAcceptanceSweep
             int lastJwtStatus = 0;
             string lastJwtHash = "";
             string? lastTransport = null;
+            var variantsTried = 0;
 
             foreach (var (transportName, headers) in transports)
             {
@@ -316,6 +332,7 @@ public static class JwtAcceptanceSweep
                     foreach (var variant in JwtProbeHelpers.AlgVariants)
                     {
                         ct.ThrowIfCancellationRequested();
+                        variantsTried++;
                         var variantToken = JwtProbeHelpers.CraftAlgVariantToken(variant.AlgValue);
                         var vHeaders = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
                         {
@@ -353,16 +370,23 @@ public static class JwtAcceptanceSweep
                 }
                 else
                 {
+                    var tested = new List<string>();
+                    if (transports.Count > 1)
+                        tested.Add(string.Join("+", transports.Select(t => t.Name)));
+                    if (variantsTried > 0)
+                        tested.Add($"{variantsTried} alg-case variant(s)");
+                    var testedNote = tested.Count > 0 ? $" (tested {string.Join("; ", tested)})" : "";
                     rows.Add(MakeRow(url, anon.Status, lastJwtStatus, anonHash, lastJwtHash, "NO_ISSUE", "info",
-                        $"Anon {anon.Status}, JWT {lastJwtStatus} — no acceptance signal" +
-                        (transports.Count > 1 ? $" (tested {string.Join("+", transports.Select(t => t.Name))})" : "") + ".",
+                        $"Anon {anon.Status}, JWT {lastJwtStatus} — no acceptance signal{testedNote}.",
                         options.Verbose
-                            ? $"anon GET → {anon.Status}; last transport={lastTransport}"
+                            ? $"anon GET → {anon.Status}; last transport={lastTransport}; alg-variants tried={variantsTried}"
                             : algNoneNote,
                         transport: lastTransport,
                         cookieName: lastTransport == "cookie" ? cookieName : null));
                 }
             }
+
+            totalVariantsTried += variantsTried;
         }
 
         var variantCount = rows.Count(r => r.Finding == "JWT_ALG_VARIANT_ACCEPTED");
@@ -375,7 +399,12 @@ public static class JwtAcceptanceSweep
         if (string.IsNullOrWhiteSpace(rawAlgNone))
             summary.Add("No JWT token available — only anonymous GET checks were run (pass token or baseToken for alg:none tests).");
         else if (!rows.Any(r => r.Finding is "JWT_ALG_NONE_ACCEPTED" or "JWT_ALG_VARIANT_ACCEPTED" or "MISSING_AUTH"))
-            summary.Add($"Tested {endpointsTested} endpoint(s); no missing-auth or JWT acceptance issues detected.");
+        {
+            var mutationNote = totalVariantsTried > 0
+                ? $" (alg:none + {totalVariantsTried} alg-case variant attempt(s) across gated endpoints)"
+                : "";
+            summary.Add($"Tested {endpointsTested} endpoint(s); no missing-auth or JWT acceptance issues detected{mutationNote}.");
+        }
 
         if (includeNetworkLog && options.ExcludeThirdParty && !string.IsNullOrEmpty(scopeHost))
             summary.Add($"Network-log candidates scoped to {scopeHost} (third-party hosts and static assets excluded).");
@@ -423,6 +452,55 @@ public static class JwtAcceptanceSweep
         if (source.StartsWith("responseHeader", StringComparison.OrdinalIgnoreCase)) return 20;
         if (source.StartsWith("responseBody", StringComparison.OrdinalIgnoreCase)) return 10;
         return 5;
+    }
+
+    /// <summary>
+    /// Reads the <c>typ</c> claim from a decoded JWT payload (e.g. Keycloak marks access tokens
+    /// <c>"typ":"Bearer"</c> and its serialized identity/session cookie <c>"typ":"Serialized-ID"</c>).
+    /// Not part of the JWT spec, but several IdPs stamp it and it is the most reliable signal that
+    /// a token is meant to be sent as an API Bearer credential rather than a session/ID artifact.
+    /// </summary>
+    private static string? ExtractPayloadTyp(HttpSecurityProbes.JwtTokenAnalysis? t)
+    {
+        if (string.IsNullOrWhiteSpace(t?.PayloadJson)) return null;
+        try
+        {
+            using var doc = JsonDocument.Parse(t.PayloadJson);
+            foreach (var p in doc.RootElement.EnumerateObject())
+            {
+                if (p.Name.Equals("typ", StringComparison.OrdinalIgnoreCase) && p.Value.ValueKind == JsonValueKind.String)
+                    return p.Value.GetString();
+            }
+        }
+        catch { /* best-effort; malformed payload JSON just yields no signal */ }
+        return null;
+    }
+
+    /// <summary>
+    /// Ranks a discovered token for auto-pick: a payload <c>typ</c> claim that marks the token as
+    /// an access/Bearer token (or, conversely, an ID/session token) dominates the plain
+    /// storage-location heuristic, so a real API Bearer token in localStorage outranks an
+    /// unrelated session/ID cookie (e.g. Keycloak's <c>KEYCLOAK_IDENTITY</c>) even though cookies
+    /// otherwise score higher by default.
+    /// </summary>
+    private static int ScoreJwtToken(HttpSecurityProbes.JwtTokenAnalysis t)
+    {
+        var score = ScoreJwtSource(t.Source);
+        var typ = ExtractPayloadTyp(t);
+        if (!string.IsNullOrEmpty(typ))
+        {
+            if (typ.Equals("Bearer", StringComparison.OrdinalIgnoreCase))
+                score += 1000;
+            else if (typ.Contains("id", StringComparison.OrdinalIgnoreCase))
+                score -= 1000;
+        }
+        return score;
+    }
+
+    private static string DescribeTokenKind(HttpSecurityProbes.JwtTokenAnalysis t)
+    {
+        var typ = ExtractPayloadTyp(t);
+        return string.IsNullOrEmpty(typ) ? $"alg={t.HeaderAlg ?? "?"}" : $"typ={typ}";
     }
 
     private static bool TryExtractCookieName(string? source, out string? cookieName)

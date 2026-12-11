@@ -250,6 +250,7 @@ await AssertCacheMapClean();
 await PrintCachePollutionReport(); // live-key; can store an error on the shared URL
 await RunSecretsHarvest(/* … */);
 await RunJwtAnalysis(/* … */);
+await PrintJwtForgingReport(maxEndpoints: 2); // alg:none/variant + jku/x5u/kid sweep; active probe
 await RunFirewallTest(/* … */);
 await RunCsrfTest();
 await RunOpenRedirectScan(new OpenRedirectOptions());

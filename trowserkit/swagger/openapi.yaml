@@ -5611,7 +5611,7 @@ paths:
     post:
       operationId: post_security_jwt_analyze
       tags: [Security Testing]
-      summary: "Reads **cookies, localStorage, and sessionStorage** via one in-page script; finds JWT-shaped strings; Base64url-decodes header/payload (no signing or forgery)."
+      summary: "Reads **cookies (including HttpOnly, via the WebView2 cookie jar — not visible to page JS), localStorage, and sessionStorage**; finds JWT-shaped strings; Base64url-decodes header/payload (no signing or forgery)."
       description: |
         May require safetyMode in the request body (passive, safe, active, aggressive).
         Legacy confirmBackend true is accepted as alias for active.

@@ -177,7 +177,10 @@ public static class JwtHeaderAbuseProbe
 
         var summary = new List<string>();
         if (findings.Count == 0)
-            summary.Add($"Tested {tested} gated endpoint(s); no jku/x5u/kid abuse signals.");
+            summary.Add(tested > 0
+                ? $"Tested {tested} gated endpoint(s) × {HeaderTests.Length} mutation(s) " +
+                  $"({string.Join(", ", HeaderTests.Select(t => t.Name))}); no jku/x5u/kid abuse signals."
+                : "No endpoints returned 401/403 to an anonymous request — nothing gated to test jku/x5u/kid against.");
         else
             summary.Add($"{findings.Count} JWT header-abuse finding(s).");
 

@@ -1639,6 +1639,90 @@ public partial class AutomationContext
         }
     }
 
+    /// <summary>
+    /// Forges alg:none (and optional case/whitespace/missing-alg) variants from a discovered or
+    /// supplied JWT, then replays anonymous vs. forged requests against auto-picked candidate
+    /// endpoints. Active probe — sends unauthenticated requests to the live server.
+    /// </summary>
+    public async Task<Security.JwtAcceptanceSweep.SweepResult> RunJwtForgingSweep(
+        string? host = null,
+        int maxEndpoints = 2,
+        string? token = null,
+        bool includeAlgVariants = true,
+        string? cookieName = null,
+        IReadOnlyList<string>? endpoints = null,
+        int timeoutMs = 15000) =>
+        await Security.JwtAcceptanceSweep.RunAsync(this, new Security.JwtAcceptanceSweep.SweepOptions
+        {
+            Host = host,
+            MaxEndpoints = maxEndpoints,
+            Token = token,
+            IncludeAlgVariants = includeAlgVariants,
+            CookieName = cookieName,
+            Endpoints = endpoints?.ToList(),
+            TimeoutMs = timeoutMs
+        }, ScriptCancellation);
+
+    /// <summary>
+    /// Unsigned-token jku/x5u/kid header-trust probes against auto-picked protected endpoints.
+    /// Active probe — canary URLs are not out-of-band SSRF confirmation on their own.
+    /// </summary>
+    public async Task<Security.JwtHeaderAbuseProbe.ProbeResult> RunJwtHeaderAbuse(
+        string? host = null,
+        string? token = null,
+        int maxEndpoints = 2,
+        int timeoutMs = 15000) =>
+        await Security.JwtHeaderAbuseProbe.RunAsync(this, new Security.JwtHeaderAbuseProbe.ProbeOptions
+        {
+            Host = host,
+            BaseToken = token,
+            MaxEndpoints = maxEndpoints,
+            TimeoutMs = timeoutMs
+        }, ScriptCancellation);
+
+    /// <summary>
+    /// Runs the JWT forging sweep (and optionally the header-abuse probe), logging a readable
+    /// report. Both default to auto-discovering the token and candidate endpoints — pass
+    /// <paramref name="token"/>/<paramref name="host"/> to pin them to a specific one.
+    /// </summary>
+    public async Task<Security.JwtAcceptanceSweep.SweepResult> PrintJwtForgingReport(
+        string? host = null,
+        int maxEndpoints = 2,
+        string? token = null,
+        bool includeHeaderAbuse = true)
+    {
+        _logColored("=== JWT forging: acceptance sweep ===", "#4EC9B0");
+        var sweep = await RunJwtForgingSweep(host, maxEndpoints, token);
+        foreach (var line in sweep.Summary)
+            _logColored(line, "#CCCCCC");
+        foreach (var row in sweep.Rows)
+        {
+            var color = row.Severity switch
+            {
+                "critical" or "high" => "#F44747",
+                "medium" => "#CCA700",
+                _ => "#888888"
+            };
+            var detail = string.IsNullOrEmpty(row.Detail) ? "" : $" ({row.Detail})";
+            _logColored($"  [{row.Severity.ToUpperInvariant()}] {row.Method} {row.Url} — {row.Finding}{detail}", color);
+        }
+
+        if (includeHeaderAbuse)
+        {
+            _logColored("--- JWT header abuse (jku/x5u/kid) ---", "#4EC9B0");
+            var headerAbuse = await RunJwtHeaderAbuse(host, token, maxEndpoints);
+            foreach (var line in headerAbuse.Summary)
+                _logColored(line, "#CCCCCC");
+            foreach (var f in headerAbuse.Findings)
+            {
+                var color = f.Severity is "critical" or "high" ? "#F44747" : "#CCA700";
+                _logColored($"  [{f.Severity.ToUpperInvariant()}] {f.Title} — {f.Url} ({f.Test})", color);
+            }
+        }
+
+        return sweep;
+    }
+
     public async Task<Security.OidcSessionAnalyzer.SessionResult> RunOidcSessionReport()
     {
         IReadOnlyList<Security.OidcSessionAnalyzer.CookieInfo>? cookies = null;

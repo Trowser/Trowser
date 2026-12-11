@@ -3340,7 +3340,7 @@ Each `findings[]` entry uses stable common fields shared across scanners — `ti
 **MCP:** `browser_security_nuclei_scan`, `browser_security_nuclei_templates`. **Quicktest:** Security → Specialized → **3 Nuclei Scan**. **Scripting:** `RunNucleiScan` / `AssertNucleiClean` / `PrintNucleiReport` / `ListNucleiTemplates` (scan methods accept `targetUrls`, `templatesDir`, `includeBuiltinTemplates`, `followRedirects`, `dryRun`, `verboseTemplateTrace`, `includeBrowserCookies`).
 
 ### POST /api/security/jwt-analyze
-Reads **cookies, localStorage, and sessionStorage** via one in-page script; finds JWT-shaped strings; Base64url-decodes header/payload (no signing or forgery). **Optional** **`token`** (string) and **`tokens`** (array) decode JWTs you already have (e.g. from `POST /api/fetch` or a login response) in addition to page-derived tokens. Reports `alg`, optional `exp`, sensitive claim names, and static notes for **`none` / HS256 / RS256** (e.g. algorithm-confusion hygiene).
+Reads **cookies (including HttpOnly, via the WebView2 cookie jar — not visible to page JS), localStorage, and sessionStorage**; finds JWT-shaped strings; Base64url-decodes header/payload (no signing or forgery). **Optional** **`token`** (string) and **`tokens`** (array) decode JWTs you already have (e.g. from `POST /api/fetch` or a login response) in addition to page-derived tokens. Reports `alg`, optional `exp`, sensitive claim names, and static notes for **`none` / HS256 / RS256** (e.g. algorithm-confusion hygiene).
 
 **Safety gate:** `"safetyMode": "active"`. **Blocked in safe mode.**
 

@@ -327,7 +327,7 @@ No arguments — just method, path, and one-line purpose.
 | POST | `/api/security/js-audit` | Fetch page script[src] assets and heuristically scan for hardcoded creds, internal URLs, debug/tuning flags (complements source-maps). |
 | POST | `/api/security/js-libraries` | Retire.js scan for known vulnerable JavaScript library versions on the current page |
 | POST | `/api/security/jwt-acceptance-sweep` | Cookie-isolated sweep for **missing authentication** and **JWT alg:none acceptance** (anonymous GET vs forged alg:none). |
-| POST | `/api/security/jwt-analyze` | Reads **cookies, localStorage, and sessionStorage** via one in-page script; finds JWT-shaped strings; Base64url-decodes header/payload (no signing or forgery). |
+| POST | `/api/security/jwt-analyze` | Reads **cookies (including HttpOnly, via the WebView2 cookie jar — not visible to page JS), localStorage, and sessionSto… |
 | POST | `/api/security/jwt-forge` | Pure **JWT (JWS) manipulation** for security testing: decode `baseToken`, apply **`modifications`** to header/payload JS… |
 | POST | `/api/security/jwt-header-abuse` | POST /api/security/jwt-header-abuse — security jwt header abuse |
 | POST | `/api/security/ldap-scan` | POST /api/security/ldap-scan — security ldap scan |

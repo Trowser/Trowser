@@ -124,15 +124,15 @@ Public-by-design keys (Google `AIza`, Stripe `pk_live`, Mapbox `pk.`, PostHog, S
 - Unexpected third-party domains — data exfiltration or tracking you didn't expect.
 - Large transfer sizes from third parties — performance and trust implications.
 
-### Quicktest: 2 JwtAnalysis
+### Quicktest: 2 JwtTesting
 
 **Menu:** Security → Specialized.
 
-**What it does:** Finds JWT-shaped strings in cookies (including HttpOnly via the cookie jar), `localStorage`, and `sessionStorage`. Decodes header and payload, reports algorithm, expiry, and sensitive claim names (password, secret, api key paths, etc.).
+**What it does:** Finds JWT-shaped strings in cookies (including HttpOnly via the cookie jar), `localStorage`, and `sessionStorage`. Decodes header and payload, reports algorithm, expiry, and sensitive claim names (password, secret, api key paths, etc.). An `includeForging` flag at the top of the script (off by default) adds an active step: forges alg:none/variant tokens from the discovered one and replays them, plus an unsigned jku/x5u/kid header-abuse probe, against 1-2 auto-picked candidate endpoints. Turn it on by editing the script in the Script Console.
 
-**Prerequisites:** Navigate and authenticate if tokens only appear after login.
+**Prerequisites:** Navigate and authenticate if tokens only appear after login. The forging step additionally needs a candidate protected endpoint in the network log (or pass one explicitly via `host`/`endpoints` in the Script Console).
 
-**What to look for:** `alg: none`, expired `exp`, sensitive claims in the payload, HS256/RS256 hygiene notes (algorithm confusion, weak secrets — follow up manually).
+**What to look for:** `alg: none`, expired `exp`, sensitive claims in the payload, HS256/RS256 hygiene notes (algorithm confusion, weak secrets — follow up manually). With forging on: any endpoint that accepts the forged/unsigned token where the anonymous baseline was rejected.
 
 ### Quicktest: 2 IndexedDbDump
 
@@ -409,7 +409,7 @@ See also **[SecurityTestingWithTrowser.md — Report Compilation](SecurityTestin
 | 2 | Client Surface | Specialized | Automated Scans | `POST /api/security/client-surface` | Browse first; Shadow runtime helps |
 | 3 | Auto Scan | Security | Active Testing | `POST /api/security/auto-scan` (`safetyMode: active`) | Browse the app first |
 | 4 | Total Logout Test | Security | Active Testing | `logout-invalidation-probe` (when URL known) | Authenticated-only URL |
-| 2 | Jwt Analysis | Specialized | Automated Scans | `POST /api/security/jwt-analyze` (`safetyMode: active`) | Log in first if needed |
+| 2 | Jwt Testing | Specialized | Automated Scans + Active Testing | `POST /api/security/jwt-analyze` (`safetyMode: active`); optional `jwt-acceptance-sweep`/`jwt-header-abuse` | Log in first if needed |
 | 2 | Indexed Db Dump | Specialized | Automated Scans | (scripting / storage helpers) | Log in first if needed |
 | 3 | Xssi Scan | Specialized | Automated Scans | `POST /api/security/xssi-scan` | Browse APIs/JSONP first |
 | 3 | OAuth OIDC From Network | Specialized | Federation | `POST /api/security/oidc-analyze` · `POST /api/security/oauth-flow-test` | OAuth/OIDC login in network log |

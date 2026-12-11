@@ -1701,7 +1701,7 @@ public partial class MainWindow
         var html = GenerateScriptOutputHtml();
         if (html == null) return;
 
-        await OpenHtmlInTabAsync(html, "trowser://test-results");
+        await OpenHtmlInTabAsync(html, "trowser://test-results", reuseExistingTab: false);
     }
 
     private string? GenerateScriptOutputHtml()

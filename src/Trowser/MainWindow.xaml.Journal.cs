@@ -517,23 +517,26 @@ public partial class MainWindow
         return Trowser.Api.JsonBody.FromToolArguments(doc.RootElement);
     }
 
-    /// <summary>Open self-contained HTML in a browser tab, reusing an existing tab with the same display URL.</summary>
-    private async Task OpenHtmlInTabAsync(string html, string displayUrl)
+    /// <summary>Open self-contained HTML in a browser tab. Reuses an existing tab with the same display URL unless <paramref name="reuseExistingTab"/> is false.</summary>
+    private async Task OpenHtmlInTabAsync(string html, string displayUrl, bool reuseExistingTab = true)
     {
         html = HtmlExportText.PrepareDocument(html);
-        var existing = _automationContext!.Tabs.FirstOrDefault(t =>
-            string.Equals(t.DisplayUrlOverride, displayUrl, StringComparison.OrdinalIgnoreCase));
+        var ctx = _automationContext!;
+        var existing = reuseExistingTab
+            ? ctx.Tabs.FirstOrDefault(t =>
+                string.Equals(t.DisplayUrlOverride, displayUrl, StringComparison.OrdinalIgnoreCase))
+            : null;
         if (existing != null)
         {
-            var idx = _automationContext.Tabs.ToList().IndexOf(existing);
-            if (idx >= 0) _automationContext.SwitchTab(idx);
+            var idx = ctx.Tabs.ToList().IndexOf(existing);
+            if (idx >= 0) ctx.SwitchTab(idx);
             existing.WebView.CoreWebView2?.NavigateToString(html);
             return;
         }
 
-        await _automationContext.NewTab(null);
-        if (_automationContext.ActiveTab != null)
-            _automationContext.ActiveTab.DisplayUrlOverride = displayUrl;
+        await ctx.NewTab(null);
+        if (ctx.ActiveTab != null)
+            ctx.ActiveTab.DisplayUrlOverride = displayUrl;
         ActiveWebView?.CoreWebView2?.NavigateToString(html);
     }
 

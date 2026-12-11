@@ -1399,7 +1399,7 @@ POST /api/security/chain-prove {"safetyMode":"active", "patternId":"missing-csp-
 
 ### Client-side surface (browser-native)
 
-After browsing key flows, map the live DOM/runtime before guessing which browser-side class to test. Quicktest **`2 ClientSurface`** prints the same checklist.
+After browsing key flows, map the live DOM/runtime before guessing which browser-side class to test. Quicktest **2 Client Surface** (Security → Specialized) prints the same checklist.
 
 ```
 POST /api/security/client-surface
@@ -1421,7 +1421,7 @@ POST /api/security/gadget-radar {"action":"read"}
 POST /api/security/gadget-chains {"safetyMode":"active"}
 ```
 
-Run those when the matching `risks` row says `pursue` or `lead`. When **XSSI** is **lead**, run **`browser_security_xssi_scan`** (or quicktest **`2 XssiScan`**) after browsing JSON/JSONP API traffic. Enable Shadow audit **`runtime`** so sinks, **gadget-read** (missing-global) events, and message listeners accumulate while you click. Use **`gadget-chains`** after browsing to run tailored clobber / client-PP / dom-flow probes; **`gadget-radar`** alone ranks execution-driven gadget candidates from the buffer. Prefer `monitorSinks: true` on `trace-input` — results include the instrumented sink inventory even when `hitCount` is 0 (`zeroResultReason`).
+Run those when the matching `risks` row says `pursue` or `lead`. When **XSSI** is **lead**, run **`browser_security_xssi_scan`** (or quicktest **3 Xssi Scan** under Security → Specialized) after browsing JSON/JSONP API traffic. Enable Shadow audit **`runtime`** so sinks, **gadget-read** (missing-global) events, and message listeners accumulate while you click. Use **`gadget-chains`** after browsing to run tailored clobber / client-PP / dom-flow probes; **`gadget-radar`** alone ranks execution-driven gadget candidates from the buffer. Prefer `monitorSinks: true` on `trace-input` — results include the instrumented sink inventory even when `hitCount` is 0 (`zeroResultReason`).
 
 **Reading results:**
 - `steps[]` — each step includes `description`, `succeeded`, `evidence`, `error`, and `elapsedMs`

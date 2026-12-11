@@ -4,11 +4,15 @@ How to use Trowser's security quicktests for hands-on security testing. The quic
 
 **Methodology and REST playbooks:** For phased testing, triage, proof patterns, and the full **playbook → drill-down** map, see **[SecurityTestingWithTrowser.md](SecurityTestingWithTrowser.md)**. Many quicktests mirror REST/MCP calls (`POST /api/security` = **1 Security Scan**, `POST /api/security/js-libraries` = **2 JavaScript Vulnerabilities**, etc.).
 
-**Where to find them:** Script Console toolbar → **Quicktests** dropdown → **Security** folder.
+**Where to find them:** Script Console toolbar → **Quicktests** dropdown → **Security**.
+
+The default pass sits directly under **Security**: **1 Security Scan**, **2 Attack Surface From Network**, **2 JavaScript Vulnerabilities**, **2 Secrets Harvest**, **3 Auto Scan**, **3 Dom Flows**, and **4 Total Logout Test**.
+
+Conditional checks live under **Security → Specialized**: client-surface triage, IndexedDB, JWT, cache, firewall, GraphQL, HTTP smuggling, Nuclei, OAuth/OIDC, SAML, Swaggering, WAF bypass, XS-Leaks, XSSI, and BOLA across sessions. **Costly Operations** is under **Performance** (same engine as `POST /api/security/costly-operations`).
 
 **How to run:** Select a quicktest, click **Run** (or press Ctrl+Enter). Output appears in the Script Console. Assertions show PASS/FAIL with a summary at the end.
 
-**Naming convention:** Menu entries are prefixed **1–4** (e.g. **1 Security Scan**, **2 Attack Surface From Network**) — the number is part of the quicktest name, not always the same as the methodology **Phase** section below. Run in order for systematic coverage, or run any quicktest independently.
+**Naming convention:** Menu entries are prefixed **1–4** (e.g. **1 Security Scan**, **2 Attack Surface From Network**) — the number is part of the quicktest name, not always the same as the methodology **Phase** section below. The prefix is the run order inside a menu, including inside **Specialized**. Run in order for systematic coverage, or run any quicktest independently.
 
 ---
 
@@ -122,6 +126,8 @@ Public-by-design keys (Google `AIza`, Stripe `pk_live`, Mapbox `pk.`, PostHog, S
 
 ### Quicktest: 2 JwtAnalysis
 
+**Menu:** Security → Specialized.
+
 **What it does:** Finds JWT-shaped strings in cookies (including HttpOnly via the cookie jar), `localStorage`, and `sessionStorage`. Decodes header and payload, reports algorithm, expiry, and sensitive claim names (password, secret, api key paths, etc.).
 
 **Prerequisites:** Navigate and authenticate if tokens only appear after login.
@@ -129,6 +135,8 @@ Public-by-design keys (Google `AIza`, Stripe `pk_live`, Mapbox `pk.`, PostHog, S
 **What to look for:** `alg: none`, expired `exp`, sensitive claims in the payload, HS256/RS256 hygiene notes (algorithm confusion, weak secrets — follow up manually).
 
 ### Quicktest: 2 IndexedDbDump
+
+**Menu:** Security → Specialized.
 
 **What it does:** Dumps IndexedDB for the current origin (CDP, with a JS fallback), then runs the same storage audit as **1 Security Scan** — now covering **localStorage, sessionStorage, and IndexedDB** for tokens, JWTs, and PII.
 
@@ -146,6 +154,8 @@ Public-by-design keys (Google `AIza`, Stripe `pk_live`, Mapbox `pk.`, PostHog, S
 
 ### Quicktest: 2 ClientSurface
 
+**Menu:** Security → Specialized.
+
 **What it does:** Maps the current page (same as `POST /api/security/client-surface`) and prints a triage checklist for browser-side bug classes: XS-Leaks, DOM XSS, client-side CSRF, postMessage, client prototype pollution, DOM clobbering, DOM open redirect, client-side authorization, HTML injection, CSTI, web storage, frontend business logic, reverse tabnabbing, XSSI, service workers, clickjacking, CORS, CSS injection, dangling markup, Trusted Types, and WebSocket. Each row is **pursue**, **lead**, **manual**, **not-observed**, or **dismiss**. It does not run those scanners. **Dismiss** means the class is absent on collected evidence; **not-observed** means coverage was incomplete (do not treat as skipped).
 
 **Prerequisites:** Browse the app first, ideally with Shadow runtime on, so the sensor has seen real sinks and listeners. The script may reload the page once to install the sensor.
@@ -158,6 +168,8 @@ Public-by-design keys (Google `AIza`, Stripe `pk_live`, Mapbox `pk.`, PostHog, S
 
 ### Quicktest: 3 Xssi Scan
 
+**Menu:** Security → Specialized.
+
 **What it does:** Same as `POST /api/security/xssi-scan` / MCP `browser_security_xssi_scan`. Re-GETs script/JSON URLs from the network log (with session cookies) and flags JSONP/callback wrappers, JavaScript array bodies, global assignments, and JSON arrays missing `nosniff`. Hygiene-tier leads only — not a cross-origin script-include proof.
 
 **Prerequisites:** Browse authenticated flows first so API/JSONP responses are in the network log (response bodies help client-surface triage; the scan re-fetches either way).
@@ -166,6 +178,8 @@ Public-by-design keys (Google `AIza`, Stripe `pk_live`, Mapbox `pk.`, PostHog, S
 
 ### Quicktest: 3 XsLeaks
 
+**Menu:** Security → Specialized.
+
 **What it does:** Runs the XS-Leaks scanner with **`autoStates: true`** first (identity pairs, search hit/miss from session traffic, or protected URL vs synthetic miss). Falls back to **current URL vs synthetic 404** when auto-derivation fails (informational tier when distinguishable). Prints verdicts, tier (`exploitable` / `hygiene` / `informational`), and probe `mitigatedBy` headers.
 
 **Prerequisites:** Not available in `--safe` (mocks). Browse authenticated APIs or search endpoints on the target host before running so autoStates can build secret-dependent pairs.
@@ -173,6 +187,8 @@ Public-by-design keys (Google `AIza`, Stripe `pk_live`, Mapbox `pk.`, PostHog, S
 **What to look for:** **`exploitable`** tier with `distinguishable` and no effective isolation (see `mitigationReason`). Ignore informational hits from existence-only pairs unless you are auditing public resource enumeration. Re-run with `safetyMode: active` for timing/popup techniques.
 
 ### Quicktest: 3 OAuthOidcFromNetwork
+
+**Menu:** Security → Specialized.
 
 **What it does:** One OAuth 2.0 / OpenID Connect pass over the login the browser actually saw, in two steps.
 
@@ -196,6 +212,8 @@ Public-by-design keys (Google `AIza`, Stripe `pk_live`, Mapbox `pk.`, PostHog, S
 These quicktests send real requests to the server. They test for actual vulnerabilities by probing endpoints with payloads. The findings here are higher-confidence than Phase 2 because they measure server behavior, not just static page properties.
 
 ### Quicktest: 3 Swaggering
+
+**Menu:** Security → Specialized.
 
 **What it does:** **Swaggering** — not Postman, but something Postman cannot do out of the box: discover OpenAPI/Swagger, then hit **every documented operation** using your **logged-in browser session** (cookie jar). Runs inventory (documented vs shadow APIs), spec cost hints, smoke/error/auth/slow probes, shadow path checks, and auto-scan on the merged surface. Default **thorough** depth (~20 minutes on large specs).
 
@@ -223,6 +241,8 @@ These quicktests send real requests to the server. They test for actual vulnerab
 
 ### Quicktest: 3 CacheProbe
 
+**Menu:** Security → Specialized.
+
 **What it does:** Cache testing in the order that matters: **identify** (headers / tech-stack via cache-map) → **miss-forcing header** on the clean URL → **error store** → **fully clean GET**. Query-string busters are used only in the map step. If a bypass header is found, optionally runs unkeyed-header canary poison on the live key. If session cookies exist, runs cache deception on the current path.
 
 **Prerequisites:** Navigate to the target (logged-in session recommended for map/deception). Pollution and poison send real requests; a confirmed pollution finding stores an error other users may receive.
@@ -231,11 +251,15 @@ These quicktests send real requests to the server. They test for actual vulnerab
 
 ### Quicktest: 3 FirewallTest
 
+**Menu:** Security → Specialized.
+
 **What it does:** **Active** checks that CSP, Subresource Integrity, iframe `sandbox`, and Permissions-Policy actually block realistic bypass attempts in the live WebView (injections, eval probes, etc.). This is enforcement testing, not header parsing alone.
 
 **What to look for:** Any defense reported as **bypassed** — treat as high priority on pages that should resist XSS or supply-chain script tampering.
 
 ### Quicktest: 3 GraphqlAnalysis
+
+**Menu:** Security → Specialized.
 
 **What it does:** Auto-detects a GraphQL HTTP endpoint from the network log (or uses the current capture context), then runs the nine GraphQL security probes (introspection, batching, alias amplification, depth/limits, field suggestions, draft access, rate-limit headers, etc.). Sends real GraphQL payloads to the server.
 
@@ -300,6 +324,8 @@ Only relevant if the target application uses SAML-based SSO.
 
 ### Quicktest: 3 Saml From Network
 
+**Menu:** Security → Specialized.
+
 **What it does:** Finds the latest SAMLRequest or SAMLResponse in the captured network traffic, decodes it (handles both HTTP-Redirect and HTTP-POST bindings), and performs security analysis.
 
 **Prerequisites:** Complete an SSO login flow before running this quicktest. The SAML messages must be in the network log.
@@ -332,6 +358,8 @@ These attacks require the REST API or LLM assistance (no quicktest yet):
 Most items here are still manual or LLM-driven. **3 HttpSmuggling** is available as a quicktest for the current document URL.
 
 ### Quicktest: 3 HttpSmuggling
+
+**Menu:** Security → Specialized.
 
 **What it does:** One origin-level raw TCP scan (CL-TE, TE-CL, TE-TE, CL-CL, TE obfuscation). **Act only on `verdict: confirmed`** — a repeated canary 404 from a PortSwigger CL.TE/TE.CL prefix. Timing stalls, duplicate Content-Length, and HEADER hygiene are printed as notes, not failures.
 
@@ -370,28 +398,28 @@ See also **[SecurityTestingWithTrowser.md — Report Compilation](SecurityTestin
 
 ## Quicktest Summary
 
-| # | Quicktest (menu name) | Methodology phase | REST/MCP (when applicable) | Prerequisites |
-|---|------------------------|-------------------|----------------------------|---------------|
-| 1 | Security Scan | Automated Scans | `POST /api/security` · `browser_security` | Navigate to target page |
-| 2 | Attack Surface From Network | Reconnaissance | `POST /api/security/attack-surface` | Browse the app first |
-| 2 | JavaScript Vulnerabilities | Automated Scans | `POST /api/security/js-libraries` | Navigate to target page |
-| 2 | Secrets Harvest | Automated Scans | `POST /api/security/secrets-harvest` (bundle-only: `js-audit`) | Browse the app first |
-| — | Third Party Audit | Automated Scans (Compliance menu) | `POST /api/third-party` | Navigate to target page |
-| 2 | Jwt Analysis | Automated Scans | `POST /api/security/jwt-analyze` (`safetyMode: active`) | Log in first if needed |
-| 2 | Indexed Db Dump | Automated Scans | (scripting / storage helpers) | Log in first if needed |
-| 2 | Client Surface | Automated Scans | `POST /api/security/client-surface` | Browse first; Shadow runtime helps |
-| 3 | Dom Flows | Automated Scans | `POST /api/security/dom-flows` | Navigate; interact with the page |
-| 3 | Xssi Scan | Automated Scans | `POST /api/security/xssi-scan` | Browse APIs/JSONP first |
-| 3 | OAuth OIDC From Network | Federation | `POST /api/security/oidc-analyze` · `POST /api/security/oauth-flow-test` | OAuth/OIDC login in network log |
-| 3 | Costly Operations | Automated Scans | `POST /api/security/costly-operations` | Browse the app first |
-| 3 | Auto Scan | Active Testing | `POST /api/security/auto-scan` (`safetyMode: active`) | Browse the app first |
-| 3 | Cache Probe | Active Testing | cache-map / pollution / poison APIs | Navigate to target page |
-| 3 | Firewall Test | Active Testing | `POST /api/security/firewall-test` | Navigate to target page |
-| 3 | Graphql Analysis | Active Testing | `POST /api/security/graphql-analyze` | GraphQL traffic or public endpoint |
-| 3 | Http Smuggling | Advanced | `POST /api/security/smuggling` | Navigate to target origin |
-| 3 | Xs Leaks | Active Testing | `POST /api/security/xs-leaks` | Not `--safe`; browse for autoStates |
-| 3 | Saml From Network | SAML / Federation (Phase 4) | `POST /api/security/saml-decode` | Complete an SSO flow |
-| 4 | Total Logout Test | Active Testing | `logout-invalidation-probe` (when URL known) | Authenticated-only URL |
+| # | Quicktest (menu name) | Menu | Methodology phase | REST/MCP (when applicable) | Prerequisites |
+|---|------------------------|------|-------------------|----------------------------|---------------|
+| 1 | Security Scan | Security | Automated Scans | `POST /api/security` · `browser_security` | Navigate to target page |
+| 2 | Attack Surface From Network | Security | Reconnaissance | `POST /api/security/attack-surface` | Browse the app first |
+| 2 | JavaScript Vulnerabilities | Security | Automated Scans | `POST /api/security/js-libraries` | Navigate to target page |
+| 2 | Secrets Harvest | Security | Automated Scans | `POST /api/security/secrets-harvest` (bundle-only: `js-audit`) | Browse the app first |
+| — | Third Party Audit | Compliance | Automated Scans | `POST /api/third-party` | Navigate to target page |
+| 3 | Dom Flows | Security | Automated Scans | `POST /api/security/dom-flows` | Navigate; interact with the page |
+| 2 | Client Surface | Specialized | Automated Scans | `POST /api/security/client-surface` | Browse first; Shadow runtime helps |
+| 3 | Auto Scan | Security | Active Testing | `POST /api/security/auto-scan` (`safetyMode: active`) | Browse the app first |
+| 4 | Total Logout Test | Security | Active Testing | `logout-invalidation-probe` (when URL known) | Authenticated-only URL |
+| 2 | Jwt Analysis | Specialized | Automated Scans | `POST /api/security/jwt-analyze` (`safetyMode: active`) | Log in first if needed |
+| 2 | Indexed Db Dump | Specialized | Automated Scans | (scripting / storage helpers) | Log in first if needed |
+| 3 | Xssi Scan | Specialized | Automated Scans | `POST /api/security/xssi-scan` | Browse APIs/JSONP first |
+| 3 | OAuth OIDC From Network | Specialized | Federation | `POST /api/security/oidc-analyze` · `POST /api/security/oauth-flow-test` | OAuth/OIDC login in network log |
+| 3 | Cache Probe | Specialized | Active Testing | cache-map / pollution / poison APIs | Navigate to target page |
+| 3 | Firewall Test | Specialized | Active Testing | `POST /api/security/firewall-test` | Navigate to target page |
+| 3 | Graphql Analysis | Specialized | Active Testing | `POST /api/security/graphql-analyze` | GraphQL traffic or public endpoint |
+| 3 | Http Smuggling | Specialized | Advanced | `POST /api/security/smuggling` | Navigate to target origin |
+| 3 | Xs Leaks | Specialized | Active Testing | `POST /api/security/xs-leaks` | Not `--safe`; browse for autoStates |
+| 3 | Saml From Network | Specialized | SAML / Federation (Phase 4) | `POST /api/security/saml-decode` | Complete an SSO flow |
+| — | Costly Operations | Performance | Automated Scans | `POST /api/security/costly-operations` | Browse the app first |
 
 ---
 
@@ -417,7 +445,7 @@ These are separate from the numbered Phase 1–5 quicktests above. Each runs one
 | A01 Access Control | `a01-access` | IDOR, authz, horizontal/vertical privilege | authz/*, BAC, IDOR sections |
 | A02 Misconfiguration | `a02-misconfig` | Headers, CORS, cookies, discovery, methods | Phase 2 scans; discover SPA gotchas |
 | A03 Supply Chain | `a03-supplychain` | Retire.js, manifests, CI/CD, bundle fingerprinting | Secrets harvest; `supply-chain-scan` |
-| A04 Crypto and Secrets | `a04-crypto` | JWT hygiene, secrets harvest, session entropy, storage | Secrets methodology; IndexedDB dump quicktest |
+| A04 Crypto and Secrets | `a04-crypto` | JWT hygiene, secrets harvest, session entropy, storage | Secrets methodology; IndexedDB dump and JWT quicktests (Security → Specialized) |
 | A05 Injection | `a05-injection` | SQLi, XSS, SSTI, CSTI, parser confusion, DOM XSS flow graph (full) | XSS Testing; client-source-led investigation |
 | A06 Insecure Design | `a06-design` | Race conditions, business-logic indicators | Phase 3 & 6 business logic |
 | A07 Authentication | `a07-authn` | Login flows, session handling, brute-force signals | Brute-force / lockout; Total Logout Test |

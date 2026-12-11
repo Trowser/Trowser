@@ -2367,7 +2367,7 @@ A **dismiss** for DOM XSS or DOM open redirect means the sink was not seen at ru
 | `reset` | `false` | Clear the runtime sensor buffer for this document scope before mapping |
 | `scopeToCurrentDocument` | `true` | When `false`, include session history from earlier navigations on the origin |
 
-**MCP:** `browser_client_surface` (security pack). **Quicktest:** `2 ClientSurface`.
+**MCP:** `browser_client_surface` (security pack). **Quicktest:** Security → Specialized → **2 Client Surface**.
 
 ### POST /api/security/service-worker-audit
 Browser-native **service worker** review on the **current origin** (callable without running client-surface first). Enumerates `navigator.serviceWorker.getRegistrations()`, the controlling worker, and Cache Storage names; optionally **fetches worker script bodies** in-page for static flags (`importScripts`, `fetch` event handler, `cache.put`, `clients.claim`). Emits scope/script hygiene **`findings[]`**, document **`trustedTypes`** from the current document’s response headers, and **`nextActions`**.
@@ -2395,7 +2395,7 @@ Cross-Site Script Inclusion (XSSI) and **JSONP exposure** assessment from the **
 
 **Response:** `message`, `urlsProbed`, unified `findings[]` (`category: xssi`), `nextActions` (often `POST /api/security/headers` and client-surface).
 
-**MCP:** `browser_security_xssi_scan` (security pack). **Quicktest:** `2 XssiScan`. Client-surface **XSSI** row **`lead`** points here when the log shows JSON arrays without nosniff or JSONP-shaped script responses.
+**MCP:** `browser_security_xssi_scan` (security pack). **Quicktest:** Security → Specialized → **3 Xssi Scan**. Client-surface **XSSI** row **`lead`** points here when the log shows JSON arrays without nosniff or JSONP-shaped script responses.
 
 ### POST /api/security/postmessage
 Enumerate `message` listeners (runtime sensor + CDP), grade origin checks (`none` / `weak` / `strict` / `unknown`), **screen** with synthetic `MessageEvent`s (never filing-grade **critical**), and **confirm** at `active`/`aggressive` with mocked attacker-origin **technique** probes (`child-iframe` by default; `depth: deep` adds popup/framed topologies). Correlates **outbound** `postMessage` / `window.name` from the session log when OAuth traffic exists. Returns **`techniques`**, **`posture`**, **`runId`**, **`coverage`**, **`nextActions`**.
@@ -3337,7 +3337,7 @@ Each `findings[]` entry uses stable common fields shared across scanners — `ti
 
 **Embedded templates (Trowser-authored YAML in `Resources/nuclei/`, not GitHub filenames):** modern exposure sweeps — `env-paths-exposure` (`.env` path list at **`{{RootURL}}`**), `swagger-api-paths`, `javascript-env-exposure`, `frontend-config-json`, `graphql-ide-exposure`, `git-config-exposure`, `aws-credentials-exposure`, Spring `actuator-*`, `robots-txt`, `security-txt`; legacy/stack-specific (tag **`legacy`**) — `phpinfo-exposure`, `wordpress-login`, `ds-store-exposure`, `htaccess-exposure`, `nginx-conf-exposure`, `web-config-exposure`, `apache-server-status`, `docker-registry-api`. Origin-level probes use **`{{RootURL}}`** so deep `targetUrl` paths do not miss `.env`/swagger at the host root. Filter with **`tags`**: e.g. `"exposure"` without `legacy` for SPA-focused runs. Call `GET /api/security/nuclei-templates` for the live list (id/severity/tags/methods).
 
-**MCP:** `browser_security_nuclei_scan`, `browser_security_nuclei_templates`. **Quicktest:** `Security/3 NucleiScan.csx`. **Scripting:** `RunNucleiScan` / `AssertNucleiClean` / `PrintNucleiReport` / `ListNucleiTemplates` (scan methods accept `targetUrls`, `templatesDir`, `includeBuiltinTemplates`, `followRedirects`, `dryRun`, `verboseTemplateTrace`, `includeBrowserCookies`).
+**MCP:** `browser_security_nuclei_scan`, `browser_security_nuclei_templates`. **Quicktest:** Security → Specialized → **3 Nuclei Scan**. **Scripting:** `RunNucleiScan` / `AssertNucleiClean` / `PrintNucleiReport` / `ListNucleiTemplates` (scan methods accept `targetUrls`, `templatesDir`, `includeBuiltinTemplates`, `followRedirects`, `dryRun`, `verboseTemplateTrace`, `includeBrowserCookies`).
 
 ### POST /api/security/jwt-analyze
 Reads **cookies, localStorage, and sessionStorage** via one in-page script; finds JWT-shaped strings; Base64url-decodes header/payload (no signing or forgery). **Optional** **`token`** (string) and **`tokens`** (array) decode JWTs you already have (e.g. from `POST /api/fetch` or a login response) in addition to page-derived tokens. Reports `alg`, optional `exp`, sensitive claim names, and static notes for **`none` / HS256 / RS256** (e.g. algorithm-confusion hygiene).

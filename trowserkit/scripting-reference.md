@@ -80,30 +80,30 @@ The **Quicktests ▾** dropdown in the Script Console toolbar provides ready-mad
 |------|-------------|
 | `2 AttackSurfaceFromNetwork` | Attack surface map from captured network traffic (browse the app first) |
 | `3 AutoScan` | Attack-surface discovery + targeted scanners (SQLi, IDOR, CSRF, path-traversal, mass-assignment). Browse first. |
-| `3 CacheProbe` | Cache identify → miss-forcing header → error store → clean GET (map then live-key pollution) |
+| `3 CacheProbe` | Cache identify → miss-forcing header → error store → clean GET (map then live-key pollution). **Security → Specialized** |
 | `BackAndForward` | Navigate Back 10 times, Forward 10 times, verify the page is unchanged |
 | `BiggestFiles` | List the 10 largest files from captured network traffic |
 | `BrowserCompatibilityScan` | Check if JavaScript contain very modern things |
 | `ChecksAfterSession` | A combination of some of the quicktests |
 | `ConsoleAndNetworkErrors` | Session console/network errors, plus uncommon status codes, responses > 1 MB, and hosts contacted |
 | `FaultInjection` | Fault injection: auto-discovers APIs, injects faults (500, 404, empty, invalid JSON, slow, mutation), checks for crashes |
-| `3 FirewallTest` | Active CSP / SRI / iframe sandbox / Permissions-Policy bypass attempts in the live page |
+| `3 FirewallTest` | Active CSP / SRI / iframe sandbox / Permissions-Policy bypass attempts in the live page. **Security → Specialized** |
 | `SiteHealth` | Comprehensive health check: all audits on the current page |
 | `GUIConsistency` | GUI visual consistency + image optimization |
 | `LayoutAudit` | Layout: clipped/unreachable content, viewports, zoom, text-only 200%, spacing, pseudo |
 | `HtmlValidation` | Inspects HTML with 3rd party html-validate |
-| `3 HttpSmuggling` | Raw TCP HTTP smuggling: one scan; **confirmed** = differential 404 only (CL-TE, TE-CL). Timing/CL-CL/HEADER are notes |
-| `3 WafBypass` | WAF bypass technique probe: block detection + encoding/header/path/HPP transforms (browse first for query-param discovery) |
+| `3 HttpSmuggling` | Raw TCP HTTP smuggling: one scan; **confirmed** = differential 404 only (CL-TE, TE-CL). Timing/CL-CL/HEADER are notes. **Security → Specialized** |
+| `3 WafBypass` | WAF bypass technique probe: block detection + encoding/header/path/HPP transforms (browse first for query-param discovery). **Security → Specialized** |
 | `2 JavaScriptVulnerabilities` | Retire.js CVE scan for JavaScript libraries on the current page |
-| `2 JwtAnalysis` | JWT hygiene: decode tokens from cookies/storage; flag alg, exp, sensitive claims |
-| `2 IndexedDbDump` | Dump IndexedDB + storage audit (tokens/JWTs/PII in localStorage, sessionStorage, IndexedDB) |
-| `2 ClientSurface` | Browser-side triage: which client bug classes to pursue or skip (no active probes) |
-| `3 XssiScan` | XSSI/JSONP scan: script-includable arrays, callbacks, assignments from network log |
+| `2 JwtAnalysis` | JWT hygiene: decode tokens from cookies/storage; flag alg, exp, sensitive claims. **Security → Specialized** |
+| `2 IndexedDbDump` | Dump IndexedDB + storage audit (tokens/JWTs/PII in localStorage, sessionStorage, IndexedDB). **Security → Specialized** |
+| `2 ClientSurface` | Browser-side triage: which client bug classes to pursue or skip (no active probes). **Security → Specialized** |
+| `3 XssiScan` | XSSI/JSONP scan: script-includable arrays, callbacks, assignments from network log. **Security → Specialized** |
 | `3 DomFlows` | Runtime sensor DOM XSS flow graph (source → sink → consequence) |
-| `3 XsLeaks` | Cross-site leak differentials (`autoStates` from session traffic/identities; fallback current vs synthetic miss — informational tier; uses mocks — not `--safe`) |
+| `3 XsLeaks` | Cross-site leak differentials (`autoStates` from session traffic/identities; fallback current vs synthetic miss — informational tier; uses mocks — not `--safe`). **Security → Specialized** |
 | `LinkCheck` | Check all links on the page for broken URLs |
 | `MonkeyTest` | Random actions with gremlins.js and Monkey Trowser |
-| `3 OAuthOidcFromNetwork` | OAuth/OIDC from the network log: session posture, provider audit, front-channel flow (state, PKCE, fragment and Referer leaks). Set `issuer` when a BFF/proxy login hides it; set `runActiveProbes` for redirect_uri and code-replay probes (lab only) |
+| `3 OAuthOidcFromNetwork` | OAuth/OIDC from the network log: session posture, provider audit, front-channel flow (state, PKCE, fragment and Referer leaks). Set `issuer` when a BFF/proxy login hides it; set `runActiveProbes` for redirect_uri and code-replay probes (lab only). **Security → Specialized** |
 | `PerformanceCheck` | Web Vitals performance check on the current page |
 | `ResponsiveAccessibility` | WCAG AA check across all viewport presets |
 | `TabOrderCheck` | Real Tab + Shift+Tab walk; skipped focusables, traps, reading order, Shift+Tab consistency |
@@ -111,21 +111,21 @@ The **Quicktests ▾** dropdown in the Script Console toolbar provides ready-mad
 | `RequestFuzzer` | 500 hunt from the network log: structural JSON faults, naughty strings, Content-Type matrix; injection when `fuzzLevel` is `aggressive` |
 | `2 SecretsHarvest` | Unified secret/credential scan: JS bundles, inline/SSR state, cookies, storage, network responses, page text, source maps; coverage WARN lines, new-since-last-run |
 | `1 SecurityScan` | Broad passive security: tech stack, JS CVEs, headers, CORS, XSS, mixed content, cookies, source maps, web storage, HTTP methods, path discovery |
-| `3 SamlFromNetwork` | Decode latest SAML from the network log and flag security issues (SSO flow first) |
-| `3 GraphqlAnalysis` | GraphQL security probes; auto-detect endpoint from network log |
+| `3 SamlFromNetwork` | Decode latest SAML from the network log and flag security issues (SSO flow first). **Security → Specialized** |
+| `3 GraphqlAnalysis` | GraphQL security probes; auto-detect endpoint from network log. **Security → Specialized** |
 | `ThirdPartyAudit` | Third-party resource inventory (domains, sizes, SRI coverage) — **Compliance** quicktests folder; same as `POST /api/third-party` |
 | `4 TotalLogoutTest` | Semi-manual logout completeness: capture cookies/storage, pause 15s for logout, replay auth, check original URL |
 | `TotalRefresh` | Refresh the page 100 times and check for errors |
 | `TrowserSmokePass` | A simple smoke pass of Trowser itself |
-| `4 BolaAcrossSessions` | Cross-session authorization comparison (launch and log in peer sessions first) |
+| `4 BolaAcrossSessions` | Cross-session authorization comparison (launch and log in peer sessions first). **Security → Specialized** |
 | `ClickFrenzy` | Rapid repeated real clicks on one element (right-click an element → **Run Script**) |
-| `3 CostlyOperations` | Single-request cost risks from captured traffic (passive; re-run with `safetyMode` active to confirm). Also under **Performance** |
+| `CostlyOperations` | Single-request cost risks from captured traffic (passive; re-run with `safetyMode` active to confirm). **Performance** quicktests |
 | `GetAllPageStrings` | Every text node on the page, one line per segment, for proof-reading |
-| `3 NucleiScan` | Curated nuclei HTTP templates (embedded subset and/or your own) against one or more targets |
+| `3 NucleiScan` | Curated nuclei HTTP templates (embedded subset and/or your own) against one or more targets. **Security → Specialized** |
 | `RequiredForbiddenStrings` | Check that strings must or must not appear on a page |
 | `ResourceLeakProbe` | Before/after resource comparison (GC-forced) around manual or scripted actions |
 | `ScreenReaderTexts` | Screen reader strings: alt, aria-*, title, SVG title/desc (including shadow DOM) |
-| `3 Swaggering` | Session-authenticated OpenAPI pass using your WebView login (staging / authorized targets only) |
+| `3 Swaggering` | Session-authenticated OpenAPI pass using your WebView login (staging / authorized targets only). **Security → Specialized** |
 | **Experimental** | `AttackForm`, `CopyPasteVsType`, `ErrorMessageMarathon`, `ReloadStatePersistence`, `RequiredFieldProbe` — adaptive form probes |
 | `SurpriseMe` | Runs a random non-destructive quicktest from the catalog (category-balanced; excludes destructive/slow tests). Pair with **Watch mode** for a new check on each navigation. |
 
@@ -873,7 +873,7 @@ Cross-identity testing uses additional Trowser instances (peers) on localhost. I
 | `GetPeerCanarySightings` | `(string? peer = null)` | `List<PeerCanarySighting>` | Places where a peer canary reached this session: `Peer`, `Canary`, `Source` (`http`, `sse`, `websocket`), `Method`, `Url`, `UrlTemplate`, `Status`, `Snippet`, `Occurrences`. `PeerCanaryWatch` has the full API (`Remove`, `ClearSightings`, `Enabled`). |
 
 ```csharp
-// Quicktest: Resources/Quicktests/Security/BolaAcrossSessions.csx
+// Quicktest: Resources/Quicktests/Security/Specialized/4 BolaAcrossSessions.csx
 
 RegisterPeer("peer1", "http://localhost:6924", "trowser_...");
 var results = await AuthzDiff(
@@ -1595,7 +1595,7 @@ Shared runtime sensor (sinks, source reads, message listeners) plus detectors th
 
 Enable Shadow audit name **`runtime`** for ambient sink/listener findings while browsing. `TraceInputOptions.Source` also accepts `WindowName`, `Storage`, `PostMessage`, `Referrer`.
 
-**`ClientSurfaceResult.Risks`** is a triage checklist (`dismiss` / `not-observed` / `lead` / `pursue` / `manual`) for browser-side classes (DOM XSS, postMessage, XS-Leaks, client prototype pollution, DOM clobbering, DOM open redirect, client-side CSRF, client-side authorization, HTML injection, CSTI, web storage, frontend business logic, reverse tabnabbing, XSSI, service workers, clickjacking, CORS, CSS injection, dangling markup, Trusted Types, WebSocket). `PrintClientSurfaceReport` prints that checklist. It does not run the follow-up scanners. **`RunServiceWorkerAuditAsync`** (REST `POST /api/security/service-worker-audit`) is the structured follow-up when the service-workers row is **pursue** because this document registered a worker. A worker already controlling the origin is **lead** and names the controlling script URL. **`PrintXssiScanReport`** / MCP **`browser_security_xssi_scan`** (REST `POST /api/security/xssi-scan`) is the follow-up when the **XSSI** row is **lead**. When **postMessage** is **pursue** or **lead**, use **`PrintPostMessageAuditReport(new PostMessageAuditOptions { SafetyMode = "safe" })`** for screening, then **`SafetyMode = "active"`** and **`Depth = "deep"`** for mocked attacker-origin proof (MCP **`browser_postmessage_audit`**). **`RunXsLeaksAsync`** / **`PrintXsLeaksReport`** mirror REST **`POST /api/security/xs-leaks`** (uses mocks — not `--safe`). `NextActions` lists pursue, lead, and manual follow-ups only. Quicktests: **`2 ClientSurface`**, **`2 XssiScan`**, **`3 XsLeaks`**, **`2 DomFlows`**.
+**`ClientSurfaceResult.Risks`** is a triage checklist (`dismiss` / `not-observed` / `lead` / `pursue` / `manual`) for browser-side classes (DOM XSS, postMessage, XS-Leaks, client prototype pollution, DOM clobbering, DOM open redirect, client-side CSRF, client-side authorization, HTML injection, CSTI, web storage, frontend business logic, reverse tabnabbing, XSSI, service workers, clickjacking, CORS, CSS injection, dangling markup, Trusted Types, WebSocket). `PrintClientSurfaceReport` prints that checklist. It does not run the follow-up scanners. **`RunServiceWorkerAuditAsync`** (REST `POST /api/security/service-worker-audit`) is the structured follow-up when the service-workers row is **pursue** because this document registered a worker. A worker already controlling the origin is **lead** and names the controlling script URL. **`PrintXssiScanReport`** / MCP **`browser_security_xssi_scan`** (REST `POST /api/security/xssi-scan`) is the follow-up when the **XSSI** row is **lead**. When **postMessage** is **pursue** or **lead**, use **`PrintPostMessageAuditReport(new PostMessageAuditOptions { SafetyMode = "safe" })`** for screening, then **`SafetyMode = "active"`** and **`Depth = "deep"`** for mocked attacker-origin proof (MCP **`browser_postmessage_audit`**). **`RunXsLeaksAsync`** / **`PrintXsLeaksReport`** mirror REST **`POST /api/security/xs-leaks`** (uses mocks — not `--safe`). `NextActions` lists pursue, lead, and manual follow-ups only. Quicktests: **`3 DomFlows`** (Security), and under Security → Specialized **`2 ClientSurface`**, **`3 XssiScan`**, and **`3 XsLeaks`**.
 
 ---
 

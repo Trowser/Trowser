@@ -62,16 +62,32 @@ public partial class AutomationContext
 
     #region Cookie Management
 
+    /// <summary>
+    /// Cookies in the jar for the current page's host, on any path (HttpOnly and Secure included).
+    /// Path-scoped cookies (e.g. Keycloak's <c>Path=/realms/x/</c>) are listed even when the current
+    /// page path would not send them. For the exact Cookie header a URL would get, use
+    /// <see cref="GetCookieHeaderForUrl"/>.
+    /// </summary>
     public async Task<List<Dictionary<string, object>>> GetCookies()
+    {
+        var host = TryGetHost(await GetCurrentUrl());
+        if (string.IsNullOrEmpty(host))
+            return new List<Dictionary<string, object>>();
+        return FilterCookiesForHost(await GetAllCookies(), host);
+    }
+
+    /// <summary>Every cookie in the profile's jar, across all hosts and paths.</summary>
+    public async Task<List<Dictionary<string, object>>> GetAllCookies()
     {
         var webView = ActiveTab.WebView;
         try
         {
-            var url = await GetCurrentUrl();
-            var cookieList = await await webView.Dispatcher.InvokeAsync(async () =>
-                await webView.CoreWebView2.CookieManager.GetCookiesAsync(url));
-
-            return cookieList.Select(FormatCookie).ToList();
+            // Format on the UI thread: WebView2 cookie COM objects must not be touched cross-thread.
+            return await await webView.Dispatcher.InvokeAsync(async () =>
+            {
+                var cookieList = await webView.CoreWebView2.CookieManager.GetCookiesAsync(null);
+                return cookieList.Select(FormatCookie).ToList();
+            });
         }
         catch (Exception ex) when (
             ex is InvalidCastException ||
@@ -83,9 +99,31 @@ public partial class AutomationContext
         }
     }
 
+    /// <summary>
+    /// RFC 6265 domain-match: a cookie whose domain is <paramref name="cookieDomain"/> is sent to
+    /// <paramref name="host"/> (ignoring path, scheme, and Secure).
+    /// </summary>
+    public static bool CookieDomainMatchesHost(string? cookieDomain, string? host)
+    {
+        if (string.IsNullOrWhiteSpace(cookieDomain) || string.IsNullOrWhiteSpace(host))
+            return false;
+        var d = cookieDomain.Trim().TrimStart('.');
+        var h = host.Trim().TrimEnd('.');
+        return h.Equals(d, StringComparison.OrdinalIgnoreCase)
+               || h.EndsWith("." + d, StringComparison.OrdinalIgnoreCase);
+    }
+
+    public static List<Dictionary<string, object>> FilterCookiesForHost(
+        IEnumerable<Dictionary<string, object>> cookies, string host) =>
+        cookies.Where(c => CookieDomainMatchesHost(
+            c.TryGetValue("domain", out var d) ? d?.ToString() : null, host)).ToList();
+
+    private static string? TryGetHost(string? url) =>
+        Uri.TryCreate(url, UriKind.Absolute, out var u) && !string.IsNullOrEmpty(u.Host) ? u.Host : null;
+
     private async Task<List<Dictionary<string, object>>> GetCookiesViaJavaScript()
     {
-        // First, try CDP Network.getCookies which includes HttpOnly cookies
+        // First, try CDP Network.getAllCookies which includes HttpOnly cookies
         try
         {
             return await GetCookiesViaCdp();
@@ -99,6 +137,8 @@ public partial class AutomationContext
         if (string.IsNullOrWhiteSpace(raw))
             return new List<Dictionary<string, object>>();
 
+        // document.cookie has no domain info; attribute the cookies to the current host.
+        var host = TryGetHost(await GetCurrentUrl()) ?? "";
         return raw.Split(';', StringSplitOptions.RemoveEmptyEntries)
             .Select(pair =>
             {
@@ -107,7 +147,7 @@ public partial class AutomationContext
                 var value = eq >= 0 ? pair[(eq + 1)..].Trim() : "";
                 return new Dictionary<string, object>
                 {
-                    ["name"] = name, ["value"] = value, ["domain"] = "", ["path"] = "/",
+                    ["name"] = name, ["value"] = value, ["domain"] = host, ["path"] = "/",
                     ["secure"] = false, ["httpOnly"] = false, ["sameSite"] = "lax", ["session"] = true
                 };
             })
@@ -118,12 +158,8 @@ public partial class AutomationContext
     private async Task<List<Dictionary<string, object>>> GetCookiesViaCdp()
     {
         var webView = ActiveTab.WebView;
-        var url = await GetCurrentUrl();
-        var urls = new[] { url };
-        var json = System.Text.Json.JsonSerializer.Serialize(new { urls });
-
         var resultJson = await await webView.Dispatcher.InvokeAsync(async () =>
-            await webView.CoreWebView2.CallDevToolsProtocolMethodAsync("Network.getCookies", json));
+            await webView.CoreWebView2.CallDevToolsProtocolMethodAsync("Network.getAllCookies", "{}"));
 
         using var doc = System.Text.Json.JsonDocument.Parse(resultJson);
         var cookies = new List<Dictionary<string, object>>();

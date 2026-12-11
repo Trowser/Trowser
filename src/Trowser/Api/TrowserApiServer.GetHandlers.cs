@@ -186,7 +186,7 @@ public partial class TrowserApiServer
                 new { method = "POST", path = "/api/batch", description = "Execute multiple actions: { \"actions\": [{\"action\":\"click\",\"ref\":5},{\"action\":\"text\",\"ref\":3}] }" },
                 new { method = "POST", path = "/api/test-scenario", description = "Run a sequence of API calls in-process (one round-trip): { \"steps\": [{ \"method\", \"path\", \"query?\", \"body?\", \"capture?\": { \"varName\": \"data.path\" }, \"assert?\": { \"data.text\": \"expected\" } | [{ \"path\": \"data.x\", \"equals\"|\"expected\": \"...\", \"contains?\": bool }] }], \"file?\", \"stopOnError?\", \"maxSteps?\" }. Same JSON can be saved as a .trw file." },
                 new { method = "POST", path = "/api/key", description = "Send keyboard key: { \"key\": \"Tab\" } or { \"key\": \"Enter\", \"ref\": 5, \"modifiers\": [\"Shift\"] }" },
-                new { method = "GET", path = "/api/cookies", description = "Get all cookies for current URL. Query params: ?name=sessionId" },
+                new { method = "GET", path = "/api/cookies", description = "Get cookies for the current host (all paths, HttpOnly included). Query params: ?name=sessionId, ?domain=host, ?all=true" },
                 new { method = "POST", path = "/api/cookies/set", description = "Set cookie: { \"name\": \"x\", \"value\": \"v\", \"domain\": \".example.com\", \"secure\": true, \"sameSite\": \"Lax\" }" },
                 new { method = "POST", path = "/api/cookies/delete", description = "Delete cookie: { \"name\": \"x\", \"domain\": \".example.com\", \"path\": \"/\" }" },
                 new { method = "POST", path = "/api/cookies/clear", description = "Delete all cookies" },

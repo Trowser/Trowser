@@ -3,7 +3,7 @@
 Quick-scan table of contents for all Trowser REST endpoints and MCP tools.
 No arguments — just method, path, and one-line purpose.
 
-> **Auto-generated** from `TrowserApiServer*.cs` and `McpHandler.ToolDefinitions.cs` on 2026-12-10.
+> **Auto-generated** from `TrowserApiServer*.cs` and `McpHandler.ToolDefinitions.cs` on 2026-12-11.
 > Do not edit by hand — run `scripts/generate-api-index.ps1` after API changes.
 > Full details: [trowser-api-reference.md](trowser-api-reference.md) · Doc map: [DOCUMENTATION.md](../DOCUMENTATION.md)
 
@@ -164,7 +164,7 @@ No arguments — just method, path, and one-line purpose.
 
 | Method | Endpoint | Purpose |
 |--------|----------|---------|
-| GET | `/api/cookies` | Get all cookies for current URL. Query params: ?name=sessionId |
+| GET | `/api/cookies` | Get cookies for the current host (all paths, HttpOnly included). Query params: ?name=sessionId, ?domain=host, ?all=true |
 | POST | `/api/cookies/clear` | Delete all cookies |
 | POST | `/api/cookies/delete` | Delete cookie: { "name": "x", "domain": ".example.com", "path": "/" } |
 | POST | `/api/cookies/set` | Set cookie: { "name": "x", "value": "v", "domain": ".example.com", "secure": true, "sameSite": "Lax" } |

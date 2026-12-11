@@ -1040,7 +1040,11 @@ Clear last dialog record.
 ## Cookies
 
 ### GET /api/cookies
-All cookies for current page. `?name=<name>` for a specific cookie.
+Cookies in the browser jar for the current page's host, on **any path** (HttpOnly and Secure included). Path-scoped cookies such as Keycloak's `Path=/realms/<realm>/` are listed even when the current page would not send them; for the exact `Cookie` header a given URL gets, look at that request in `GET /api/network`.
+
+Query: `?name=<name>` for one cookie; `?domain=<host or URL>` to list another host's cookies (domain-matched, so parent-domain cookies are included); `?all=true` for the whole jar.
+
+Returns `{ count, currentDomain, scope: "host"|"all", host, warning, otherDomains, cookies[] }`. When nothing matches, `warning` says whether the jar is empty altogether (no cookie-based session) or only empty for this host, and `otherDomains` lists the hosts that do have cookies (common when the session lives on an IdP host).
 
 ### POST /api/cookies/set
 Set a cookie. **Required:** `name`. **Optional:** `value`, `domain`, `path`, `secure`, `httpOnly`, `sameSite`. Blocked in safe mode.

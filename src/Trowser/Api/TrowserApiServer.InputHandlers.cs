@@ -106,11 +106,25 @@ public partial class TrowserApiServer
 
     private async Task HandleGetCookies(HttpListenerRequest request, HttpListenerResponse response)
     {
-        var cookies = await _context.GetCookies();
-        var nameFilter = ApiQuery(request)["name"];
+        var query = ApiQuery(request);
+        var nameFilter = query["name"];
+        var domainParam = query["domain"]?.Trim();
+        var all = string.Equals(query["all"], "true", StringComparison.OrdinalIgnoreCase) || query["all"] == "1";
+
         var currentUrl = await _context.GetCurrentUrl();
         string? currentDomain = null;
         try { currentDomain = new Uri(currentUrl).Host; } catch { }
+
+        string? host = currentDomain;
+        if (!string.IsNullOrEmpty(domainParam))
+            host = Uri.TryCreate(domainParam, UriKind.Absolute, out var du) && !string.IsNullOrEmpty(du.Host)
+                ? du.Host
+                : domainParam.TrimStart('.');
+
+        var jar = await _context.GetAllCookies();
+        var cookies = all
+            ? jar
+            : string.IsNullOrEmpty(host) ? new List<Dictionary<string, object>>() : AutomationContext.FilterCookiesForHost(jar, host);
 
         if (!string.IsNullOrEmpty(nameFilter))
         {
@@ -119,18 +133,43 @@ public partial class TrowserApiServer
             return;
         }
 
+        // Cookies on other hosts help when the session lives on a different host than the page (e.g. an IdP).
+        var otherDomains = all ? null : jar
+            .Except(cookies)
+            .GroupBy(c => (c.TryGetValue("domain", out var d) ? d?.ToString() : null)?.TrimStart('.') ?? "")
+            .Where(g => g.Key.Length > 0)
+            .OrderByDescending(g => g.Count())
+            .Take(20)
+            .Select(g => new { domain = g.Key, count = g.Count() })
+            .ToList();
+
         var allEmpty = cookies.Count > 0 && cookies.All(c =>
             c.TryGetValue("value", out var v) && (v == null || v.ToString() == ""));
 
         string? domainWarning = null;
         if (cookies.Count == 0 || allEmpty)
         {
-            domainWarning = string.IsNullOrEmpty(currentDomain)
-                ? "No cookies available for the current page."
-                : $"No cookies in the jar for {currentDomain}. Log in or browse authenticated flows on this host, then retry.";
+            var subject = all ? "the browser cookie jar" : string.IsNullOrEmpty(host) ? "the current page" : host;
+            var what = cookies.Count == 0 ? "No cookies" : "Only empty-valued cookies";
+            domainWarning = $"{what} {(all ? "in" : "for")} {subject} (all paths, HttpOnly and Secure included).";
+            if (otherDomains is { Count: > 0 })
+                domainWarning += $" The jar has cookies for other hosts: {string.Join(", ", otherDomains.Select(o => o.domain))}. " +
+                                 "Use ?domain=<host> or ?all=true to list them.";
+            else if (jar.Count == 0)
+                domainWarning += " The whole jar is empty: no cookie-based session exists in this browser. " +
+                                 "If the app is authenticated, its credentials are elsewhere (Authorization header, storage tokens; see GET /api/session/identity).";
         }
 
-        await WriteSuccess(response, new { count = cookies.Count, currentDomain, warning = domainWarning, cookies });
+        await WriteSuccess(response, new
+        {
+            count = cookies.Count,
+            currentDomain,
+            scope = all ? "all" : "host",
+            host = all ? null : host,
+            warning = domainWarning,
+            otherDomains = otherDomains is { Count: > 0 } ? otherDomains : null,
+            cookies
+        });
     }
 
     private async Task HandlePostCookieSet(HttpListenerRequest request, HttpListenerResponse response)

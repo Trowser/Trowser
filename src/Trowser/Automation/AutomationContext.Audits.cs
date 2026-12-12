@@ -565,38 +565,64 @@ public partial class AutomationContext
     #region Link Checking
 
     public async Task<LinkChecking.LinkCheckResult> CheckLinks(string scope = "anchors", bool external = true,
-        int timeoutMs = 5000, int concurrency = 10, int delayMs = 100)
+        int timeoutMs = 5000, int concurrency = 10, int delayMs = 100, int perHostConcurrency = 2)
     {
         var checker = new LinkChecking.LinkChecker(this);
-        return await checker.RunAsync(scope, external, timeoutMs, concurrency, delayMs);
+        using var linked = LinkCheckerCancellation();
+        return await checker.RunAsync(new LinkChecking.LinkCheckParameters
+        {
+            Scope = scope,
+            External = external,
+            TimeoutMs = timeoutMs,
+            Concurrency = concurrency,
+            DelayMs = delayMs,
+            PerHostConcurrency = perHostConcurrency
+        }, linked.Token);
     }
 
+    public Task<LinkChecking.LinkCheckResult> PrintLinkCheckReport(LinkChecking.LinkCheckResult result,
+        bool includeDetails = true) =>
+        Task.FromResult(PrintLinkCheckReportCore(result, includeDetails));
+
     public async Task<LinkChecking.LinkCheckResult> PrintLinkCheckReport(string scope = "anchors",
-        bool external = true, int timeoutMs = 5000, int concurrency = 10, int delayMs = 100, bool includeDetails = true)
+        bool external = true, int timeoutMs = 5000, int concurrency = 10, int delayMs = 100,
+        int perHostConcurrency = 2, bool includeDetails = true)
     {
-        var checker = new LinkChecking.LinkChecker(this);
-        var result = await checker.RunAsync(scope, external, timeoutMs, concurrency, delayMs);
+        var result = await CheckLinks(scope, external, timeoutMs, concurrency, delayMs, perHostConcurrency);
+        return PrintLinkCheckReportCore(result, includeDetails);
+    }
+
+    private LinkChecking.LinkCheckResult PrintLinkCheckReportCore(LinkChecking.LinkCheckResult result,
+        bool includeDetails)
+    {
         var report = result.Format(includeDetails);
 
         var lines = report.Split(Environment.NewLine);
         foreach (var line in lines)
         {
-            if (line.Contains("BROKEN") || line.Contains("[BROKEN]") || line.Contains("[TIMEOUT]") || line.Contains("[ERROR]"))
+            if (line.Contains("BROKEN") || line.Contains("[BROKEN]") || line.Contains("[TIMEOUT]")
+                || line.Contains("[ERROR]") || line.Contains("MISSING FRAGMENT") || line.Contains("FAILURES:"))
                 _logColored(line, "#F44747");
+            else if (line.Contains("[WARNING]") || line.Contains("WARNINGS:"))
+                _logColored(line, "#CCA700");
             else if (line.Contains("[REDIRECT]"))
                 _logColored(line, "#CCA700");
+            else if (line.Contains("[INCONCLUSIVE]") || line.Contains("INCONCLUSIVE:"))
+                _logColored(line, "#569CD6");
+            else if (line.Contains("[RATE LIMITED]") || line.Contains("RATE LIMITED:"))
+                _logColored(line, "#569CD6");
             else if (line.Contains("[SKIPPED]"))
                 _logColored(line, "#569CD6");
             else if (line.StartsWith("===") || line.StartsWith("ASSESSMENT"))
             {
-                if (line.Contains("broken") && !line.Contains("No broken"))
+                if (line.Contains("failing") || (line.Contains("Failures:") && !line.Contains("Failures: 0")))
                     _logColored(line, "#F44747");
                 else
                     _logColored(line, "#4EC9B0");
             }
             else if (line.StartsWith("---"))
                 _logColored(line, "#569CD6");
-            else if (line.Contains("All links are valid") || line.Contains("No broken"))
+            else if (line.Contains("All checked links are valid") || line.Contains("No failing"))
                 _logColored(line, "#4EC9B0");
             else
                 _logColored(line, "#CCCCCC");
@@ -605,26 +631,33 @@ public partial class AutomationContext
         return result;
     }
 
-    public async Task AssertLinksValid(string scope = "anchors", bool external = true,
-        int timeoutMs = 5000, int concurrency = 10, int delayMs = 100, string? message = null)
+    public Task AssertLinksValid(LinkChecking.LinkCheckResult result, string? message = null)
     {
-        var checker = new LinkChecking.LinkChecker(this);
-        var result = await checker.RunAsync(scope, external, timeoutMs, concurrency, delayMs);
         var desc = message ?? "All links should be valid";
 
-        if (result.BrokenCount == 0)
+        if (result.IsClean)
         {
-            Assert.Pass($"{desc} ({result.CheckedCount} links checked)");
+            Assert.Pass($"{desc} ({result.CheckedCount} HTTP-checked)");
         }
         else
         {
-            Assert.Fail($"{desc}: {result.BrokenCount} broken link(s) found");
+            Assert.Fail($"{desc}: {result.FailureCount} failing link(s) found");
             foreach (var link in result.Broken)
             {
                 var status = link.StatusCode.HasValue ? $"{link.StatusCode}" : link.Status.ToString();
                 _logColored($"    [{status}] {link.Url}", "#F44747");
             }
         }
+
+        return Task.CompletedTask;
+    }
+
+    public async Task AssertLinksValid(string scope = "anchors", bool external = true,
+        int timeoutMs = 5000, int concurrency = 10, int delayMs = 100, int perHostConcurrency = 2,
+        string? message = null)
+    {
+        var result = await CheckLinks(scope, external, timeoutMs, concurrency, delayMs, perHostConcurrency);
+        await AssertLinksValid(result, message);
     }
 
     #endregion

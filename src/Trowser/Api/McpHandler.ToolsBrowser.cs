@@ -1243,13 +1243,12 @@ private async Task<object> ToolSeo()
 
 private async Task<object> ToolCheckLinks(JsonElement args)
     {
-        var scope = GetString(args, "scope") ?? "anchors";
-        var external = GetBool(args, "external", true);
-        var timeoutMs = GetInt(args, "timeoutMs", 5000);
-        var concurrency = GetInt(args, "concurrency", 10);
-        var delayMs = GetInt(args, "delayMs", 100);
+        var body = JsonBody.FromToolArguments(args);
+        if (!LinkChecking.LinkCheckParameters.TryParse(body, out var parameters, out var error))
+            return ErrorContent(error!);
+
         var checker = new LinkChecking.LinkChecker(_context);
-        var result = await checker.RunAsync(scope, external, timeoutMs, concurrency, delayMs);
+        var result = await checker.RunAsync(parameters, _context.OperationCancellation);
         return TextContent(result.Format(includeDetails: true));
     }
 

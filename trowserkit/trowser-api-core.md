@@ -316,7 +316,7 @@ All run on the current page and need no body unless noted.
 | `POST /api/performance` | Web Vitals (LCP, CLS, INP, TTFB, FCP), navigation timing, resource breakdown |
 | `POST /api/validate-html` | HTML markup errors |
 | `POST /api/seo` | Title, meta description, robots, canonical, Open Graph, hreflang, JSON-LD, h1 count |
-| `POST /api/check-links` | Broken links and redirects. `scope` (`anchors`/`resources`/`all`), `external` (true), `concurrency` (10), `delayMs` (100) |
+| `POST /api/check-links` | Rendered-page links (shadow DOM, fragments). `scope`, `external`, `concurrency` (10), `perHostConcurrency` (2), `delayMs` (100) |
 | `POST /api/compatibility` | JavaScript features unsupported on older iOS/Android |
 | `POST /api/consistency` | Distinct fonts, sizes, colors, control heights; unoptimized images |
 | `POST /api/third-party` | External scripts, styles, iframes, fonts; domains, sizes, SRI coverage |

@@ -135,7 +135,7 @@ public partial class TrowserApiServer
                 new { method = "POST", path = "/api/audit-all", description = "Full page health: accessibility, performance, security (CVE + XSS + mixed content), security/headers, validate-html, SEO, compatibility, check-links, consistency. Optional body merges all per-endpoint options." },
                 new { method = "POST", path = "/api/quicktest", description = "Alias for POST /api/audit-all — combined audits in a single round-trip." },
                 new { method = "POST", path = "/api/surpriseme", description = "Run a random non-destructive quicktest from the embedded catalog. Returns quicktest name and assertion summary." },
-                new { method = "POST", path = "/api/check-links", description = "Check links for broken URLs: { \"scope\": \"anchors\", \"external\": true, \"timeoutMs\": 5000, \"concurrency\": 10 }" },
+                new { method = "POST", path = "/api/check-links", description = "Link checker (broken/dead links) on rendered page (shadow DOM, fragments): { \"scope\": \"anchors\", \"concurrency\": 10, \"perHostConcurrency\": 2, \"delayMs\": 100 }" },
                 new { method = "POST", path = "/api/security/xss", description = "DOM XSS audit: inline handlers, javascript: URLs, dangerous sinks, cross-domain scripts" },
                 new { method = "POST", path = "/api/security/mixed-content", description = "Mixed content audit: detect HTTP resources on HTTPS pages (scripts, images, stylesheets)" },
                 new { method = "POST", path = "/api/security/cookies", description = "Cookie security audit: Secure, HttpOnly, SameSite, domain scoping, lifetime" },

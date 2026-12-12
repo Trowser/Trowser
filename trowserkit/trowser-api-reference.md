@@ -1380,6 +1380,8 @@ Disable throttling (restore full speed).
 
 ## Auditing & Analysis
 
+**Link checker (broken / dead links):** [`POST /api/check-links`](#post-apicheck-links) — single-page check on the rendered DOM (anchors, resources, redirects, in-page `#` fragments). MCP: `browser_check_links`. Quicktest display name: `LinkCheck`.
+
 ### POST /api/audit-all · POST /api/quicktest
 **Full page health in one request** (alias: `/api/quicktest`). Runs: WCAG accessibility, Web Vitals performance, **security** (CVE library scan + DOM XSS + mixed content — see response shape below), HTTP security headers, **cookie security** (OWASP best practices), **storage security** (localStorage/sessionStorage), HTML validation, JS compatibility, link checking, GUI consistency, **smuggling risk** (passive header analysis), **supply chain** (Retire.js + SRI + manifest/CI/CD path probes when `safetyMode: "active"`), **secrets harvest** (passive by default), **security misconfiguration** (document CORS, discover sensitive-path count, HTTP methods on current URL; optional forced-error when `safetyMode: "active"`), and **broken access control** (attack-surface auth summary; active IDOR/rest-scaffold when `safetyMode: "active"`). Set `safetyMode: "active"` to include JS bundle + source-map fetching in the same pass. Each sub-audit is independent — if one fails, the rest still return results.
 
@@ -4384,15 +4386,84 @@ Adaptive **“attack this form”** probe: discovers editable fields wired to a 
 JavaScript backward compatibility analysis (iOS 16, Android 13). No params needed.
 
 ### POST /api/check-links
-Check all links on the page for broken URLs, redirects, and errors. Sends HEAD requests (falls back to GET on 405). Redirects are observations, not errors.
+**Link checker (broken / dead links).** Single-page link check on the rendered DOM (open shadow roots, `<area>` maps). Validates in-page `#` targets without HTTP (percent-decoded ids, GitHub-style `user-content-*`); checks other URLs with HEAD/GET, cookies on the page host only, redirect follow (5 hops, loops/`>5` hops are failures). `isClean` is false only for broken/timeout/DNS and missing in-page fragments—not warnings, 401/403, or 429. Invalid parameter types/ranges return **400**. `partial: true` when cancelled via `/api/abort` mid-check. Text `summary` always lists failing/warning/inconclusive/rate-limited URLs (not just counts).
 
 | Field | Default | Description |
 |-------|---------|-------------|
-| `scope` | `"anchors"` | `anchors` (`<a>` tags only), `resources` (images, scripts, stylesheets, iframes), `all` |
+| `scope` | `"anchors"` | `anchors` (`<a>` / `<area>`), `resources` (images, scripts, stylesheets, iframes), `all` |
 | `external` | `true` | Whether to check links to external domains |
 | `timeoutMs` | `5000` | Timeout per request in milliseconds |
-| `concurrency` | `10` | Number of parallel requests |
-| `delayMs` | `100` | Milliseconds between requests to avoid rate limiting. `0` = no delay |
+| `concurrency` | `10` | Max parallel requests across all hosts |
+| `perHostConcurrency` | `2` | Max parallel requests per host |
+| `delayMs` | `100` | Minimum spacing between requests to the same host. `0` = no delay |
+
+**Response** (inside the usual `success` / `data` envelope):
+
+| Field | Type | Description |
+|-------|------|-------------|
+| `isClean` | boolean | `true` only when the run **completed** (`partial: false`) and there are no failing links (see **status** below). Always `false` when `partial: true` — do not treat a partial run as passing. |
+| `partial` | boolean | `true` when the check was cancelled (for example `POST /api/abort`) before every in-scope link was processed. When `true`, `isClean` is always `false`. |
+| `totalLinks` | number | Links in scope after filters (not raw DOM count). |
+| `checkedCount` | number | Links that received an HTTP probe (not warnings, skipped schemes, or in-page-only fragments). |
+| `brokenCount` | number | Alias of `failureCount`. |
+| `failureCount` | number | Links that fail the check: `broken`, `timeout`, `error`, `fragmentmissing`. |
+| `warningCount` | number | Informational issues (`warning`), including `javascript:`, `ftp:`, hash routes, etc. |
+| `redirectCount` | number | Final `redirect` after following redirects (unusual; loops/`>5` hops are `broken`). |
+| `inconclusiveCount` | number | `inconclusive` (often 401/403 or HEAD-only endpoints). |
+| `rateLimitedCount` | number | `ratelimited` (HTTP 429 after policy retry). |
+| `skippedCount` | number | `skipped` (`mailto:`, `tel:`, `data:`, `blob:`, text fragments). |
+| `summary` | string | Human-readable report; always lists failing/warning/inconclusive/rate-limited URLs (not counts only). |
+| `links` | array | One object per in-scope link (see below). |
+
+**`links[]` entry:**
+
+| Field | Type | Description |
+|-------|------|-------------|
+| `url` | string | Resolved URL used for the check (hash stripped for cross-document probes). |
+| `originalUrl` | string | Raw `href` / `src` / `data` attribute. |
+| `source` | string | Where the URL came from (see **source** values). |
+| `status` | string | Outcome (see **status** values). |
+| `statusCode` | number \| null | Final HTTP status when applicable. |
+| `redirectUrl` | string \| null | Final URL after redirect follow (including when that response is **broken**, e.g. 404 on the target). Omitted when the first request got the final status with no redirect. |
+| `linkText` | string \| null | Anchor text (anchors only). |
+| `error` | string \| null | Detail (failure reason, warning note, inconclusive explanation). |
+
+**`status` values** (lowercase in JSON):
+
+| Value | Counts toward `failureCount` | Meaning |
+|-------|------------------------------|---------|
+| `ok` | no | Valid (HTTP 2xx after redirects, or in-page fragment target found). |
+| `broken` | yes | HTTP 404/410/other 4xx (except 401/403), 5xx, redirect loop, or redirect chain too long. |
+| `timeout` | yes | Request timed out. |
+| `error` | yes | Connection/DNS failure, or other transport error. |
+| `fragmentmissing` | yes | In-page `#fragment` target not found in the light DOM and not a known client-navigation pattern (e.g. GitHub `*-ov-file` tabs are `warning` instead). |
+| `warning` | no | Reported only (`javascript:`, bare `#`, hash routes, `http://` on `https://`, long URLs, **`ftp:`**, etc.). |
+| `redirect` | no | Final response still 3xx after redirect follow (rare). |
+| `inconclusive` | no | 401/403 or HEAD not allowed without safe GET (for example tracking URLs). |
+| `ratelimited` | no | HTTP 429 after retry policy. |
+| `skipped` | no | `mailto:`, `tel:`, `data:`, `blob:`, text fragments (`#:~:text=`). |
+
+**`source` values:**
+
+| Value | Element |
+|-------|---------|
+| `anchor` | `<a>`, `<area>` (includes open shadow roots) |
+| `image` | `<img src>` |
+| `image-srcset` | `<img srcset>` candidate |
+| `script` | `<script src>` |
+| `stylesheet` | `<link rel="stylesheet" href>` |
+| `iframe` | `<iframe src>` |
+| `video` | `<video src>` |
+| `audio` | `<audio src>` |
+| `media-source` | `<video source>` / `<audio source>` |
+| `embed` | `<embed src>` |
+| `object` | `<object data>` |
+| `input-image` | `<input type="image" src>` |
+| `frame` | `<frame src>` |
+| `icon` | `<link rel*="icon" href>` |
+| `body-background` | `<body background>` |
+
+**MCP:** `browser_check_links` (text body is `summary` with full details).
 
 ### POST /api/security/xss
 **Method: POST** (body `{}` or omitted — not GET). DOM XSS audit (passive). Scans page DOM for XSS-prone patterns: inline event handlers, `javascript:` URLs, dangerous sinks (`eval`, `document.write`, `innerHTML`), cross-domain scripts without SRI, `data:` URIs in iframes, external form actions, base tag hijacking. Also reports **`dom-xss-flow`** findings when URL/DOM sources (`location.hash`, `location.search`, `document.referrer`, etc.) appear near dangerous sinks in inline scripts — with `source`, `sink`, and `confidence` fields. No params needed. Inspired by OWASP ZAP passive scan rules.

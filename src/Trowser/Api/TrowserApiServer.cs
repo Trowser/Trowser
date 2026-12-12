@@ -4237,15 +4237,21 @@ public partial class TrowserApiServer : IDisposable
         foreach (var link in items.EnumerateArray())
         {
             var status = link.GetStringOrDefault("status");
-            if (status is "ok" or "redirect" or "skipped" or null) continue;
+            if (status is "ok" or "redirect" or "skipped" or "warning" or "inconclusive" or "ratelimited" or null)
+                continue;
             var url = link.GetStringOrDefault("url") ?? "unknown";
-            var statusCode = link.TryGetProperty("statusCode", out var sc) ? sc.GetInt32() : 0;
+            int? statusCode = null;
+            if (link.TryGetProperty("statusCode", out var sc) && sc.ValueKind == JsonValueKind.Number)
+                statusCode = sc.GetInt32();
+            var error = link.GetStringOrDefault("error");
             findings.Add(new
             {
                 module = "links",
-                severity = statusCode >= 500 ? "high" : "medium",
-                title = $"Broken link: {(url.Length > 80 ? url[..77] + "..." : url)} ({(statusCode > 0 ? statusCode.ToString() : "unreachable")})",
-                comment = "Broken links frustrate users, hurt SEO ranking, and signal poor site maintenance. They may also indicate removed resources or misconfigured routes."
+                severity = statusCode is >= 500 ? "high" : "medium",
+                title = $"Broken link: {(url.Length > 80 ? url[..77] + "..." : url)} ({(statusCode > 0 ? statusCode.ToString() : status ?? "unreachable")})",
+                comment = string.IsNullOrEmpty(error)
+                    ? "Broken links frustrate users, hurt SEO ranking, and signal poor site maintenance. They may also indicate removed resources or misconfigured routes."
+                    : error
             });
         }
     }
@@ -4781,22 +4787,24 @@ public partial class TrowserApiServer : IDisposable
 
     private async Task<object> BuildCheckLinksPayloadAsync(JsonBody body)
     {
-        var scope = body.GetString("scope") ?? "anchors";
-        var external = body.GetBool("external", true);
-        var timeoutMs = body.GetInt("timeoutMs", 5000);
-        var concurrency = body.GetInt("concurrency", 10);
-        var delayMs = body.GetInt("delayMs", 100);
+        if (!LinkChecking.LinkCheckParameters.TryParse(body, out var parameters, out var parseError))
+            throw new ArgumentException(parseError);
 
         var checker = new LinkChecking.LinkChecker(_context);
-        var result = await checker.RunAsync(scope, external, timeoutMs, concurrency, delayMs);
+        var result = await checker.RunAsync(parameters, _context.OperationCancellation);
 
         return new
         {
             isClean = result.IsClean,
+            partial = result.Partial,
             totalLinks = result.TotalLinks,
             checkedCount = result.CheckedCount,
             brokenCount = result.BrokenCount,
+            failureCount = result.FailureCount,
+            warningCount = result.WarningCount,
             redirectCount = result.RedirectCount,
+            inconclusiveCount = result.InconclusiveCount,
+            rateLimitedCount = result.RateLimitedCount,
             skippedCount = result.SkippedCount,
             links = result.Links.Select(l => new
             {
@@ -4994,7 +5002,14 @@ public partial class TrowserApiServer : IDisposable
     private async Task HandlePostCheckLinks(HttpListenerRequest request, HttpListenerResponse response)
     {
         var body = await ReadJsonBody(request);
-        await WriteSuccess(response, await BuildCheckLinksPayloadAsync(body));
+        try
+        {
+            await WriteSuccess(response, await BuildCheckLinksPayloadAsync(body));
+        }
+        catch (ArgumentException ex)
+        {
+            await WriteError(response, 400, ex.Message);
+        }
     }
 
     

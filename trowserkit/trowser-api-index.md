@@ -255,7 +255,7 @@ No arguments — just method, path, and one-line purpose.
 |--------|----------|---------|
 | POST | `/api/accessibility` | Run WCAG audit: { "level": "AA" } |
 | POST | `/api/audit-all` | Full page health: accessibility, performance, security (CVE + XSS + mixed content), security/headers, validate-html, SEO… |
-| POST | `/api/check-links` | Check links for broken URLs: { "scope": "anchors", "external": true, "timeoutMs": 5000, "concurrency": 10 } |
+| POST | `/api/check-links` | Link checker (broken/dead links) on rendered page (shadow DOM, fragments): { "scope": "anchors", "concurrency": 10, "per… |
 | POST | `/api/compatibility` | Analyze JavaScript for backward compatibility with older browsers (iOS 16, Android 13) |
 | POST | `/api/consistency` | GUI consistency audit: fonts, colors, sizing, spacing |
 | POST | `/api/layout` | Layout audit: cut-off or overlapping text, covered or unreachable controls, sideways scroll, scroll lock, blocked zoom,… |
@@ -628,7 +628,7 @@ No arguments — just method, path, and one-line purpose.
 | `browser_bookmark_import` | POST /api/bookmark-import | Import a bookmark zip made by browser_bookmark_export. Adds the journal entry and its files. The imported bookmark |
 | `browser_bookmark_restore` | POST /api/bookmark-restore | Go back to a bookmark: restore the cookies, localStorage, and sessionStorage saved when it was caught. By default |
 | `browser_bookmark_verify` | POST /api/bookmark-verify | Replay a bookmark's .trw workflow (defaults to safetyMode active when omitted; blocked in --safe). |
-| `browser_check_links` | POST /api/check-links | Check all links on the current page for broken URLs, redirects, and errors. |
+| `browser_check_links` | POST /api/check-links | Check links on the current page in the live DOM (open shadow roots, area maps). |
 | `browser_checkpoint` | POST /api/checkpoint | Mark a sync point in the session. A checkpoint bounds 'what has happened since we last synced' — it records the |
 | `browser_clear_all` | POST /api/clear-all | Reset all test session state in one call. Clears: console log, network log, cookies, |
 | `browser_clear_session` | POST /api/clear-session | Lighter reset — clears test artifacts (console, network, assertions, mocks, intercepts, |

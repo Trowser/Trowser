@@ -2003,21 +2003,27 @@ Assert.Equal(0, a11y.Count, "No accessibility issues in HTML");
 
 ## Link Checking
 
-Checks all links on the page for broken URLs, redirects, and errors. Sends HEAD requests (falls back to GET on 405) from the server side to avoid CORS restrictions. Redirects are observations, not errors.
+Single-page check on the **rendered** DOM (including open shadow roots): collects `<a>` / `<area>` hrefs and optional resources, validates **in-page `#fragment` targets** in the light DOM, and HTTP-checks other URLs (HEAD, GET fallback, follow up to 5 redirects). Sends **page cookies only to the page host**. Does not crawl.
+
+**Fails the assertion:** broken HTTP (404, 410, other 4xx except 401/403, 5xx), timeout/DNS errors, **missing in-page fragment targets** confirmed in static DOM (GitHub-style `*-ov-file` tab hashes are **warnings** when no matching `id` exists).
+
+**Reported only:** warnings (`javascript:`, bare `#`, hash routes `#/` / `#!/`, `http://` on `https://` pages, URLs over 2000 chars, fragments on other URLs, **`ftp:`**), redirects (final status after follow), **401/403 inconclusive**, **HTTP 429 rate-limited** (one retry honoring `Retry-After`, capped at 2s), skipped schemes (`mailto:`, `tel:`, `data:`, `blob:`, text fragments).
 
 | Method | Parameters | Returns |
 |--------|------------|---------|
-| `AssertLinksValid` | `string scope = "anchors", bool external = true, int timeoutMs = 5000, int concurrency = 10, int delayMs = 100, string? message = null` | `Task` |
-| `CheckLinks` | `string scope = "anchors", bool external = true, int timeoutMs = 5000, int concurrency = 10, int delayMs = 100` | `Task<LinkCheckResult>` |
-| `PrintLinkCheckReport` | `string scope = "anchors", bool external = true, int timeoutMs = 5000, int concurrency = 10, int delayMs = 100, bool includeDetails = true` | `Task<LinkCheckResult>` |
+| `AssertLinksValid` | `string scope = "anchors", bool external = true, int timeoutMs = 5000, int concurrency = 10, int delayMs = 100, int perHostConcurrency = 2, string? message = null` — or pass an existing `LinkCheckResult` | `Task` |
+| `CheckLinks` | same rate-limit params | `Task<LinkCheckResult>` |
+| `PrintLinkCheckReport` | same params, or `(LinkCheckResult result, bool includeDetails = true)` | `Task<LinkCheckResult>` |
 
-**LinkCheckResult:** `Url`, `TotalLinks`, `CheckedCount`, `BrokenCount`, `RedirectCount`, `SkippedCount`, `Links`, `Broken`, `IsClean`, `Format(includeDetails?)`
+**LinkCheckResult:** `Url`, `TotalLinks` (in scope), `CheckedCount`, `FailureCount`, `BrokenCount` (alias), `WarningCount`, `RedirectCount`, `InconclusiveCount`, `RateLimitedCount`, `SkippedCount`, `Links`, `Broken`, `Partial`, `IsClean` (always `false` when `Partial` is `true`), `Format(includeDetails?)`
 
 **CheckedLink:** `Url`, `OriginalUrl`, `Source`, `Status`, `StatusCode`, `RedirectUrl`, `Error`, `LinkText`
 
-**LinkStatus enum:** `LinkStatus.Ok` (2xx), `LinkStatus.Redirect` (3xx), `LinkStatus.Broken` (4xx/5xx), `LinkStatus.Timeout`, `LinkStatus.Error`, `LinkStatus.Skipped`
+**LinkStatus enum:** `Ok`, `Redirect`, `Broken`, `Timeout`, `Error`, `Skipped`, `Warning`, `Inconclusive`, `RateLimited`, `FragmentMissing`
 
-**Scope:** `"anchors"` = `<a>` tags only (default), `"resources"` = images, scripts, stylesheets, iframes, `"all"` = everything.
+**Scope:** `"anchors"` = `<a>` and `<area>` (default), `"resources"` = images, scripts, stylesheets, iframes, `"all"` = both.
+
+**Rate limits:** `concurrency` = cap across all hosts; `perHostConcurrency` (default 2) and `delayMs` spacing apply **per host**.
 
 ```csharp
 // Basic: check all anchor links
@@ -2029,8 +2035,8 @@ await AssertLinksValid(scope: "all");
 // Only internal links, with custom timeout
 await AssertLinksValid(external: false, timeoutMs: 10000);
 
-// Slow down to avoid 429 rate limiting on busy sites
-await AssertLinksValid(delayMs: 200);
+// Rate-limit knobs on busy sites
+await AssertLinksValid(concurrency: 4, perHostConcurrency: 2, delayMs: 200);
 
 var result = await CheckLinks();
 Log($"Checked {result.CheckedCount} links, {result.BrokenCount} broken");

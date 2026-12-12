@@ -2620,15 +2620,17 @@ public partial class McpHandler
             Schema()),
 
         Tool("browser_check_links",
-            "Check all links on the current page for broken URLs, redirects, and errors. " +
-            "Sends HEAD requests to each URL and reports status. " +
-            "Redirects are reported as observations, not errors.",
+            "Check links on the current page in the live DOM (open shadow roots, area maps). " +
+            "Validates in-page #fragment targets, follows redirects (up to 5 hops), sends page cookies only to the page host, " +
+            "and reports warnings (javascript:, bare #, hash routes, http on https) without failing. " +
+            "401/403 and 429 after retry are inconclusive / rate-limited, not broken.",
             Schema(
-                ("scope", SStr("What to check: 'anchors' (default, <a> tags only), 'resources' (images, scripts, stylesheets, iframes), 'all'")),
+                ("scope", SStr("What to check: 'anchors' (default, <a> and <area>), 'resources' (images, scripts, stylesheets, iframes), 'all'")),
                 ("external", SBool("Whether to check links to external domains (default: true)")),
                 ("timeoutMs", SInt("Timeout per request in milliseconds (default: 5000)")),
-                ("concurrency", SInt("Number of parallel requests (default: 10)")),
-                ("delayMs", SInt("Delay between requests in milliseconds to avoid rate limiting (default: 100, 0 = no delay)"))
+                ("concurrency", SInt("Max parallel requests across all hosts (default: 10)")),
+                ("perHostConcurrency", SInt("Max parallel requests per host (default: 2)")),
+                ("delayMs", SInt("Minimum spacing between requests to the same host in ms (default: 100, 0 = no delay)"))
             )),
 
         Tool("browser_security_xss",

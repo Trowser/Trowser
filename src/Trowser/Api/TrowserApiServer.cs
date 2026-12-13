@@ -256,6 +256,7 @@ public partial class TrowserApiServer : IDisposable
             "/api/laws/check" or
             "/api/laws/author" or
             "/api/laws/proposals" or
+            "/api/laws/report" or
             "/api/security/callbacks" or
             "/api/shadows" or
             "/api/ssl/certificates" or

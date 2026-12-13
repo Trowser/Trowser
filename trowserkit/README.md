@@ -103,7 +103,7 @@ Run test scripts from the command line without any GUI interaction. The browser 
 ### Syntax
 
 ```bash
-Trowser.exe --run <script.csx> [--url <url>] [--output <file>] [--visible] [--timeout <seconds>]
+Trowser.exe --run <script.csx> [--url <url>] [--output <file>] [--visible] [--timeout <seconds>] [--junit <file>]
 ```
 
 ### Options
@@ -115,13 +115,14 @@ Trowser.exe --run <script.csx> [--url <url>] [--output <file>] [--visible] [--ti
 | `--output <file>` | Write all output to this file (stdout is always used too). | none |
 | `--visible` | Show the browser window (hidden by default in CLI mode). | hidden |
 | `--timeout <seconds>` | Maximum script execution time. | 120 |
+| `--junit <file>` | After the run, write the session's Laws report as JUnit XML (one testsuite per Law, one testcase per page or endpoint it was checked on). | none |
 
 ### Exit Codes
 
 | Code | Meaning |
 |------|---------|
 | `0` | Success -- all assertions passed (or no assertions were made) |
-| `1` | Test failure -- one or more assertions failed |
+| `1` | Test failure -- one or more assertions failed, or `AssertLaws` found a broken Law (prints `[Laws] n violated: …`) |
 | `2` | Script error (compilation error, runtime error, file not found, or timeout) |
 
 For full scripting reference (Quicktests, recording, semantic locators, performance, security, mocking, etc.), see **[scripting-reference.md](scripting-reference.md)**.
@@ -148,6 +149,9 @@ Trowser.exe --run tests/smoke.csx --url https://example.com --visible
 
 # Save output to a file with a longer timeout
 Trowser.exe --run tests/full-suite.csx --url https://example.com --output report.txt --timeout 300
+
+# Record a flow once and let Laws be the assertions (script ends with: await AssertLaws(allLoaded: true);)
+Trowser.exe --run tests/checkout-flow.csx --url https://example.com --junit laws.xml
 ```
 
 ## Features

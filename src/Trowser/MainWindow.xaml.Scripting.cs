@@ -1318,8 +1318,11 @@ public partial class MainWindow
         if (_automationContext == null) return;
         var urlText = await _automationContext.GetCurrentUrl();
         Uri? pageUrl = Uri.TryCreate(urlText, UriKind.Absolute, out var u) ? u : null;
+        var dialog = new LawTemplateDialog(this, element, pageUrl, _lawService);
+        if (dialog.ShowDialog() != true)
+            return;
         SetScriptConsoleLawCatalogSource(null);
-        ScriptInput.Text = Trowser.Laws.LawCodeGenerator.FromElement(element, pageUrl, forScriptConsoleRun: true);
+        ScriptInput.Text = dialog.Code;
         IsScriptPanelVisible = true;
         StatusText.Text = "Law in Script Console — Run to try, then right-click editor → Save as Law.";
     }

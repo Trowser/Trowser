@@ -37,10 +37,12 @@ public class SessionLogDialog : Window
     private readonly SessionLogSettings _settings;
     private readonly Action _onStateChanged;
     private readonly Func<string?>? _getCurrentUrl;
+    private readonly Func<string?>? _getLawsHtml;
 
     public SessionLogDialog(Window owner, SessionLogger logger, SessionLogSettings settings,
-        Action onStateChanged, Func<string?>? getCurrentUrl = null)
+        Action onStateChanged, Func<string?>? getCurrentUrl = null, Func<string?>? getLawsHtml = null)
     {
+        _getLawsHtml = getLawsHtml;
         _logger = logger;
         _settings = settings;
         _onStateChanged = onStateChanged;
@@ -243,7 +245,7 @@ public class SessionLogDialog : Window
         try
         {
             _logger.Flush();
-            HtmlReportGenerator.Generate(mdPath, dialog.FileName);
+            HtmlReportGenerator.Generate(mdPath, dialog.FileName, _getLawsHtml?.Invoke());
         }
         catch (Exception ex)
         {

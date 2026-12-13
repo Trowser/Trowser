@@ -39,7 +39,7 @@ public static class LawCatalogScript
             var lawsRoot = Path.TrimEndingDirectorySeparator(
                 Path.GetFullPath(LawService.UserLawsFolder)) + Path.DirectorySeparatorChar;
             var full = Path.GetFullPath(filePath);
-            if (!full.StartsWith(lawsRoot, StringComparison.OrdinalIgnoreCase))
+            if (!full.StartsWith(lawsRoot, StringComparison.OrdinalIgnoreCase) || LawService.IsExploreRepro(full))
                 return false;
 
             sourceKey = ShadowConfig.NormalizeLawSourceKey(full) ?? full;

@@ -86,12 +86,21 @@ public partial class ShadowFindingsDialog : Window
         clearBtn.Width = 70;
         clearBtn.Height = 24;
         clearBtn.FontSize = 11;
+        clearBtn.ToolTip = "Remove all findings.";
         clearBtn.Click += (_, _) =>
         {
+            // On the Proposals tab this empties the proposal list (no accept/reject is recorded).
+            if (_laws != null && _proposalsTab != null && _mainTabs?.SelectedItem == _proposalsTab)
+            {
+                _laws.ClearProposals();
+                RefreshProposalsTab();
+                return;
+            }
             _shadow.ClearFindings();
             _selectedFinding = null;
             RefreshFindings();
         };
+        _clearAllButton = clearBtn;
         DockPanel.SetDock(clearBtn, Dock.Right);
         summaryRow.Children.Add(clearBtn);
 
@@ -581,7 +590,8 @@ public partial class ShadowFindingsDialog : Window
         }
         _detailDescription.Text = f.Description;
         _detailRecommendation.Text = string.IsNullOrEmpty(f.Recommendation) ? "" : $"Recommendation: {f.Recommendation}";
-        _detailMeta.Text = $"Audit: {f.Audit}  |  First seen: {f.FirstSeen:HH:mm:ss}  |  Last: {f.Timestamp:HH:mm:ss}  |  Occurrences: {f.Occurrences}";
+        _detailMeta.Text = $"Audit: {f.Audit}  |  First seen: {f.FirstSeen:HH:mm:ss}  |  Last: {f.Timestamp:HH:mm:ss}  |  Occurrences: {f.Occurrences}"
+                           + (f.Note != null ? $"  |  {f.Note}" : "");
         _askAiButton.IsEnabled = true;
         _askAiButton.ToolTip = "Send this finding to the AI Assistant";
     }
@@ -601,6 +611,8 @@ public partial class ShadowFindingsDialog : Window
         if (!string.IsNullOrEmpty(f.Recommendation))
             lines.Add($"Recommendation: {f.Recommendation}");
         lines.Add($"Audit: {f.Audit}  |  First seen: {f.FirstSeen:HH:mm:ss}  |  Last: {f.Timestamp:HH:mm:ss}  |  Occurrences: {f.Occurrences}");
+        if (f.Note != null)
+            lines.Add(f.Note);
         return string.Join(Environment.NewLine, lines);
     }
 

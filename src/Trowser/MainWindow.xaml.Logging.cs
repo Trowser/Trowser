@@ -152,6 +152,19 @@ public partial class MainWindow
                 return;
             }
 
+            if (msgType == "__trowser_law_before")
+            {
+                // Passive transition Law: the tester started a watched action. Same guards as recording.
+                if (isFrame
+                    || !IsActiveTab(tab)
+                    || !root.TryGetProperty("token", out var lawTokenProp)
+                    || lawTokenProp.ValueKind != System.Text.Json.JsonValueKind.String
+                    || lawTokenProp.GetString() != _lawService.PassiveToken)
+                    return;
+                _ = _lawService.OnPassiveBeforeAsync(root.Clone());
+                return;
+            }
+
             if (msgType == "__trowser_record")
             {
                 // Capture is injected only into the top frame; anything from a child frame,
@@ -264,6 +277,7 @@ public partial class MainWindow
                     var request = root.GetProperty("request");
                     var method = request.GetProperty("method").GetString()!;
                     var url = request.GetProperty("url").GetString()!;
+                    tab.CacheRequestTimestamp(method, url);
                     tab.CacheCdpRequestMapping(requestId, method, url);
                     tab.MapCdpCacheRequest(requestId, method, url);
                     var cdpHeaders = tab.CdpBackfill.OnRequestWillBeSent(root);
@@ -313,6 +327,7 @@ public partial class MainWindow
                         || JsonTrue(response, "fromServiceWorker");
                     tab.NoteCdpResponseCache(requestId, servedFromCache);
                     tab.CdpBackfill.OnResponseReceived(root);
+                    tab.CdpBackfill.TryLogEarlyNetworkEntry(tab, requestId);
                     tab.CdpBackfill.ScheduleFinalizeIfRedirect(tab, coreWv2, root);
 
                     if (tab.TryResolveCdpRequest(requestId, out var sseMethod, out var sseUrl))
@@ -574,32 +589,24 @@ public partial class MainWindow
                 }
             }
 
+            var durationMs = tab.TakeRequestDuration(loggedMethod, e.Request.Uri)
+                             ?? tab.TakeRequestDuration(e.Request.Method, e.Request.Uri);
+
             string? responseBody = null;
+            var canHaveBody = isTextResponse
+                && ResponseCanHaveBody(e.Request.Method, e.Response.StatusCode, responseHeaders);
             if (isTextResponse)
             {
                 // For fulfilled (mock/intercept) responses, GetContentAsync fails with COM errors
                 // ("Klassen har inte registrerats" / "Class has not been registered").
                 // Use cached body when available.
                 responseBody = tab.TakeResponseBody(e.Request.Method, e.Request.Uri);
-                var canHaveBody = ResponseCanHaveBody(e.Request.Method, e.Response.StatusCode, responseHeaders);
-                if (!isEventStream && responseBody == null && canHaveBody)
-                {
-                    try
-                    {
-                        using var stream = await e.Response.GetContentAsync();
-                        if (stream != null)
-                            responseBody = await ReadStreamCapped(stream, MaxBodyCaptureBytes);
-                    }
-                    catch (Exception ex) when (IsTransientWebViewComError(ex)) { /* expected during navigation */ }
-                    catch (Exception ex) { TrowserLog.Warn($"Response body capture failed: {ex.Message}"); }
-                }
             }
+
             var requestBody = tab.TakeRequestBody(loggedMethod, e.Request.Uri)
                                 ?? (loggedMethod != e.Request.Method
                                     ? tab.TakeRequestBody(e.Request.Method, e.Request.Uri)
                                     : null);
-            var durationMs = tab.TakeRequestDuration(loggedMethod, e.Request.Uri)
-                             ?? tab.TakeRequestDuration(e.Request.Method, e.Request.Uri);
             var servedFromCache = tab.TryTakeServedFromCache(loggedMethod, e.Request.Uri)
                                   ?? tab.TryTakeServedFromCache(e.Request.Method, e.Request.Uri);
             if (servedFromCache == null)
@@ -642,7 +649,24 @@ public partial class MainWindow
                 MockRuleKey = fulfilled?.MockRuleKey
             };
 
-            var entryId = tab.Network.Add(entry);
+            int entryId;
+            var recent = tab.ClaimEarlyCdpEntry(
+                loggedMethod, e.Request.Uri, e.Response.StatusCode, TimeSpan.FromSeconds(45));
+            if (recent != null)
+            {
+                entryId = recent.Id;
+                if (responseBody != null)
+                    tab.Network.TrySupplement(entryId, responseBody, null);
+                else if (!isEventStream && canHaveBody && recent.ResponseBody == null)
+                    _ = SupplementWebViewResponseBodyAsync(tab, entryId, e);
+            }
+            else
+            {
+                entryId = tab.Network.Add(entry);
+                if (!isEventStream && canHaveBody && responseBody == null)
+                    _ = SupplementWebViewResponseBodyAsync(tab, entryId, e);
+            }
+
             if (isEventStream)
             {
                 tab.TryLinkOpenSseToNetworkEntry(loggedMethod, e.Request.Uri, entryId);
@@ -1062,6 +1086,23 @@ public partial class MainWindow
     /// accessible — typically during navigation (pipe closing) or for synthetic responses
     /// (class not registered). These are harmless; body capture is best-effort.
     /// </summary>
+    private static async Task SupplementWebViewResponseBodyAsync(
+        BrowserTab tab,
+        int entryId,
+        CoreWebView2WebResourceResponseReceivedEventArgs e)
+    {
+        try
+        {
+            using var stream = await e.Response.GetContentAsync().ConfigureAwait(true);
+            if (stream == null)
+                return;
+            var responseBody = await ReadStreamCapped(stream, MaxBodyCaptureBytes).ConfigureAwait(true);
+            tab.Network.TrySupplement(entryId, responseBody, null);
+        }
+        catch (Exception ex) when (IsTransientWebViewComError(ex)) { /* stream closed during navigation */ }
+        catch (Exception ex) { TrowserLog.Warn($"Response body capture failed: {ex.Message}"); }
+    }
+
     private static bool IsTransientWebViewComError(Exception ex)
     {
         const int REGDB_E_CLASSNOTREG = unchecked((int)0x80040154);

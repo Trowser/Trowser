@@ -150,7 +150,8 @@ public partial class MainWindow
         try
         {
             var entries = _sessionLogger.GetJournal();
-            var html = JournalReportGenerator.GenerateHtml(entries, _sessionLogger.FilePath, _automationContext.ActiveTab?.Url);
+            var html = JournalReportGenerator.GenerateHtml(entries, _sessionLogger.FilePath, _automationContext.ActiveTab?.Url,
+                lawsHtml: _lawService.BuildReportIfAnyRan()?.ToHtml());
             await OpenHtmlInTabAsync(html, "trowser://journal-report");
         }
         catch (Exception ex)

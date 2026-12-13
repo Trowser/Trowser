@@ -7,6 +7,17 @@ namespace Trowser.Tests.Laws;
 public class LawRegistryTests
 {
     [Fact]
+    public async Task ValidateAsync_rejects_duplicate_name_in_one_file()
+    {
+        var loader = new LawLoader(new LawRegistry());
+        var (ok, errors) = await loader.ValidateAsync("""
+            Law("dup").OnPage("*").Expect(p => true);
+            Law("dup").OnPage("*").Expect(p => true);
+            """);
+        Assert.False(ok);
+        Assert.Contains(errors, e => e.Contains("Duplicate Law name 'dup'", StringComparison.Ordinal));
+    }
+    [Fact]
     public void TryRegister_rejects_duplicate_name_across_sources()
     {
         var registry = new LawRegistry();

@@ -21,6 +21,8 @@ public class SettingsDialog : Window
     private readonly TextBox _restApiKeyTextBox;
     private readonly CheckBox _safeModeCheckBox;
     private readonly CheckBox _preferWebDarkModeCheckBox;
+    private readonly CheckBox _lawsEnabledCheckBox;
+    private readonly CheckBox _passiveTransitionLawsCheckBox;
 
     private bool? _shadowEnabledOverride;
     private bool? _shadowNotifyOverride;
@@ -30,8 +32,8 @@ public class SettingsDialog : Window
     private bool? _powerOverlaysOverride;
     private bool? _whisperEnabledOverride;
     private bool? _whisperNotifyOverride;
-    private bool? _shadowLawsEnabledOverride;
     private bool? _shadowLawsMiningOverride;
+    private bool? _shadowLawProposalCardsOverride;
     private bool? _shadowRunHeavyAfterScriptOverride;
     private bool? _shadowSerendipityOverride;
     private readonly Security.ShadowConfig? _shadowConfig;
@@ -58,8 +60,10 @@ public class SettingsDialog : Window
     public HashSet<string> ShadowAudits =>
         _shadowAuditsOverride ?? _shadowConfig?.Audits ?? ShadowConfig.CreateDefaultAudits();
 
-    public bool ShadowLawsEnabled => _shadowLawsEnabledOverride ?? _shadowConfig?.LawsEnabled ?? true;
+    public bool ShadowLawsEnabled => _lawsEnabledCheckBox.IsChecked == true;
+    public bool ShadowPassiveTransitionLaws => _passiveTransitionLawsCheckBox.IsChecked == true;
     public bool ShadowLawsMining => _shadowLawsMiningOverride ?? _shadowConfig?.LawsMiningEnabled ?? false;
+    public bool ShadowLawProposalCards => _shadowLawProposalCardsOverride ?? _shadowConfig?.LawProposalCards ?? true;
     public bool ShadowRunHeavyAfterQuicktest => _shadowRunHeavyAfterScriptOverride ?? _shadowConfig?.RunHeavyAfterQuicktest ?? false;
     public bool ShadowSerendipityTimer => _shadowSerendipityOverride ?? _shadowConfig?.SerendipityTimerEnabled ?? false;
 
@@ -287,6 +291,32 @@ public class SettingsDialog : Window
         rootStack.Children.Add(sslManagerBtn);
         AddHint(rootStack, "Manage client certificates (.pfx / .p12) for mutual TLS.");
 
+        // ─── Section: Laws ───
+        AddSectionHeader(rootStack, "Laws", topMargin: 20);
+
+        _lawsEnabledCheckBox = new CheckBox
+        {
+            Content = "Laws \u2014 check invariants while Shadow runs (embedded + your Laws folder)",
+            Foreground = FgText,
+            FontSize = 12,
+            Margin = new Thickness(0, 4, 0, 2),
+            IsChecked = shadowConfig?.LawsEnabled ?? true
+        };
+        rootStack.Children.Add(_lawsEnabledCheckBox);
+
+        _passiveTransitionLawsCheckBox = new CheckBox
+        {
+            Content = "Check transition Laws on my own clicks (passive)",
+            Foreground = FgText,
+            FontSize = 12,
+            Margin = new Thickness(16, 2, 0, 2),
+            IsChecked = shadowConfig?.PassiveTransitionLaws ?? true,
+            IsEnabled = shadowConfig?.LawsEnabled ?? true
+        };
+        rootStack.Children.Add(_passiveTransitionLawsCheckBox);
+        _lawsEnabledCheckBox.Checked += (_, _) => _passiveTransitionLawsCheckBox.IsEnabled = true;
+        _lawsEnabledCheckBox.Unchecked += (_, _) => _passiveTransitionLawsCheckBox.IsEnabled = false;
+        AddHint(rootStack, "Laws run when Shadow is on. Passive: when you click something an After(...) Law watches, Trowser reads the page before and after and checks the Law. Mute or snooze single Laws in the Shadow dialog (Laws tab).");
         // ─── Section: Experimental ───
         AddSectionHeader(rootStack, "Experimental", topMargin: 20);
 
@@ -317,6 +347,7 @@ public class SettingsDialog : Window
                 MaxFindings = _shadowConfig?.MaxFindings ?? 500,
                 LawsEnabled = ShadowLawsEnabled,
                 LawsMiningEnabled = ShadowLawsMining,
+                LawProposalCards = ShadowLawProposalCards,
                 RunHeavyAfterQuicktest = ShadowRunHeavyAfterQuicktest,
                 SerendipityTimerEnabled = ShadowSerendipityTimer
             };
@@ -343,8 +374,8 @@ public class SettingsDialog : Window
                 _powerOverlaysOverride = expDialog.PowerModeShowOverlays;
                 _whisperEnabledOverride = expDialog.WhisperEnabled;
                 _whisperNotifyOverride = expDialog.WhisperNotifyGui;
-                _shadowLawsEnabledOverride = expDialog.ShadowLawsEnabled;
                 _shadowLawsMiningOverride = expDialog.ShadowLawsMining;
+                _shadowLawProposalCardsOverride = expDialog.ShadowLawProposalCards;
                 _shadowRunHeavyAfterScriptOverride = expDialog.ShadowRunHeavyAfterQuicktest;
                 _shadowSerendipityOverride = expDialog.ShadowSerendipityTimer;
             }

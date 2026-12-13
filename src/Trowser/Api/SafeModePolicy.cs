@@ -26,12 +26,14 @@ internal static class SafeModePolicy
         "fuzz",
         "load_test",
 
-        // Law sources are compiled and executed C# (sandboxed, but still code)
+        // Law sources are compiled and executed C# (sandboxed, but still code); transition checks and explore act on the page
         "laws_add",
         "laws_author",
         "laws_delete",
+        "laws_explore",
         "laws_proposals_accept",
         "laws_replace",
+        "laws_transition_check",
         "laws_validate",
 
         // Raw HTTP outside the page, mocks, interception, header rewriting
@@ -253,9 +255,9 @@ internal static class SafeModePolicy
         if (toolName == "browser_header_overrides")
             return ActionArg(args) is not (null or "" or "get" or "list");
 
-        // Listing, checking and rejecting proposals only run already-loaded Laws.
+        // Listing, checking, reporting, mining and rejecting or clearing proposals only run already-loaded Laws or edit the in-memory proposal list.
         if (toolName == "browser_laws")
-            return ActionArg(args) is not (null or "" or "list" or "check" or "proposals" or "reject");
+            return ActionArg(args) is not (null or "" or "list" or "check" or "proposals" or "reject" or "clear-proposals" or "report" or "mine");
 
         // Read-only probe catalogs (REST GET is gate-free).
         if (toolName is "browser_security_llm_redteam_probes" or "browser_security_nuclei_templates")

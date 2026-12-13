@@ -1056,7 +1056,15 @@ public partial class AutomationContext
 
     // --- Monkey Trowser (smart robustness) ---
 
-    private SmartTester GetSmartTester() => new SmartTester(this, _logColored);
+    private SmartTester GetSmartTester() => new SmartTester(this, _logColored)
+    {
+        LawOracle = Laws == null
+            ? null
+            : async (netSince, consoleSince) =>
+                (await Laws.CheckStepOracleAsync(netSince, consoleSince, ScriptCancellation))
+                .Select(r => (r.Name, r.Detail ?? r.Message ?? ""))
+                .ToList()
+    };
 
     public async Task<SmartTestResult> RunSmartMonkey(SmartTestOptions options)
     {

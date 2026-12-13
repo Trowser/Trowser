@@ -24,8 +24,8 @@ public class ExperimentalDialog : Window
     private readonly CheckBox _shadowWcagCheckBox;
     private readonly CheckBox _shadowNetworkCheckBox;
     private readonly CheckBox _shadowConsoleCheckBox;
-    private readonly CheckBox _shadowLawsCheckBox;
     private readonly CheckBox _shadowLawsMiningCheckBox;
+    private readonly CheckBox _shadowLawProposalCardsCheckBox;
     private readonly CheckBox _shadowRunHeavyAfterScriptCheckBox;
     private readonly CheckBox _shadowSerendipityCheckBox;
     private readonly ComboBox _shadowScopeCombo;
@@ -75,8 +75,8 @@ public class ExperimentalDialog : Window
     public bool WhisperEnabled => _whisperCheckBox.IsChecked == true;
     public bool WhisperNotifyGui => _whisperNotifyCheckBox.IsChecked == true;
 
-    public bool ShadowLawsEnabled => _shadowLawsCheckBox.IsChecked == true;
     public bool ShadowLawsMining => _shadowLawsMiningCheckBox.IsChecked == true;
+    public bool ShadowLawProposalCards => _shadowLawProposalCardsCheckBox.IsChecked == true;
     public bool ShadowRunHeavyAfterQuicktest => _shadowRunHeavyAfterScriptCheckBox.IsChecked == true;
     public bool ShadowSerendipityTimer => _shadowSerendipityCheckBox.IsChecked == true;
 
@@ -191,28 +191,28 @@ public class ExperimentalDialog : Window
         rootStack.Children.Add(shadowOptionsRow);
 
         var lawsPanel = new StackPanel { Margin = new Thickness(16, 6, 0, 0) };
-        _shadowLawsCheckBox = new CheckBox
-        {
-            Content = "Laws — invariant checks (embedded + your Laws folder)",
-            Foreground = FgText,
-            FontSize = 11,
-            IsChecked = sc.LawsEnabled,
-            IsEnabled = sc.Enabled
-        };
-        lawsPanel.Children.Add(_shadowLawsCheckBox);
         _shadowLawsMiningCheckBox = new CheckBox
         {
-            Content = "Law mining — propose Laws from JSON API shapes (Proposals tab)",
+            Content = "Law mining — propose Laws from what you browse (API shapes, status codes, console; Proposals tab)",
             Foreground = FgText,
             FontSize = 11,
-            Margin = new Thickness(0, 2, 0, 0),
             IsChecked = sc.LawsMiningEnabled,
             IsEnabled = sc.Enabled
         };
         lawsPanel.Children.Add(_shadowLawsMiningCheckBox);
+        _shadowLawProposalCardsCheckBox = new CheckBox
+        {
+            Content = "Ask about the best new proposal with a review card in the AI Assistant (one at a time, up to 5 per session)",
+            Foreground = FgText,
+            FontSize = 11,
+            Margin = new Thickness(18, 2, 0, 0),
+            IsChecked = sc.LawProposalCards,
+            IsEnabled = sc.Enabled
+        };
+        lawsPanel.Children.Add(_shadowLawProposalCardsCheckBox);
         _shadowRunHeavyAfterScriptCheckBox = new CheckBox
         {
-            Content = "Run Shadow Heavy after each Script Console run (needs Shadow + Laws on; logs to console)",
+            Content = "Run on-demand Laws (Shadow Heavy) after each Script Console run (needs Shadow + Laws on in Settings; logs to console)",
             Foreground = FgText,
             FontSize = 11,
             Margin = new Thickness(0, 2, 0, 0),
@@ -222,7 +222,7 @@ public class ExperimentalDialog : Window
         lawsPanel.Children.Add(_shadowRunHeavyAfterScriptCheckBox);
         _shadowSerendipityCheckBox = new CheckBox
         {
-            Content = "Serendipity timer — Shadow Heavy now, then on an interval while Trowser runs (needs Laws on)",
+            Content = "Serendipity timer — run on-demand Laws (Shadow Heavy) now, then on an interval (needs Laws on)",
             Foreground = FgText,
             FontSize = 11,
             Margin = new Thickness(0, 2, 0, 0),
@@ -230,14 +230,14 @@ public class ExperimentalDialog : Window
             IsEnabled = sc.Enabled
         };
         lawsPanel.Children.Add(_shadowSerendipityCheckBox);
-        AddHint(lawsPanel, "Check now (Shadow dialog) runs Heavy immediately. Serendipity runs Heavy once when enabled, then every interval (default 5 min). Failures appear under Findings; passes show in the status bar. Heavy quicktests run only when listed in heavyQuicktests (REST/MCP).");
+        AddHint(lawsPanel, "Every-page Laws (OnPage) run after each navigation. On-demand Laws (OnDemand/OnTimer) run on Check now (Shadow dialog), after scripts, or on the serendipity timer. Serendipity runs them once when enabled, then every interval (default 5 min). Failures appear under Findings (intermittent ones are marked); passes show in the status bar. Heavy quicktests run only when listed in heavyQuicktests (REST/MCP).");
         AddHint(lawsPanel, "Light quicktests in Shadow run only when you add their names to lightQuicktests (REST/MCP). @shadow light on a quicktest is a hint, not auto-run.");
         rootStack.Children.Add(lawsPanel);
 
         void SetLawControlsEnabled(bool on)
         {
-            _shadowLawsCheckBox.IsEnabled = on;
             _shadowLawsMiningCheckBox.IsEnabled = on;
+            _shadowLawProposalCardsCheckBox.IsEnabled = on;
             _shadowRunHeavyAfterScriptCheckBox.IsEnabled = on;
             _shadowSerendipityCheckBox.IsEnabled = on;
         }

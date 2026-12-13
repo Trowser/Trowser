@@ -17,7 +17,16 @@ public enum LawTriggerKind
     Response,
     Console,
     Timer,
-    Action
+    Action,
+
+    /// <summary>Page facts, checked only when asked (<c>OnDemand()</c>): Check Laws, Shadow Heavy, scripts.</summary>
+    Demand,
+
+    /// <summary>
+    /// Before/after facts around a transition or action (<c>Across(Transition.Reload)</c>, <c>After(LawAction.Click(...))</c>).
+    /// Checked by transition checks, explore runs, and passively when the tester performs the action.
+    /// </summary>
+    Transition
 }
 
 public enum LawCostClass

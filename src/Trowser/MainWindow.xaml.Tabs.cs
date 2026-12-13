@@ -214,8 +214,14 @@ public partial class MainWindow
         // Late bodies and growing event streams are searched for peer canaries again.
         tab.Network.EntryBodyUpdated += id =>
         {
+            if (!tab.Network.TryGetEntry(id, out var updated) || updated == null)
+                return;
+
+            var pageUrl = tab.WebView.CoreWebView2?.Source ?? "";
+            _lawService.OnNetworkEntry(updated, pageUrl);
+
             var canaryWatch = _automationContext?.PeerCanaryWatch;
-            if (canaryWatch is { Enabled: true } && tab.Network.TryGetEntry(id, out var updated) && updated != null)
+            if (canaryWatch is { Enabled: true })
                 canaryWatch.OnNetworkEntry(updated);
         };
         tab.WebSocket.FrameLogged += frame =>

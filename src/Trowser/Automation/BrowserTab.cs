@@ -29,9 +29,12 @@ public class BrowserTab
     internal CdpNetworkBackfillTracker CdpBackfill { get; } = new();
 
     /// <summary>Avoid CDP backfill duplicates when WebView2 logged the same hop. The latest match wins.</summary>
-    internal NetworkEntry? FindRecentNetworkEntry(string method, string url, int statusCode, TimeSpan window)
+    /// <param name="notBefore">Rows logged before this are an earlier request to the same URL, not this one.</param>
+    internal NetworkEntry? FindRecentNetworkEntry(string method, string url, int statusCode, TimeSpan window, DateTime? notBefore = null)
     {
         var cutoff = DateTime.UtcNow - window;
+        if (notBefore > cutoff)
+            cutoff = notBefore.Value;
         NetworkEntry? found = null;
         foreach (var e in Network.Entries)
         {
@@ -52,6 +55,50 @@ public class BrowserTab
     /// <summary>Avoid CDP backfill duplicates when WebView2 logged the same hop.</summary>
     internal bool HasRecentNetworkEntry(string method, string url, int statusCode, TimeSpan window) =>
         FindRecentNetworkEntry(method, url, statusCode, window) != null;
+
+    private readonly object _earlyCdpLock = new();
+    private readonly List<int> _earlyCdpEntryIds = [];
+
+    /// <summary>A row CDP logged at response time; the WebView2 row for the same request merges into it (once).</summary>
+    internal void RegisterEarlyCdpEntry(int entryId)
+    {
+        lock (_earlyCdpLock)
+        {
+            _earlyCdpEntryIds.Add(entryId);
+            if (_earlyCdpEntryIds.Count > 500)
+                _earlyCdpEntryIds.RemoveRange(0, _earlyCdpEntryIds.Count - 500);
+        }
+    }
+
+    /// <summary>
+    /// The oldest unclaimed early CDP row for this method + URL + status, claimed so a later identical
+    /// request (polling, the same API on the next page) gets its own row.
+    /// </summary>
+    internal NetworkEntry? ClaimEarlyCdpEntry(string method, string url, int statusCode, TimeSpan window)
+    {
+        lock (_earlyCdpLock)
+        {
+            if (_earlyCdpEntryIds.Count == 0)
+                return null;
+            var cutoff = DateTime.UtcNow - window;
+            var byId = Network.Entries.ToDictionary(e => e.Id);
+            for (var i = 0; i < _earlyCdpEntryIds.Count; i++)
+            {
+                if (!byId.TryGetValue(_earlyCdpEntryIds[i], out var e) || e.Timestamp < cutoff)
+                {
+                    _earlyCdpEntryIds.RemoveAt(i--);
+                    continue;
+                }
+                if (!e.Method.Equals(method, StringComparison.OrdinalIgnoreCase)
+                    || !string.Equals(e.Url, url, StringComparison.OrdinalIgnoreCase)
+                    || (statusCode > 0 && e.StatusCode != statusCode))
+                    continue;
+                _earlyCdpEntryIds.RemoveAt(i);
+                return e;
+            }
+            return null;
+        }
+    }
     public DownloadLog Downloads { get; } = new();
     public SamlCaptureManager SamlCapture { get; } = new();
     public WebSocketManager WebSocket { get; } = new();

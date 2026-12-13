@@ -45,6 +45,12 @@ public sealed class LawLoader
                 "Trowser.Automation");
     }
 
+    /// <summary>
+    /// A source that was already loaded was replaced by different code. Arguments: source file and the names
+    /// of the Laws it declared before. Old violations and session memory of those Laws are stale.
+    /// </summary>
+    public event Action<string, IReadOnlyList<string>>? SourceReloaded;
+
     public IReadOnlyList<LawCompileDiagnostic> Diagnostics
     {
         get
@@ -85,7 +91,7 @@ public sealed class LawLoader
 
             // Never execute code that failed compile or sandbox checks. The last good version
             // of this file stays loaded so a typo while editing does not silently drop its Laws.
-            var (script, errors) = Prepare(code);
+            var (script, errors) = Prepare(code, sourceFile);
             if (script == null)
             {
                 foreach (var e in errors)
@@ -93,6 +99,10 @@ public sealed class LawLoader
                 return false;
             }
 
+            var previousNames = prev != null
+                ? _registry.All.Where(l => string.Equals(l.SourceFile, sourceFile, StringComparison.OrdinalIgnoreCase))
+                    .Select(l => l.Name).ToList()
+                : null;
             _registry.RemoveSource(sourceFile);
             _declarationContext.BeginFile(sourceFile);
             try
@@ -103,11 +113,13 @@ public sealed class LawLoader
             {
                 _registry.RemoveSource(sourceFile);
                 _hashByFile.TryRemove(sourceFile, out _);
-                AddDiagnostic(sourceFile, ex.GetBaseException().Message);
+                AddDiagnostic(sourceFile, $"{FileLabel(sourceFile)}: {ex.GetBaseException().Message}");
                 return false;
             }
 
             _hashByFile[sourceFile] = hash;
+            if (previousNames != null)
+                SourceReloaded?.Invoke(sourceFile, previousNames);
             return true;
         }
         finally
@@ -120,6 +132,15 @@ public sealed class LawLoader
     {
         var (ok, errors, _) = await DeclareIntoTempRegistryAsync(code, "(validate)", ct);
         return (ok, errors);
+    }
+
+    /// <summary>Compile-check and declare <paramref name="code"/> into a throwaway registry (dry runs). Nothing global changes.</summary>
+    public async Task<(bool ok, IReadOnlyList<string> errors, IReadOnlyList<LawDefinition> laws)> DeclareDetachedAsync(
+        string code,
+        CancellationToken ct = default)
+    {
+        var (ok, errors, temp) = await DeclareIntoTempRegistryAsync(code, "(dry-run)", ct);
+        return (ok, errors, temp.All);
     }
 
     /// <summary>Compile-check and ensure Law names do not collide with already-loaded definitions.</summary>
@@ -150,7 +171,7 @@ public sealed class LawLoader
         CancellationToken ct)
     {
         var temp = new LawRegistry();
-        var (script, errors) = Prepare(code);
+        var (script, errors) = Prepare(code, fileLabel: null);
         if (script == null)
             return (false, errors, temp);
 
@@ -169,14 +190,15 @@ public sealed class LawLoader
     }
 
     /// <summary>Compile once and run syntactic + semantic sandbox checks. Returns null when the code must not run.</summary>
-    private (Script<object>? script, List<string> errors) Prepare(string code)
+    private (Script<object>? script, List<string> errors) Prepare(string code, string? fileLabel)
     {
         var errors = new List<string>(LawBannedApiChecker.FindViolations(code));
         var script = CSharpScript.Create(code, _options, typeof(LawDeclarationContext));
         var compilation = script.GetCompilation();
+        var label = fileLabel != null ? FileLabel(fileLabel) : null;
         var compileErrors = compilation.GetDiagnostics()
             .Where(d => d.Severity == Microsoft.CodeAnalysis.DiagnosticSeverity.Error)
-            .Select(d => d.ToString())
+            .Select(d => LawDiagnosticHints.Format(d, label))
             .ToList();
         errors.AddRange(compileErrors);
         if (compileErrors.Count == 0)
@@ -200,6 +222,12 @@ public sealed class LawLoader
             CultureInfo.CurrentCulture = prevCulture;
             CultureInfo.CurrentUICulture = prevUi;
         }
+    }
+
+    private static string FileLabel(string sourceFile)
+    {
+        var s = sourceFile.StartsWith("embedded:", StringComparison.OrdinalIgnoreCase) ? sourceFile[9..] : sourceFile;
+        return Path.GetFileName(s);
     }
 
     private void AddDiagnostic(string file, string message)

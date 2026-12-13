@@ -36,13 +36,9 @@ public class LawBuilderTests
     public void OnPage_after_expect_throws()
     {
         var registry = new LawRegistry();
-        var ex = Assert.Throws<InvalidOperationException>(() =>
-        {
-            new LawBuilder(registry, "bad order", null, "test.csx")
-                .OnPage("*")
-                .Expect((PageFacts _) => true)
-                .OnPage("/other*");
-        });
+        var builder = new LawBuilder(registry, "bad order", null, "test.csx");
+        builder.OnPage("*").Expect((PageFacts _) => true);
+        var ex = Assert.Throws<InvalidOperationException>(() => builder.OnPage("/other*"));
         Assert.Contains("OnPage", ex.Message);
     }
 

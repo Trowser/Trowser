@@ -140,6 +140,23 @@ public class ShadowConfigTests
     }
 
     [Fact]
+    public void ensure_law_source_active_keeps_other_files_on()
+    {
+        var all = new ShadowConfig();
+        all.EnsureLawSourceActive(@"C:\Laws\new.csx");
+        Assert.Null(all.ActiveLawSources);
+        Assert.True(all.IsLawSourceActive("embedded:GenericWebLaws.csx"));
+
+        var some = new ShadowConfig
+        {
+            ActiveLawSources = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "embedded:GenericWebLaws.csx" }
+        };
+        some.EnsureLawSourceActive(@"C:\Laws\new.csx");
+        Assert.True(some.IsLawSourceActive(@"C:\Laws\new.csx"));
+        Assert.True(some.IsLawSourceActive("embedded:GenericWebLaws.csx"));
+    }
+
+    [Fact]
     public void xss_hygiene_skips_sri_and_inline_noise()
     {
         Assert.Contains("cross-domain-script", SecurityShadowManager.XssHygieneCategories);

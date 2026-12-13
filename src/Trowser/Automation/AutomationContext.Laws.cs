@@ -1,3 +1,4 @@
+using System.IO;
 using Trowser.Laws;
 
 namespace Trowser.Automation;
@@ -6,8 +7,17 @@ public partial class AutomationContext
 {
     public LawService? Laws { get; set; }
 
-    public void Site(string hostPattern, string? defaultPagePathPattern = null) =>
-        Laws?.Site(hostPattern, defaultPagePathPattern);
+    /// <param name="culture">Number format for ambiguous numbers in <c>p.Number</c>/<c>p.Money</c>, e.g. <c>"sv-SE"</c>.</param>
+    public void Site(string hostPattern, string? defaultPagePathPattern = null, string? culture = null) =>
+        Laws?.Site(hostPattern, defaultPagePathPattern, culture);
+
+    /// <summary>Forget what Laws remembered across pages (<c>p.Session</c>) — start a fresh test session.</summary>
+    public void ResetLawMemory()
+    {
+        if (Laws == null)
+            throw new InvalidOperationException("Law service is not available.");
+        Laws.ResetMemory();
+    }
 
     public LawBuilder Law(string name)
     {
@@ -37,17 +47,98 @@ public partial class AutomationContext
         return summary;
     }
 
-    public async Task AssertLaws(string? nameFilter = null, bool allLoaded = false)
+    public async Task AssertLaws(string? nameFilter = null, bool allLoaded = false, bool includeTraffic = false)
     {
         if (Laws == null)
             throw new InvalidOperationException("Law service is not available.");
-        var summary = await CheckLaws(nameFilter, report: true, allLoaded);
-        var failures = summary.Results.Where(r => r.Verdict == LawVerdict.Fail).ToList();
-        if (failures.Count == 0)
-            return;
+        var summary = await CheckLaws(nameFilter, report: true, allLoaded, includeTraffic);
+        LawAssertionException.ThrowIfFailed(summary);
+    }
 
-        var msg = string.Join("; ", failures.Select(f => f.Name));
-        throw new InvalidOperationException($"Law assertion failed: {msg}");
+    /// <summary>
+    /// Check transition Laws (<c>.Across(Transition...)</c> / <c>.After(LawAction...)</c>) on the current page:
+    /// Trowser performs each transition or action, compares before and after, and returns to this page.
+    /// </summary>
+    /// <param name="transition">Only this transition: <c>reload</c>, <c>back-forward</c>, <c>viewport</c>, <c>offline</c>, <c>double-submit</c>, <c>click</c>, <c>fill</c>, <c>press</c>, <c>select</c>.</param>
+    /// <param name="safetyMode"><c>active</c> or <c>aggressive</c> allows transitions that change server state (<c>DoubleSubmit</c>).</param>
+    /// <param name="allLoaded">Like <see cref="CheckLaws"/>: false (default) checks Laws declared in this script; true checks every loaded Law.</param>
+    public async Task<LawCheckSummary> CheckTransitionLaws(
+        string? nameFilter = null,
+        string? transition = null,
+        string safetyMode = "safe",
+        bool report = true,
+        bool allLoaded = false)
+    {
+        if (Laws == null)
+            throw new InvalidOperationException("Law service is not available.");
+        var scope = allLoaded ? LawCheckScope.AllLoaded : LawCheckScope.ScriptConsoleDeclared;
+        var mode = Trowser.Security.Orchestration.SafetyModeExtensions.Parse(safetyMode);
+        var summary = await Laws.CheckTransitionLawsAsync(nameFilter, transition, mode, scope, ct: ScriptCancellation);
+        if (report)
+            PrintLawCheckSummary(summary, scope);
+        return summary;
+    }
+
+    public async Task AssertTransitionLaws(string? nameFilter = null, string? transition = null, string safetyMode = "safe", bool allLoaded = false)
+    {
+        var summary = await CheckTransitionLaws(nameFilter, transition, safetyMode, report: true, allLoaded);
+        LawAssertionException.ThrowIfFailed(summary);
+    }
+
+    /// <summary>The session's Law report: <c>json</c> (default), <c>markdown</c>, <c>html</c> or <c>junit</c>.</summary>
+    public string LawsReport(string format = "json")
+    {
+        if (Laws == null)
+            throw new InvalidOperationException("Law service is not available.");
+        if (!LawReport.IsKnownFormat(format))
+            throw new ArgumentException("format must be json, markdown, html or junit.", nameof(format));
+        return Laws.BuildReport().Render(format);
+    }
+
+    /// <summary>Writes the session's Law report as JUnit XML (one testsuite per Law, one testcase per page or endpoint).</summary>
+    public string WriteLawsJUnit(string path)
+    {
+        if (Laws == null)
+            throw new InvalidOperationException("Law service is not available.");
+        if (!Trowser.Api.ExportPathGuard.TryResolve(path, safeMode: false, out var full, out var error))
+            throw new ArgumentException(error, nameof(path));
+        var dir = Path.GetDirectoryName(full);
+        if (!string.IsNullOrEmpty(dir))
+            Directory.CreateDirectory(dir);
+        var report = Laws.BuildReport();
+        File.WriteAllText(full, report.ToJUnit());
+        Log($"{report.SummaryLine} — JUnit written to {full}", report.FailedCount > 0 ? "#F44747" : "#569CD6");
+        return full;
+    }
+
+    /// <summary>
+    /// Explore this page with seeded random actions and every loaded Law as oracle. Stops on the first violation,
+    /// shrinks the steps and writes a repro script. Same <paramref name="seed"/> on the same page → same steps.
+    /// </summary>
+    public async Task<LawExploreReport> ExploreWithLaws(
+        int durationSeconds = 60,
+        int? seed = null,
+        int maxSteps = 40,
+        string? nameFilter = null,
+        bool shrink = true,
+        string safetyMode = "safe",
+        string? scope = null)
+    {
+        if (Laws == null)
+            throw new InvalidOperationException("Law service is not available.");
+        var report = await Laws.ExploreAsync(new LawExploreOptions
+        {
+            DurationSeconds = durationSeconds,
+            Seed = seed,
+            MaxSteps = maxSteps,
+            NameFilter = nameFilter,
+            Shrink = shrink,
+            SafetyMode = Trowser.Security.Orchestration.SafetyModeExtensions.Parse(safetyMode),
+            Scope = scope,
+            Log = Log
+        }, ScriptCancellation);
+        Log(report.SummaryLine, report.Passed ? "#4EC9B0" : "#F44747");
+        return report;
     }
 
     public void PrintLawCheckSummary(
@@ -90,8 +181,11 @@ public partial class AutomationContext
         }
 
         var summaryColor = summary.Failed > 0 || summary.Errors > 0 ? "#F44747" : "#569CD6";
+        var scopeText = !string.IsNullOrWhiteSpace(sourceFile)
+            ? $"Laws from {sourceFile}"
+            : scope == LawCheckScope.ScriptConsoleDeclared ? "Laws declared in this script" : "all loaded Laws";
         Log(
-            $"Laws summary: {summary.Passed} passed, {summary.Failed} failed, {summary.NotApplicable} N/A, {summary.Errors} error(s)",
+            $"Laws summary ({scopeText}): {summary.Passed} passed, {summary.Failed} failed, {summary.NotApplicable} N/A, {summary.Errors} error(s)",
             summaryColor);
     }
 
@@ -121,10 +215,6 @@ public partial class AutomationContext
         var summary = await Laws.CheckLawsAsync(scope: LawCheckScope.AllLoaded, ct: ScriptCancellation);
         PrintLawCheckSummary(summary, LawCheckScope.AllLoaded);
 
-        if (summary.Failed > 0 || summary.Errors > 0)
-        {
-            throw new InvalidOperationException(
-                $"Law assertion failed after {label}: {summary.Failed} failed, {summary.Errors} error(s)");
-        }
+        LawAssertionException.ThrowIfFailed(summary, label, includeErrors: true);
     }
 }

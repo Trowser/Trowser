@@ -237,6 +237,64 @@ internal sealed class CdpNetworkBackfillTracker
             pending.ResourceType = GuessFromMime(mime.GetString());
     }
 
+    /// <summary>
+    /// Log headers and timing as soon as CDP sees the response. Unread <c>fetch()</c> bodies can keep
+    /// WebView2 <see cref="CoreWebView2.WebResourceResponseReceived"/> blocked until navigation; Laws and
+    /// duration checks need the row immediately.
+    /// </summary>
+    public void TryLogEarlyNetworkEntry(BrowserTab tab, string requestId)
+    {
+        if (!_pending.TryGetValue(requestId, out var pending) || !pending.ResponseSeen)
+            return;
+
+        if (pending.Method.Equals("OPTIONS", StringComparison.OrdinalIgnoreCase))
+            return;
+
+        if (HeadersIndicateEventStream(pending.ResponseHeaders))
+            return;
+
+        var existing = tab.FindRecentNetworkEntry(
+            pending.Method, pending.Url, pending.StatusCode, TimeSpan.FromSeconds(45), SameRequestNotBefore(pending));
+        if (existing != null)
+            return;
+
+        var durationMs = tab.TakeRequestDuration(pending.Method, pending.Url)
+                           ?? Math.Round((DateTime.UtcNow - pending.StartedUtc).TotalMilliseconds, 1);
+
+        var responseHeaders = new Dictionary<string, string>(pending.ResponseHeaders, StringComparer.OrdinalIgnoreCase);
+        var setCookie = tab.TakeSetCookieHeaders(pending.Method, pending.Url);
+        if (setCookie != null)
+            HttpHeaderUtils.SetMerged(responseHeaders, "Set-Cookie", setCookie);
+
+        var requestBody = tab.TakeRequestBody(pending.Method, pending.Url);
+        var servedFromCache = tab.TryTakeServedFromCache(pending.Method, pending.Url) ?? pending.ServedFromCache;
+        var fulfilled = tab.TakeFulfilledResponse(pending.Method, pending.Url);
+
+        var earlyId = tab.Network.Add(new NetworkEntry
+        {
+            Method = pending.Method,
+            Url = pending.Url,
+            StatusCode = pending.StatusCode,
+            ReasonPhrase = pending.ReasonPhrase,
+            ResourceType = string.IsNullOrEmpty(pending.ResourceType) ? "Other" : pending.ResourceType,
+            RequestHeaders = pending.RequestHeaders,
+            ResponseHeaders = responseHeaders,
+            RequestBody = requestBody,
+            ResponseBody = null,
+            Timestamp = pending.StartedUtc,
+            DurationMs = durationMs,
+            IsTrowserGenerated = tab.TakeSyntheticRequest(pending.Method, pending.Url),
+            ServedFromCache = servedFromCache,
+            ResponseSource = fulfilled?.ResponseSource ?? (servedFromCache ? "cache" : "network"),
+            MockRuleKey = fulfilled?.MockRuleKey,
+            CdpFrameId = pending.FrameId
+        });
+        tab.RegisterEarlyCdpEntry(earlyId);
+    }
+
+    /// <summary>A row logged before this request started (minus clock slack) belongs to an earlier request.</summary>
+    private static DateTime SameRequestNotBefore(PendingRequest pending) => pending.StartedUtc.AddMilliseconds(-500);
+
     public async Task TryFinalizeAsync(BrowserTab tab, CoreWebView2 core, string requestId)
     {
         if (!_pending.TryRemove(requestId, out var pending) || !pending.ResponseSeen)
@@ -253,7 +311,7 @@ internal sealed class CdpNetworkBackfillTracker
             return;
 
         var existing = tab.FindRecentNetworkEntry(
-            pending.Method, pending.Url, pending.StatusCode, TimeSpan.FromSeconds(4));
+            pending.Method, pending.Url, pending.StatusCode, TimeSpan.FromSeconds(45), SameRequestNotBefore(pending));
         var missingHeaders = existing == null
             ? null
             : NetworkCaptureLimits.MissingRequestHeaders(existing.RequestHeaders, pending.RequestHeaders);

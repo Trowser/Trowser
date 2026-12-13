@@ -189,7 +189,8 @@ public partial class MainWindow
     private void OpenSessionLogDialog()
     {
         var dialog = new SessionLogDialog(this, _sessionLogger, _sessionLogSettings, UpdateLogStatusDisplay,
-            () => _automationContext?.ActiveTab?.WebView?.CoreWebView2?.Source);
+            () => _automationContext?.ActiveTab?.WebView?.CoreWebView2?.Source,
+            () => _lawService.BuildReportIfAnyRan()?.ToHtml());
         dialog.ShowDialog();
     }
 

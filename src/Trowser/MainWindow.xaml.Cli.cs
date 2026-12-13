@@ -69,6 +69,12 @@ public partial class MainWindow
                 CliWriteLine($"");
                 CliWriteLine($"Script completed in {result.ElapsedMs}ms.");
             }
+            else if (result.Exception is Laws.LawAssertionException lawFailure)
+            {
+                var names = lawFailure.LawNames;
+                CliWriteLine($"[Laws] {names.Count} violated: {string.Join(", ", names)}");
+                exitCode = 1;
+            }
             else
             {
                 CliWriteLine($"[Error] {result.Error}");
@@ -85,6 +91,9 @@ public partial class MainWindow
             CliWriteLine($"[Error] {ex.Message}");
             exitCode = 2;
         }
+
+        if (!string.IsNullOrEmpty(options.JUnitFile))
+            WriteCliJUnit(options.JUnitFile);
 
         if (!string.IsNullOrEmpty(options.OutputFile))
         {
@@ -124,6 +133,28 @@ public partial class MainWindow
         var success = await tcs.Task;
         if (!success)
             CliWriteLine($"[Warning] Navigation to {url} completed with errors.");
+    }
+
+    private void WriteCliJUnit(string path)
+    {
+        try
+        {
+            if (!ExportPathGuard.TryResolve(path, safeMode: false, out var full, out var error))
+            {
+                CliWriteLine($"[Error] --junit: {error}");
+                return;
+            }
+            var dir = Path.GetDirectoryName(full);
+            if (!string.IsNullOrEmpty(dir))
+                Directory.CreateDirectory(dir);
+            var report = _lawService.BuildReport();
+            File.WriteAllText(full, report.ToJUnit(), new UTF8Encoding(false));
+            CliWriteLine($"{report.SummaryLine} — JUnit: {full}");
+        }
+        catch (Exception ex)
+        {
+            CliWriteLine($"[Error] --junit: {ex.Message}");
+        }
     }
 
     private void CliWriteLine(string line)

@@ -15,6 +15,9 @@ public class CliOptions
     public string ScriptFile { get; init; } = "";
     public string? Url { get; init; }
     public string? OutputFile { get; init; }
+
+    /// <summary>After the run, write the session's Law report here as JUnit XML (<c>--junit</c>).</summary>
+    public string? JUnitFile { get; init; }
     public bool Visible { get; init; }
     public int TimeoutSeconds { get; init; } = 120;
 }
@@ -225,6 +228,7 @@ public partial class App : Application
         string? scriptFile = null;
         string? url = null;
         string? outputFile = null;
+        string? junitFile = null;
         bool visible = false;
         int timeout = 120;
         int apiPort = 6923;
@@ -265,6 +269,12 @@ public partial class App : Application
                     if (i + 1 < args.Length)
                     {
                         outputFile = args[++i];
+                    }
+                    break;
+                case "--junit":
+                    if (i + 1 < args.Length)
+                    {
+                        junitFile = args[++i];
                     }
                     break;
                 case "--visible":
@@ -415,6 +425,7 @@ public partial class App : Application
             ScriptFile = scriptFile,
             Url = url,
             OutputFile = outputFile,
+            JUnitFile = junitFile,
             Visible = visible,
             TimeoutSeconds = timeout
         };

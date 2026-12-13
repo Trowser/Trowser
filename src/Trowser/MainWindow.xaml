@@ -636,6 +636,16 @@
                                VerticalAlignment="Center" FontSize="11" FontFamily="Segoe UI"/>
                 </Border>
 
+                <!-- Laws status (clickable to open the Laws tab of the Shadow dialog) -->
+                <Border x:Name="LawsStatusBorder" DockPanel.Dock="Right" HorizontalAlignment="Right"
+                        Margin="0,0,4,0" Cursor="Hand" Background="Transparent"
+                        CornerRadius="2" Padding="6,2" Visibility="Collapsed"
+                        MouseLeftButtonDown="LawsStatus_Click"
+                        ToolTip="Laws — click to open the Laws tab">
+                    <TextBlock x:Name="LawsStatusText" Text="Laws" Foreground="#888888"
+                               VerticalAlignment="Center" FontSize="11" FontFamily="Segoe UI"/>
+                </Border>
+
                 <!-- Navigation scope (clickable to edit) -->
                 <Border DockPanel.Dock="Right" HorizontalAlignment="Right"
                         Margin="0,0,4,0" Cursor="Hand" Background="Transparent"

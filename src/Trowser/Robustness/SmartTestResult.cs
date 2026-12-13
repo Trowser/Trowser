@@ -22,6 +22,9 @@ public class SmartTestOptions
     /// Overrides auto-scope from the current page and Settings for this run only.
     /// </summary>
     public string? Scope { get; init; }
+
+    /// <summary>Check loaded Laws after every action (page Laws, plus response/console Laws on that action's traffic). Default true.</summary>
+    public bool CheckLaws { get; init; } = true;
 }
 
 /// <summary>
@@ -41,7 +44,7 @@ public class SmartTestIssue
     /// <summary>The error or problem description.</summary>
     public string Issue { get; init; } = "";
 
-    /// <summary>Category: "js-error", "network-error", "http-5xx", "navigation", "dead-link", "page-error".</summary>
+    /// <summary>Category: "js-error", "network-error", "http-5xx", "navigation", "dead-link", "page-error", "law".</summary>
     public string IssueType { get; init; } = "";
 
     public override string ToString() =>
@@ -127,6 +130,7 @@ public class SmartTestResult
             var navErrors = Issues.Count(i => i.IssueType == "navigation");
             var deadLinks = Issues.Count(i => i.IssueType == "dead-link");
             var pageErrors = Issues.Count(i => i.IssueType == "page-error");
+            var lawIssues = Issues.Count(i => i.IssueType == "law");
 
             lines.Add($"RESULT: {Issues.Count} ISSUE(S) FOUND");
             if (jsErrors > 0) lines.Add($"  JavaScript errors:  {jsErrors}");
@@ -135,6 +139,7 @@ public class SmartTestResult
             if (navErrors > 0) lines.Add($"  Navigation blocked: {navErrors}");
             if (deadLinks > 0) lines.Add($"  Dead links:         {deadLinks}");
             if (pageErrors > 0) lines.Add($"  Page load errors:   {pageErrors}");
+            if (lawIssues > 0) lines.Add($"  Laws broken:        {lawIssues}");
             lines.Add("");
 
             if (includeDetails)

@@ -90,7 +90,9 @@ public partial class MainWindow
             SerendipityIntervalSeconds = _securityShadow.Config.SerendipityIntervalSeconds,
             SerendipityRandomize = _securityShadow.Config.SerendipityRandomize,
             LightLawBudgetMs = _securityShadow.Config.LightLawBudgetMs,
-            LawsMiningEnabled = _securityShadow.Config.LawsMiningEnabled
+            LawsMiningEnabled = _securityShadow.Config.LawsMiningEnabled,
+            LawProposalCards = _securityShadow.Config.LawProposalCards,
+            PassiveTransitionLaws = _securityShadow.Config.PassiveTransitionLaws
         };
         target.PowerMode = new Security.PowerModeConfig
         {
@@ -671,6 +673,8 @@ public partial class MainWindow
         if (!string.IsNullOrWhiteSpace(finding.Recommendation))
             sb.AppendLine($"Recommendation: {finding.Recommendation}");
         sb.AppendLine($"Occurrences: {finding.Occurrences}");
+        if (finding.Note != null)
+            sb.AppendLine(finding.Note);
         if (finding.Occurrences > 1 && finding.FormatSeenOnDomains() is { } domains)
             sb.AppendLine("Domains: " + domains);
         ChatPanelControl.PrefillWithTesterNotes(sb.ToString());
@@ -798,15 +802,24 @@ public partial class MainWindow
         ((Border)InterceptStatusText.Parent).ToolTip = tooltip;
     }
 
-    private void ShadowStatus_Click(object sender, MouseButtonEventArgs e)
+    private void ShadowStatus_Click(object sender, MouseButtonEventArgs e) => ShowShadowFindingsDialog(lawsTab: false);
+
+    private void LawsStatus_Click(object sender, MouseButtonEventArgs e) => ShowShadowFindingsDialog(lawsTab: true);
+
+    private void ShowShadowFindingsDialog(bool lawsTab, bool proposalsTab = false)
     {
         if (_shadowFindingsDialog != null)
         {
+            if (proposalsTab)
+                _shadowFindingsDialog.ShowProposalsTab();
+            else if (lawsTab)
+                _shadowFindingsDialog.ShowLawsTab();
             _shadowFindingsDialog.Activate();
             return;
         }
 
         var dlg = new ShadowFindingsDialog(this, _securityShadow, _lawService);
+        dlg.ExploreReproOpenRequested += OpenReproScriptInScriptConsole;
         _shadowFindingsDialog = dlg;
         dlg.AskAiRequested += SendShadowFindingToChat;
         dlg.SettingsRequested += ShowExperimentalSettings;
@@ -837,10 +850,88 @@ public partial class MainWindow
                 _shadowFindingsDialog = null;
         };
         dlg.Show();
+        if (proposalsTab)
+            dlg.ShowProposalsTab();
+        else if (lawsTab)
+            dlg.ShowLawsTab();
+    }
+
+    /// <summary>Loads an explore repro (<c>repro-*.csx</c>) into the Script Console; Run replays it and asserts the Law.</summary>
+    private void OpenReproScriptInScriptConsole(string path)
+    {
+        try
+        {
+            if (!File.Exists(path))
+            {
+                StatusText.Text = $"Repro script not found: {path}";
+                return;
+            }
+
+            SetScriptConsoleLawCatalogSource(null);
+            ScriptInput.Text = File.ReadAllText(path);
+            IsScriptPanelVisible = true;
+            StatusText.Text = $"Repro loaded from {path} — Run to replay it.";
+        }
+        catch (Exception ex)
+        {
+            StatusText.Text = $"Could not open repro: {ex.Message}";
+        }
+    }
+    private System.Windows.Threading.DispatcherTimer? _lawsStatusTimer;
+
+    /// <summary>Law results can arrive many per second (Shadow, passive checks, explore); refresh the chip at most twice a second.</summary>
+    private void ScheduleLawsStatusRefresh()
+    {
+        void Arm()
+        {
+            _lawsStatusTimer ??= CreateLawsStatusTimer();
+            if (!_lawsStatusTimer.IsEnabled)
+                _lawsStatusTimer.Start();
+        }
+
+        if (Dispatcher.CheckAccess())
+            Arm();
+        else
+            Dispatcher.BeginInvoke(Arm);
+    }
+
+    private System.Windows.Threading.DispatcherTimer CreateLawsStatusTimer()
+    {
+        var timer = new System.Windows.Threading.DispatcherTimer { Interval = TimeSpan.FromMilliseconds(500) };
+        timer.Tick += (_, _) =>
+        {
+            timer.Stop();
+            UpdateLawsStatusDisplay();
+        };
+        return timer;
+    }
+
+    private void UpdateLawsStatusDisplay()
+    {
+        if (!_securityShadow.Config.LawsEnabled)
+        {
+            LawsStatusBorder.Visibility = Visibility.Collapsed;
+            return;
+        }
+
+        var active = _lawService.ActiveLaws();
+        var counts = Laws.LawStatus.Count(active);
+        LawsStatusBorder.Visibility = Visibility.Visible;
+        LawsStatusText.Text = counts.ChipText;
+        var color = counts.Violated > 0 ? "#F44747" : counts.Holding > 0 ? "#4EC9B0" : "#888888";
+        LawsStatusText.Foreground = new SolidColorBrush((Color)ColorConverter.ConvertFromString(color));
+
+        var tooltip = $"Laws — {counts.Total} active\n";
+        tooltip += $"Holding: {counts.Holding}\nViolated: {counts.Violated}\nNot exercised yet: {counts.Unexercised}\n";
+        if (!_securityShadow.Enabled)
+            tooltip += "Shadow is off: Laws run only on Check now / scripts\n";
+        tooltip += "\nClick to open the Laws tab";
+        LawsStatusBorder.ToolTip = tooltip;
     }
 
     private void UpdateShadowStatusDisplay()
     {
+        UpdateLawsStatusDisplay();
         if (!_securityShadow.Enabled)
         {
             ShadowStatusText.Text = "Shadow: off";
@@ -1204,14 +1295,20 @@ public partial class MainWindow
 
     private void ApplyShadowLawSettings(ExperimentalDialog exp) =>
         ApplyShadowLawSettings(
-            exp.ShadowLawsEnabled,
+            _securityShadow.Config.LawsEnabled,
             exp.ShadowLawsMining,
             exp.ShadowRunHeavyAfterQuicktest,
-            exp.ShadowSerendipityTimer);
+            exp.ShadowSerendipityTimer,
+            proposalCards: exp.ShadowLawProposalCards);
 
-    private void ApplyShadowLawSettings(bool lawsEnabled, bool lawsMining, bool runHeavyAfterScript, bool serendipity)
+    private void ApplyShadowLawSettings(bool lawsEnabled, bool lawsMining, bool runHeavyAfterScript, bool serendipity,
+        bool? passiveTransitionLaws = null, bool? proposalCards = null)
     {
         _securityShadow.Config.LawsEnabled = lawsEnabled;
+        if (passiveTransitionLaws.HasValue)
+            _securityShadow.Config.PassiveTransitionLaws = passiveTransitionLaws.Value;
+        if (proposalCards.HasValue)
+            _securityShadow.Config.LawProposalCards = proposalCards.Value;
         _securityShadow.Config.LawsMiningEnabled = lawsMining;
         _securityShadow.Config.RunHeavyAfterQuicktest = runHeavyAfterScript;
         _securityShadow.Config.SerendipityTimerEnabled = serendipity;
@@ -1298,7 +1395,9 @@ public partial class MainWindow
                 dialog.ShadowLawsEnabled,
                 dialog.ShadowLawsMining,
                 dialog.ShadowRunHeavyAfterQuicktest,
-                dialog.ShadowSerendipityTimer);
+                dialog.ShadowSerendipityTimer,
+                dialog.ShadowPassiveTransitionLaws,
+                dialog.ShadowLawProposalCards);
             UpdateShadowStatusDisplay();
 
             _powerMode.Configure(dialog.PowerModeEnabled, dialog.PowerModeShowOverlays);

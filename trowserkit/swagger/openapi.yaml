@@ -9378,3 +9378,73 @@ paths:
       responses:
         "200":
           description: Success
+
+
+  /api/laws/explore:
+    post:
+      operationId: post_laws_explore
+      tags: [Other]
+      summary: "POST /api/laws/explore — laws explore"
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+      responses:
+        "200":
+          description: Success
+
+
+  /api/laws/transition-check:
+    post:
+      operationId: post_laws_transition_check
+      tags: [Other]
+      summary: "POST /api/laws/transition-check — laws transition check"
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+      responses:
+        "200":
+          description: Success
+
+
+  /api/laws/mine:
+    post:
+      operationId: post_laws_mine
+      tags: [Other]
+      summary: "Rank what mining has observed so far and refresh the proposal list now (mining also ranks on its own as traffic arrives)."
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+      responses:
+        "200":
+          description: Success
+
+
+  /api/laws/report:
+    get:
+      operationId: get_laws_report
+      tags: [Other]
+      summary: "The **Laws report** for this session, built from every verdict recorded so far (Shadow, `CheckLaws`, explore, transition…"
+      responses:
+        "200":
+          description: Success
+
+
+  /api/laws/proposals/clear:
+    post:
+      operationId: post_laws_proposals_clear
+      tags: [Other]
+      summary: "POST /api/laws/proposals/clear — laws proposals clear"
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+      responses:
+        "200":
+          description: Success

@@ -28,6 +28,17 @@ public class ShadowFinding
     public string? Recommendation { get; init; }
     public int Occurrences { get; set; } = 1;
 
+    /// <summary>Times this finding was reported, including repeats on a URL already listed.</summary>
+    public int Hits { get; set; } = 1;
+
+    /// <summary>Law findings: times the Law held after it was first violated.</summary>
+    public int HeldCount { get; set; }
+
+    /// <summary>"Intermittent — violated 2×, held 5× since first violation" for Laws that also held; otherwise null.</summary>
+    public string? Note => HeldCount > 0
+        ? $"Intermittent — violated {Hits}×, held {HeldCount}× since first violation"
+        : null;
+
     /// <summary>URLs where this finding was seen (populated when deduplication merges occurrences).</summary>
     public List<string> SeenOnUrls { get; set; } = [];
 
@@ -145,11 +156,25 @@ public class ShadowConfig
     public int SerendipityIntervalSeconds { get; set; } = 300;
     public bool SerendipityRandomize { get; set; } = true;
 
-    /// <summary>Wall-clock budget for Law evaluation during Shadow Light.</summary>
+    /// <summary>Wall-clock budget for Law evaluation during Shadow Light (confirmation re-reads of failing Laws not included).</summary>
     public int LightLawBudgetMs { get; set; } = 150;
+
+    public const int MinLightLawBudgetMs = 50;
+    public const int MaxLightLawBudgetMs = 10_000;
+
+    public static int ClampLightLawBudget(int ms) => Math.Clamp(ms, MinLightLawBudgetMs, MaxLightLawBudgetMs);
 
     /// <summary>Passive Law mining from network observations.</summary>
     public bool LawsMiningEnabled { get; set; }
+
+    /// <summary>
+    /// While mining, raise a review-lane Decision card for the best new proposal (one open at a time,
+    /// a few per session). Off: proposals only appear in Shadow → Laws → Proposals.
+    /// </summary>
+    public bool LawProposalCards { get; set; } = true;
+
+    /// <summary>Check <c>After(LawAction...)</c> Laws when the tester performs the action (reads the watched facts just before it).</summary>
+    public bool PassiveTransitionLaws { get; set; } = true;
 
     /// <summary>
     /// Pre-default-on installs persisted Shadow as off with audits <c>all</c>.
@@ -253,11 +278,10 @@ public class ShadowConfig
     {
         if (string.IsNullOrWhiteSpace(sourceFile) || LawService.IsEphemeralScriptSource(sourceFile))
             return;
-        var key = NormalizeLawSourceKey(sourceFile) ?? sourceFile;
+        // null means every file is active; adding one must not untick the rest.
         if (ActiveLawSources == null)
-            ActiveLawSources = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { key };
-        else
-            ActiveLawSources.Add(key);
+            return;
+        ActiveLawSources.Add(NormalizeLawSourceKey(sourceFile) ?? sourceFile);
     }
 }
 
@@ -850,27 +874,44 @@ public class SecurityShadowManager
         });
     }
 
-    /// <summary>When a Law passes on a URL, drop that URL from the merged failure (other pages keep the finding).</summary>
-    public void ClearLawFailureForUrl(string lawName, string? pageUrl)
+    /// <summary>
+    /// A Law held where it was violated before. The finding stays (an intermittent violation is what a tester
+    /// wants to see); it is marked intermittent. It clears when dismissed or when the Law source changes.
+    /// </summary>
+    public void NoteLawHeld(string lawName, string? pageUrl)
     {
-        if (string.IsNullOrWhiteSpace(lawName) || string.IsNullOrWhiteSpace(pageUrl))
+        if (string.IsNullOrWhiteSpace(lawName))
             return;
 
-        var title = $"Law: {lawName}";
-        var key = $"laws|{title}";
+        var key = $"laws|Law: {lawName}";
         lock (_lock)
         {
-            if (!_dedup.TryGetValue(key, out var existing))
-                return;
+            if (_dedup.TryGetValue(key, out var existing))
+                existing.HeldCount++;
+        }
+    }
 
-            existing.SeenOnUrls.RemoveAll(u => u.Equals(pageUrl, StringComparison.OrdinalIgnoreCase));
-            if (existing.SeenOnUrls.Count == 0)
-            {
-                _findings.RemoveAll(f =>
-                    f.Audit.Equals("laws", StringComparison.OrdinalIgnoreCase)
-                    && f.Title.Equals(title, StringComparison.Ordinal));
-                _dedup.Remove(key);
-            }
+    /// <summary>Remove Shadow findings of the named Laws (their source changed, so old violations are stale).</summary>
+    public int ClearLawFindings(IEnumerable<string> lawNames)
+    {
+        var titles = new HashSet<string>(
+            lawNames.SelectMany(n => new[] { $"Law: {n}", $"Law error: {n}" }),
+            StringComparer.Ordinal);
+        if (titles.Count == 0)
+            return 0;
+
+        lock (_lock)
+        {
+            var removed = _findings.RemoveAll(f =>
+                (f.Audit.Equals("laws", StringComparison.OrdinalIgnoreCase)
+                 || f.Audit.Equals("law-runtime", StringComparison.OrdinalIgnoreCase))
+                && titles.Contains(f.Title));
+            foreach (var k in _dedup.Keys.Where(k =>
+                         (k.StartsWith("laws|", StringComparison.OrdinalIgnoreCase)
+                          || k.StartsWith("law-runtime|", StringComparison.OrdinalIgnoreCase))
+                         && titles.Contains(k[(k.IndexOf('|') + 1)..])).ToList())
+                _dedup.Remove(k);
+            return removed;
         }
     }
 
@@ -1402,6 +1443,7 @@ public class SecurityShadowManager
                 if (_dedup.TryGetValue(key, out var existing))
                 {
                     existing.Timestamp = DateTime.UtcNow;
+                    existing.Hits++;
                     if (!string.IsNullOrEmpty(finding.Url)
                         && !existing.SeenOnUrls.Contains(finding.Url, StringComparer.OrdinalIgnoreCase))
                     {
@@ -1598,6 +1640,7 @@ public class SecurityShadowManager
             {
                 lines.Add($"  [{f.Severity}] {f.Title}");
                 if (f.Occurrences > 1) lines.Add($"    Occurrences: {f.Occurrences}");
+                if (f.Note != null) lines.Add($"    {f.Note}");
                 if (f.Occurrences > 1 && f.FormatSeenOnDomains() is { } domains)
                     lines.Add($"    Domains: {domains}");
                 lines.Add($"    {f.Description}");

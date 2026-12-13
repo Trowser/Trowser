@@ -307,25 +307,43 @@ Laws are small read-only invariants (`.csx`) — not full test scripts. No Navig
 
 ### Fluent API (in scripts or Law files)
 ```csharp
-Site("example.com"); // optional host filter for following Laws in this file
+Site("example.com", culture: "sv-SE"); // optional host filter and number culture for following Laws
 Law("Page has title")
     .OnPage("/app/*")
-    .Expect((PageFacts p) => !string.IsNullOrWhiteSpace(p.Title));
+    .Expect(p => !string.IsNullOrWhiteSpace(p.Title));
 Law("No 500 on API")
     .OnResponse("GET /api/*")
-    .Expect((ResponseFacts r) => r.Status < 500);
-Law("Cart total = sum of lines")
+    .Forbid(r => r.Status >= 500);
+Law("Cart adds up")
     .OnPage("/cart*")
-    .When((PageFacts p) => p.Count(".line") > 0)
-    .Expect((PageFacts p) => p.Number(".total").ApproxEquals(p.Numbers(".line .price"), 0.01))
-    .Severity(Severity.High).Confirm();
+    .When(p => p.Count(".line") > 0)
+    .Expect("total", p => Must.ApproxEqual(p.Money(".total"), p.Amounts(".line .price")))
+    .Expect("rows", p => p.Every(".line", row => row.Number(".qty") > 0))
+    .Severity(Severity.High);
+Law("Page shows API total")
+    .OnPage("/cart*")
+    .Expect(p => Must.ApproxEqual(p.Money(".total"), p.Response("GET /api/cart*").Json.Number("total")));
+Law("User never changes")
+    .Expect(p => p.Session.Same("user", p.Text("#user")));
+Law("Reload keeps the cart")                   // transition Law: b = before, a = after
+    .OnPage("/cart*")
+    .Across(Transition.Reload)
+    .Expect((b, a) => Must.Equal(b.Count(".line"), a.Count(".line")));
+Law("Add adds exactly one")                     // action Law: also checked when YOU click it
+    .OnPage("/product/*")
+    .After(LawAction.Click("#add"))
+    .Expect((b, a) => Must.Equal(a.Number(".badge"), b.Number(".badge") + 1));
 ```
 
-Type lambda parameters: `(PageFacts p)`, `(ResponseFacts r)`, `(ConsoleFacts c)`.
-PageFacts: `p.Url`, `p.Path`, `p.Host`, `p.Title`, `p.Text("css")`, `p.Texts("css")`, `p.Value("input")`, `p.Exists`, `p.Visible`, `p.Count`, `p.Attr("sel","attr")`, `p.Number`, `p.Numbers`.
-ResponseFacts: `r.Status`, `r.Method`, `r.Url`, `r.Body`, `r.Header(n)`, `r.Cookie(n)`, `r.Json.String/Number/HasValue("items[0].id")`, `r.Json.Count("items")`, `r.Json.Numbers("items","price")`, `r.Json.IsValid`.
-Optional: `.When(...)`, `.Forbid(...)` (fails when true), `.Severity(...)`, `.Tags(...)`, `.Confirm()`.
-Triggers: `OnPage` (Shadow Light+Heavy), `OnResponse`/`OnConsole` (live traffic), `OnAction`/`OnTimer` (page facts, Shadow Heavy only).
+Pick the trigger first; lambdas need no types after that.
+PageFacts: `p.Url`, `p.Path`, `p.Host`, `p.Title`, `p.Text("css")`, `p.Texts("css")`, `p.Value("input")`, `p.Exists`, `p.Visible`, `p.Count`, `p.Attr("sel","attr")`, `p.Number` (last number), `p.Money` (amount next to a currency; `1 234,50 kr`, `$1,234.50`), `p.Numbers`, `p.Amounts`, `p.Every/Any/None(".row", row => ...)`, `p.Response/Responses/HasResponse("GET /api/x*")`, `p.Session.Same/Increasing/NonDecreasing/SeenBefore/Count/First/Previous`.
+ResponseFacts: `r.Status`, `r.Method`, `r.Url`, `r.Body`, `r.Header(n)`, `r.Cookie(n)`, `r.DurationMs`, `r.Truncated`, `r.Json.String/Number/HasValue/Kind("items[0].id")`, `r.Json.Count("items")`, `r.Json.Numbers("items","price")`, `r.Json.Strings(...)`, `r.Json.Each("items", i => ...)`, `r.Json.IsValid`, `r.Session`.
+Must: `Must.Equal`, `ApproxEqual(total, parts)`, `AtLeast/AtMost/Between`, `Contains/NotContains/Matches`, `OneOf/Unique/Sorted/NotEmpty`, `Hold(cond, "why")` — return bool and explain failures in the evidence.
+Optional: `.When(...)`, `.Expect("name", ...)`/`.Forbid("name", ...)` (named checks), `.Severity(...)`, `.Tags(...)`, `.Confirm(false)` (failures are re-checked once by default), `.FromAnyHost()` (response Laws see first-party traffic only by default).
+Triggers: `OnPage` (every page; default), `OnResponse`/`OnConsole` (live traffic), `OnDemand`/`OnTimer`/`OnAction` (page facts, on demand only). `ResetLawMemory()` forgets `p.Session`.
+Transitions: `Across(Transition.Reload | BackForward | Viewport(390, 844) | Offline(3000) | DoubleSubmit("#save"))`; actions: `After(LawAction.Click(css) | Fill(css, value) | Press("Enter", css?) | Select(css, value))`. Action Laws are checked passively when you perform the action (Settings → Shadow; `.Passive(false)` per Law). `await CheckTransitionLaws(transition: "reload", safetyMode: "safe")` performs them (DoubleSubmit needs "active"); `AssertTransitionLaws(...)` throws.
+Explore: `var r = await ExploreWithLaws(durationSeconds: 60, seed: 1234, maxSteps: 40, safetyMode: "safe");` — random clicks/fills/reloads checked by Laws after every step; stops at the first broken Law, shrinks the steps and writes `Laws\repro\repro-<law>-<time>.csx`. Same seed → same choices. Single identity: login/logout links are skipped.
+Report: `LawsReport("markdown")` (json|markdown|html|junit) — every Law with held / violated per page or endpoint / never exercised and why; `WriteLawsJUnit("laws.xml")` writes JUnit (CLI: `--junit laws.xml`). `AssertLaws` throws `LawAssertionException` (`LawNames`, `Failures`); in `--run` it exits with code 1. Mining (`lawsMining`) proposes Laws from traffic and pages; review them in Shadow → Laws → Proposals.
 Sandbox: LINQ, collections, strings, math, Regex, JSON and fact types only; I/O, reflection, Task.Run, Environment are rejected. `--safe` blocks validate/add/replace/delete/author/accept.
 
 ### Script Console vs saved Laws

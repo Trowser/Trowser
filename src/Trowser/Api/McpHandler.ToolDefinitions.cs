@@ -784,6 +784,8 @@ public partial class McpHandler
                 ("severity", SStr("Filter findings by minimum severity: 'info', 'low', 'medium', 'high', 'critical'")),
                 ("laws", SBool("Enable Law invariant checks (Shadow Light on navigation, Heavy on demand). Default true when Shadow is enabled.")),
                 ("lawsMining", SBool("Propose new Laws from browsing patterns (Experimental). Requires laws=true.")),
+                ("lawProposalCards", SBool("While mining, ask about the best new proposal with a review Decision card (default true).")),
+                ("lightLawBudgetMs", SInt("Time budget (ms) for page Laws on each Shadow Light run, 50–10000 (default 150). Confirmation re-reads of failing Laws are not counted.")),
                 ("runHeavyAfterQuicktest", SBool("Run Shadow Heavy after each script/quicktest")),
                 ("serendipityTimer", SBool("Run Shadow Heavy once when enabled, then on an interval while Trowser runs")),
                 ("serendipityIntervalSeconds", SInt("Serendipity interval seconds (default 300)")),
@@ -804,17 +806,32 @@ public partial class McpHandler
             "Playbook for a new invariant: (1) action validate or author with natural language, (2) action add with compilable code (no await CheckLaws — that is Script Console only), " +
             "(3) browser_security_shadow laws=true, (4) browser_navigate target, (5) action check or browser_shadow_check. " +
             "Script one-offs: browser_run_script with Law(...) then await CheckLaws() (script scope) or CheckLaws(allLoaded: true). " +
-            "See browser_scripting_help topic=laws. REST: GET /api/laws, POST /api/laws/validate|add|author, GET/POST /api/laws/proposals/*.",
+            "Transition Laws (.Across(Transition.Reload) / .After(LawAction.Click(...))): action transition-check performs each transition on the current page and compares before/after. " +
+            "Action explore runs seeded random actions with every loaded Law as oracle, stops on the first violation, shrinks the steps and writes a repro .csx. Both act on the page and are blocked in --safe. " +
+            "Action report summarizes every Law this session (held / violated and where / never exercised) as markdown (default), json, html or junit. Action mine re-ranks what Laws mining observed into proposals. " +
+            "See browser_scripting_help topic=laws. REST: GET /api/laws, GET /api/laws/report, POST /api/laws/check|transition-check|explore|validate|add|author|mine, GET/POST /api/laws/proposals/*.",
             Schema(
-                ("action", SStr("list (default), check, proposals, validate, author, accept, reject, add, replace, delete")),
+                ("action", SStr("list (default), check, transition-check, explore, proposals, mine, report, validate, author, accept, reject, clear-proposals, add, replace, delete")),
                 ("code", SStr("Law C# source for validate, add, or replace")),
                 ("text", SStr("Natural language for author")),
                 ("id", SStr("Proposal id for accept/reject")),
+                ("severity", SStr("For accept: override the proposal's severity (Info, Low, Medium, High, Critical)")),
+                ("similar", SBool("For reject: also stop proposing this kind of Law for the same field or element on this site (default false)")),
+                ("minObservations", SInt("For mine: samples needed before an invariant is proposed (default 5)")),
+                ("format", SStr("For report: markdown (default), json, html or junit")),
                 ("fileName", SStr("Target .csx for add/replace/delete (default custom.csx)")),
-                ("path", SStr("For delete: full path to user Law file (alternative to fileName)")),
+                ("path", SStr("For delete: full path to user Law file (alternative to fileName). For report: also write the report to this file (refused in --safe)")),
                 ("nameFilter", SStr("For check: substring filter on Law name")),
                 ("allLoaded", SBool("For check: true = embedded+user Laws (default); false = Laws declared in current script run only")),
-                ("includeTraffic", SBool("For check: replay session network + console buffers through response/console Laws (default false)"))
+                ("includeTraffic", SBool("For check: replay session network + console buffers through response/console Laws (default false)")),
+                ("resetMemory", SBool("For check: forget what Laws remembered across pages (p.Session) before checking (default false)")),
+                ("transition", SStr("For transition-check: only this transition — reload, back-forward, viewport, offline, double-submit, click, fill, press, select")),
+                ("safetyMode", SStr("For transition-check/explore: safe (default) | active (allows DoubleSubmit and form submissions) | aggressive")),
+                ("durationSeconds", SInt("For explore: time budget in seconds (default 60, 5-1800)")),
+                ("maxSteps", SInt("For explore: maximum actions (default 40, 1-500)")),
+                ("seed", SInt("For explore: replay the same choices (printed in every report)")),
+                ("shrink", SBool("For explore: shrink the trail to the fewest steps that still break the Law (default true)")),
+                ("scope", SStr("For explore: navigation scope (default: the current site)"))
             )),
 
         Tool("browser_firewall_test",

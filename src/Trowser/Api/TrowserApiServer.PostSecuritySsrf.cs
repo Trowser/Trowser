@@ -640,6 +640,15 @@ private async Task HandlePostSecurityShadow(HttpListenerRequest request, HttpLis
             shadow.Config.SerendipityIntervalSeconds = body.GetInt("serendipityIntervalSeconds", shadow.Config.SerendipityIntervalSeconds);
         if (body.HasProperty("lawsMining"))
             shadow.Config.LawsMiningEnabled = body.GetBool("lawsMining");
+        if (body.HasProperty("lawProposalCards"))
+            shadow.Config.LawProposalCards = body.GetBool("lawProposalCards");
+        if (body.HasProperty("lightLawBudgetMs"))
+            shadow.Config.LightLawBudgetMs = ShadowConfig.ClampLightLawBudget(
+                body.GetInt("lightLawBudgetMs", shadow.Config.LightLawBudgetMs));
+
+        string[] ignoredFields = body.RootElement.ValueKind == System.Text.Json.JsonValueKind.Object
+            ? body.RootElement.EnumerateObject().Select(p => p.Name).Where(n => !ShadowConfigFields.Contains(n)).ToArray()
+            : [];
 
         await WriteSuccess(response, new
         {
@@ -654,11 +663,22 @@ private async Task HandlePostSecurityShadow(HttpListenerRequest request, HttpLis
             heavyQuicktests = shadow.Config.HeavyQuicktests.ToArray(),
             runHeavyAfterQuicktest = shadow.Config.RunHeavyAfterQuicktest,
             serendipityTimer = shadow.Config.SerendipityTimerEnabled,
-            message = enabled
+            lawsMining = shadow.Config.LawsMiningEnabled,
+            lightLawBudgetMs = shadow.Config.LightLawBudgetMs,
+            ignoredFields = ignoredFields.Length > 0 ? ignoredFields : null,
+            message = (enabled
                 ? "Shadow armed. Will audit on each navigation."
-                : "Shadow disabled."
+                : "Shadow disabled.")
+                + (ignoredFields.Length > 0 ? $" Unknown field(s) ignored: {string.Join(", ", ignoredFields)}." : "")
         });
     }
+
+    private static readonly HashSet<string> ShadowConfigFields = new(StringComparer.Ordinal)
+    {
+        "enabled", "audits", "scope", "suggestions", "deduplication", "notifyGui", "laws", "disabledLaws",
+        "activeLawSources", "lightQuicktests", "heavyQuicktests", "runHeavyAfterQuicktest", "serendipityTimer",
+        "serendipityIntervalSeconds", "lawsMining", "lawProposalCards", "lightLawBudgetMs"
+    };
 
 private async Task HandleGetSecurityShadow(HttpListenerRequest request, HttpListenerResponse response)
     {
@@ -718,6 +738,7 @@ private async Task HandleGetSecurityShadow(HttpListenerRequest request, HttpList
                 recommendation = f.Recommendation,
                 firstSeen = f.FirstSeen,
                 occurrences = f.Occurrences,
+                note = f.Note,
                 seenOnUrls = f.SeenOnUrls.Count > 0 ? f.SeenOnUrls : null,
                 seenOnDomains = f.SeenOnDomains.Count > 0 ? f.SeenOnDomains : null
             }),

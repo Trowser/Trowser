@@ -1423,8 +1423,8 @@ public partial class McpHandler
         var content = format == "json"
             ? JournalBundle.Serialize(entries, Host?.PointerStore)
             : format == "html"
-                ? JournalReportGenerator.GenerateHtml(entries, sessionFile)
-                : JournalReportGenerator.GenerateMarkdown(entries, sessionFile);
+                ? JournalReportGenerator.GenerateHtml(entries, sessionFile, lawsHtml: _context.Laws?.BuildReportIfAnyRan()?.ToHtml())
+                : JournalReportGenerator.GenerateMarkdown(entries, sessionFile, lawsMarkdown: _context.Laws?.BuildReportIfAnyRan()?.ToMarkdown());
 
         var path = GetString(args, "path");
         string? savedPath = null;

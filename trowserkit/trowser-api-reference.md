@@ -2235,31 +2235,41 @@ Shadow — continuous ambient analysis on every navigation. **Off by default** a
 | `runHeavyAfterQuicktest` | Run Shadow Heavy after each Script Console run |
 | `serendipityTimer` | Periodic Shadow Heavy |
 | `serendipityIntervalSeconds` | Base interval for serendipity timer |
-| `lawsMining` | Passive JSON field observation → Law proposals |
+| `lawsMining` | Passive observation → Law proposals: JSON responses (one response shape per endpoint, amounts and quantities that never go negative, enums, formats, unique-id lists) and, after each Shadow Light run, a small page sample (value display formats, table columns that are never empty, page value = response field, on-page sums) |
+| `lawProposalCards` | While mining, ask about the best new proposal with a review **Decision** card (Accept / Accept as Low / Edit first / Reject / Never propose similar). One open card at a time, at most 5 per session; default true |
+| `lightLawBudgetMs` | Time for page Laws on each Shadow Light run, 50–10000 ms (default 150; clamped). Confirmation re-reads of failing Laws run after the budgeted pass and do not count against it. Session only; the persisted default is in Settings. |
+
+The response echoes the Law settings (`laws`, `lawsMining`, `lightLawBudgetMs`, …). Fields the endpoint does not know are listed in `ignoredFields` and named in `message`, instead of being dropped silently.
 
 ### POST /api/shadow/check
-Run **Shadow Heavy** now on the UI thread: all page-fact Laws — `OnPage`, plus `OnAction` and `OnTimer` Laws, which run **only** in Heavy — and the configured heavy quicktests (read-only `@effects none` ones only). **MCP:** `browser_shadow_check` (lists non-passing Laws with evidence).
+Run **Shadow Heavy** now on the UI thread: all page-fact Laws — `OnPage`, plus on-demand `OnDemand`, `OnAction` and `OnTimer` Laws, which run **only** in Heavy (transition and action Laws are not run here; they act on the page — use `POST /api/laws/transition-check`) — and the configured heavy quicktests (read-only `@effects none` ones only). **MCP:** `browser_shadow_check` (lists non-passing Laws with evidence).
 
 Response includes `message` (`SummaryLine`), `ran`, `lawsEvaluated`, `lawPasses`, `lawFailures`, `lawNotApplicable`, `lawErrors`, `heavyQuicktestsRun`, `pageUrl`, optional `skippedReason`, and `results[]` (non-passing Laws only — **Fail** and **Error**; **NotApplicable** is counted in `lawNotApplicable` but omitted from `results[]`: `name`, `verdict`, `severity`, `message`, `evidence`, `source`).
 
-**Shadow Light** (after each navigation of the active tab) evaluates `OnPage` Laws within `LightLawBudgetMs`. A newer navigation cancels a pending run. Laws that do not fit in the budget are reported as one aggregated Info finding (`audit: law-budget`). Response/console Laws run as traffic arrives. DOM facts for all applicable Laws are fetched in a single page round trip. `.Confirm()` re-reads facts after ~250 ms before reporting a failure.
+**Shadow Light** (after each navigation of the active tab) evaluates `OnPage` Laws within `lightLawBudgetMs`. A newer navigation cancels a pending run. Laws that do not fit in the budget were not checked at all, so they are reported as one aggregated **Low** finding (`audit: law-budget`) that names them; raise the budget, mark slow Laws `.Cost(LawCostClass.Heavy)` (they run last), or check the page with `POST /api/shadow/check`. Response/console Laws run as traffic arrives. DOM facts for all applicable Laws are fetched in a single page round trip. A failing Law re-reads its facts once before it is reported (`.Confirm(false)` turns this off); the retry's verdict wins. In Shadow Light the re-reads happen together after every Law had its turn, after one shared ~250 ms wait, so a failing Law never pushes other Laws out of the budget. A Law that later holds again keeps its finding, with `note`: "Intermittent — violated n×, held m× since first violation". Editing a Law file clears that file's Law findings and its session memory. Response Laws see only first-party responses (the page's site, or hosts matching `Site(...)`) unless they call `.FromAnyHost()`.
 
 ### Laws: sandbox and safe mode
 Law code is compiled and checked against an **allowlist** before it ever runs. It may use LINQ, collections, strings, math, `Regex`, `System.Text.Json` read types, and the Law fact types. It may not use `#r`/`#load`, I/O, networking, processes, reflection (`GetType()`, `typeof(...).Assembly`), threading (`Task.Run`), or `Environment`. Code that fails compilation or the sandbox is never executed, including by `validate`. When an edited user file fails to compile, the last good version stays loaded and the errors appear in `diagnostics[]`.
 
-`--safe` blocks Law **code** operations: `POST /api/laws/validate|add|replace|delete|author|proposals/accept` and the matching `browser_laws` actions (`validate`, `add`, `replace`, `delete`, `author`, `accept`). These remain allowed: `list`, `check`, `proposals`, `reject`, and `POST /api/shadow/check`.
+`--safe` blocks Law **code** operations: `POST /api/laws/validate|add|replace|delete|author|proposals/accept` and the matching `browser_laws` actions (`validate`, `add`, `replace`, `delete`, `author`, `accept`). These remain allowed: `list`, `check`, `proposals`, `reject`, `mine`, `report` (without `path`), and `POST /api/shadow/check`.
 
 ### Built-in Law pack
 Embedded Laws (Quicktests → Laws) are always **loaded**; choose which Law **files** run in Shadow with `activeLawSources` (Shadow → Laws tab) or mute individual Laws with `disabledLaws`. Generic embedded Laws report at **Low/Info**:
 
-- **WebPhysics** — the document has a title.
-- **GenericWebLaws** — `html[lang]`, viewport meta, `img` missing `alt` attribute (empty `alt=""` is allowed), rendering leaks in visible text (`[object Object]`, `NaN`, unrendered `{{x}}`/`${x}`), password fields on plain-HTTP pages other than localhost, server stack traces in responses, and framework dev-mode warnings in the console.
+- **WebPhysics** — the document has a title; first-party requests do not return 5xx; JSON responses (not truncated, not 204/304) parse as JSON.
+- **GenericWebLaws** — `html[lang]`, viewport meta, `img` missing `alt` attribute (empty `alt=""`, `role=presentation` and `aria-hidden=true` are allowed), rendering leaks in visible text (`[object Object]`, `NaN`, `Invalid Date`, unrendered `{{x}}`/`${x}`), password fields on plain-HTTP pages other than localhost, server stack traces in responses, and framework dev-mode warnings in the console.
 - **RequiredForbiddenStrings** — forbidden error-UI strings, plus an editable template of required strings.
 
-The user-folder seed `ExampleLaw.csx` contains commented business-invariant examples: cart arithmetic, API contracts, and cookie flags.
+The user-folder seed `ExampleLaw.csx` contains commented business-invariant examples: cart arithmetic with `p.Money` and `Must`, per-row checks with `p.Every`, page-vs-API with `p.Response`, a value that must not change across pages with `p.Session`, API contracts, and cookie flags.
+
+### Laws DSL (authoring)
+
+Laws are `.csx` invariants: `Site(...)`, `Law("name").OnPage("/path")`, `OnResponse("GET /api/*")`, `OnConsole(...)`, `Expect` / `Forbid`, transition/action Laws, and `CheckLaws` / `ExploreWithLaws`. **`OnPage` and `OnResponse` patterns match the URL path** (query strings ignored), so `OnPage("/cart")` applies to `/cart?step=2` and `/cart/`. A literal path names that one page or endpoint: `OnResponse("GET /api/articles")` does **not** apply to `/api/articles/my-slug/comments`. Use `*` for explicit wildcards (`/product/*`); `*` also spans `/`.
+
+Full API, fact types (`PageFacts`, `ResponseFacts`), `Must.*`, Shadow behavior, and REST/MCP workflow: [scripting-reference.md — Laws (invariants)](scripting-reference.md#laws-invariants). MCP cheat sheet: `browser_scripting_help` with `topic=laws`.
 
 ### GET /api/laws
-List loaded Laws and compile diagnostics (`laws[]`, `diagnostics[]`).
+List loaded Laws and compile diagnostics (`laws[]`, `diagnostics[]`). Each Law has `passCount`, `failCount`, `notApplicableCount` and `topNotApplicableReason` (`{ reason, count }`, e.g. the `When` guard — why a Law never ran). `sessionMemoryKeys` counts values Laws remember across pages. Diagnostics read `file(line,col): CSxxxx: message — Hint: …`. Duplicate Law **names** in one file (or across loaded files) fail validation with a clear error.
 
 ### POST /api/laws/validate
 Body: `{ "code": "<Law .csx C#>" }` → `{ "valid", "errors" }`. The code is compiled and checked by the sandbox. It runs once, against a throwaway registry, only if both checks pass. Blocked in `--safe`.
@@ -2274,20 +2284,53 @@ Overwrite a user Law file: `{ "fileName", "code" }` → `{ "valid", "path", "err
 Delete a user Law file: `{ "fileName" }` or `{ "path" }`.
 
 ### POST /api/laws/check
-Run Laws on the UI thread: `{ "nameFilter?", "allLoaded": true, "includeTraffic": false }` → `{ "passed", "failed", "results[]", "responseEntriesChecked?", "consoleEntriesChecked?" }`.
+Run Laws on the UI thread: `{ "nameFilter?", "allLoaded": true, "includeTraffic": false, "resetMemory": false }` → `{ "passed", "failed", "results[]", "responseEntriesChecked?", "consoleEntriesChecked?" }`.
 
-Each result includes `verdict`, declared `severity`, and `detail` (failure message plus fact evidence). Set `includeTraffic: true` to evaluate response/console Laws against the captured network and console buffers without re-navigating. Syncs Shadow Law findings (clears stale failures when Laws pass).
+Each result includes `verdict`, declared `severity`, and `detail` (failure message plus fact evidence). Set `includeTraffic: true` to evaluate response/console Laws against the captured network and console buffers without re-navigating. Set `resetMemory: true` to forget `p.Session` values first (a fresh test session). Failures are added to Shadow Law findings; a pass marks an open finding as intermittent rather than clearing it.
+
+### POST /api/laws/transition-check
+Run **transition and action Laws** (`.Across(Transition.Reload)`, `.After(LawAction.Click("#add"))`) on the current page. Trowser performs each transition or action, then checks the before facts against the after facts, and returns to the start page between Laws. Body: `{ "nameFilter?", "transition?", "allLoaded": true, "safetyMode": "safe" }` → the same shape as `POST /api/laws/check`.
+
+| Field | Description |
+|-------|-------------|
+| `transition` | Only Laws of one kind: `reload`, `back-forward`, `viewport`, `offline`, `double-submit`, or an action kind `click`, `fill`, `press`, `select`. |
+| `safetyMode` | `safe` (default), `active`, `aggressive`. `DoubleSubmit` Laws change server state and are **not applicable** below `active` (the detail says so). |
+
+Blocked in `--safe` mode (it clicks and navigates). **MCP:** `browser_laws` action `transition-check`.
+
+### POST /api/laws/explore
+**Explore with Laws**: a bounded, seeded random walk on the current site (clicks, fills, selects, reloads, back) that checks Laws after every step — page Laws, transition/action Laws whose action matches the step, and response/console Laws on the traffic the step caused. Stops at the first broken Law, shrinks the steps to the shortest list that still breaks it, and writes a repro `.csx` that replays them and ends with the Law assertion.
+
+| Field | Default | Description |
+|-------|---------|-------------|
+| `durationSeconds` | 60 | Time budget (5–1800). |
+| `maxSteps` | 40 | Step budget (1–500). |
+| `seed` | random | Same seed on the same page state → same choices. Printed in the result. |
+| `nameFilter` | — | Only these Laws are oracles (substring of the name). |
+| `shrink` | true | Shrink the failing steps (at most 30 replays). |
+| `scope` | current site | URL pattern the walk must stay inside, replacing the navigation scope for the run, e.g. `http://127.0.0.1:8080/*` (a trailing `/*` covers every path; `*` alone allows everything). It must include the start page, or the call fails with a hint. Without it, the run stays on the start site, port included (`http://localhost:5173`). |
+| `safetyMode` | `safe` | `safe` skips form submit buttons; `active` allows them; `aggressive` also allows destructive buttons (delete, remove…). Login, logout and identity switches are always skipped. |
+
+→ `{ "message", "passed", "seed", "startUrl", "stepsRun", "lawChecks", "durationSeconds", "stopReason", "violation?", "trail[]", "shrunkTrail[]", "shrinkReplays", "reproPath?" }`. If a step leaves the scope and the walk cannot return to the start page, it stops with `stopReason` "could not return to the start page" and still reports what it found. Repros go to `Documents\Trowser Quicktests\Laws\repro\`; they are scripts, not Law files, so the Laws folder loader skips that folder. The run forgets `p.Session` memory at the start. Blocked in `--safe` mode. **MCP:** `browser_laws` action `explore`.
 
 ### GET /api/laws (last run)
 Each Law includes `lastVerdict`, `lastFailDetail`, and `lastFailUrl` when it last failed.
 
 ### POST /api/laws/author — mode `fromfinding`
-`{ "mode": "fromfinding", "fromFinding": <shadowFindingId> }` → `{ "valid", "code", "errors", "title" }` scaffolds a Law from a Shadow finding (noopener, clickjacking, h1, or a TODO stub).
+`{ "mode": "fromfinding", "fromFinding": <shadowFindingId> }` → `{ "valid", "compiles", "stub", "code", "errors", "title" }` scaffolds a Law from a Shadow finding. Real checks exist for noopener, clickjacking, h1, `X-Content-Type-Options`, HSTS, `Referrer-Policy` and Content-Security-Policy (missing, or `unsafe-inline`/`unsafe-eval` when the finding names them). Anything else is a placeholder that passes on every page: `stub: true`, `valid: false`, and `errors` says to replace the TODO line before accepting it.
 
 `Site("host", "/path/*")` sets a default `OnPage` path for Laws in that file that omit `.OnPage(...)`.
 
-### GET /api/laws/proposals · POST /api/laws/proposals/accept · POST /api/laws/proposals/reject
-Mined or authored **proposals**. Accept appends to user Laws (`host.csx` for mining source) and reloads. Body for accept/reject: `{ "id": "<proposalId>" }`. Unknown or already-removed ids return **404** on accept and reject (reject does not add ids to the rejected-mining blocklist unless a pending proposal was removed).
+### GET /api/laws/proposals · POST /api/laws/proposals/accept · POST /api/laws/proposals/reject · POST /api/laws/proposals/clear
+Mined or authored **proposals**. Accept appends to user Laws (`mined-<host>.csx` for mining source) and reloads. Pending proposals and rejections persist in `%AppData%\Trowser\law-proposals.json`. Mining withdraws a pending proposal when it later sees a counterexample. It ignores static assets (scripts, styles, images, fonts, `.json`/`.map` files) and `OPTIONS`/`HEAD` requests, and keeps at most **12 pending mined proposals per host**, and at most **3 of one kind**: the best-scored ones stay, the rest wait until a slot frees up. It proposes `http-2xx` only for JSON endpoints seen from 3+ page paths that never failed (304 counts as success); server errors and console errors are left to Shadow and are not proposed as Laws. Always-present non-null fields of an endpoint become one `json-shape` proposal (up to 12 fields); a string field joins it only when it took 3+ different values (one author's `bio` on every article is test data, not a contract). Enums are not proposed for free-text fields such as `name`, `title` or `description`. Sign Laws for whole numbers are proposed only for amounts and quantities (`price`, `total`, `qty`, `stock`…), not for years, ratings or counters. Mined Laws for an endpoint with an id segment (`GET /api/orders/*`) apply to that endpoint only, not to its sub-resources. A page value that equals a response field or is a sum gets that relation proposal instead of a format proposal, one per page value. The page sample takes one selector per element (`[data-testid]` before `#id`), plus unique non-generated classes holding a short number for class-only markup. Body for accept: `{ "id": "<proposalId>", "severity?": "Info|Low|Medium|High|Critical" }` (severity rewrites the Law's `.Severity(...)`; an unknown value returns **400**). Body for reject: `{ "id": "<proposalId>", "similar?": false }`; `similar: true` also stops mining from proposing the same kind of Law for the same field on that host again (persisted). Unknown or already-removed ids return **404** on accept and reject (reject does not add ids to the rejected-mining blocklist unless a pending proposal was removed). Clear (no body) removes every pending proposal and forgets what mining has observed so far, **without** recording a decision: cleared proposals may be proposed again after new traffic, and earlier rejections stay → `{ "cleared", "message" }`. Clear is allowed in `--safe` mode.
+
+Each proposal has `id`, `title`, `code`, `source`, `kind`, `observations`, `counterexamples`, `host`, `pages` (distinct page paths it was seen on), `score` (0–100: more samples, more pages, a stronger kind, and endpoints near earlier Shadow findings rank higher; the list is sorted by it), `similarityKey`, `rationale` and `evidence`. Mining kinds: `http-2xx`, `json-shape`, `json-number`, `json-enum`, `json-format`, `json-unique-ids`, `dom-format`, `dom-table-filled` (one proposal per table, listing its never-empty columns), `dom-json-equal`, `dom-sum`. Retired kinds (`dom-present`, `json-array-nonempty`, `dom-table-no-empty`, and earlier `http-no-5xx`, `console-clean`, `json-non-null`) are no longer offered, and saved proposals of those kinds are dropped on load. Page and API values in generated code are C# string literals; every proposal compiles in the Law sandbox.
+
+### POST /api/laws/mine
+Rank what mining has observed so far and refresh the proposal list now (mining also ranks on its own as traffic arrives). Body: `{ "minObservations": 5 }` (1–1000) → `{ "count", "proposals": [...] }` (all pending proposals, with the fields above). Mining only observes while `lawsMining` is on. Allowed in `--safe` mode: it reads what was already captured. **MCP:** `browser_laws` action `mine`.
+
+### GET /api/laws/report
+The **Laws report** for this session, built from every verdict recorded so far (Shadow, `CheckLaws`, explore, transition checks): which Laws held, which broke and where (one row per page path or `METHOD host/path`), errors, and Laws that never ran with the reason. Query: `format=json|markdown|html|junit` (default `json`), optional `path` to also write the report to a file (refused in `--safe` mode, like other exports). Response: `{ "format", "path?", "summary", "passed", "failed", "errors", "notExercised", "report" (json) | "content" (other formats) }`. JUnit has one `<testsuite>` per Law and one `<testcase>` per location (`<failure>` / `<error>`); a Law that never ran is one skipped testcase. All page text is encoded for the target format. The journal and session HTML/Markdown reports include the same Laws section when any Law ran. **MCP:** `browser_laws` action `report` (`format` default `markdown`, optional `path`).
 
 ### POST /api/laws/author
 Natural language → Law source with compile/refine loop (uses configured LLM when available).
@@ -2295,11 +2338,12 @@ Natural language → Law source with compile/refine loop (uses configured LLM wh
 | Field | Description |
 |-------|-------------|
 | `text` / `prompt` | Invariant description (`mode` default `author`) |
-| `mode` | `author`, `context` (same as author), `refine` (`code`, optional `notes`), `explain` (`lawName`, `detail`/`failure`) |
+| `mode` | `author`, `context` (`context`/`text`: a description of the page or flow), `refine` (`code`, optional `notes`), `explain` (`lawName`, `detail`/`failure`) |
+| `grounded` | `author` and `context`, default `true`: give the LLM the open page — URL and host, elements with stable selectors and their text, table columns, and the page's first-party JSON endpoints with top-level fields — and ask it to use only those selectors and endpoints. `false` sends only the text. |
 
-Response: `{ "valid", "code", "errors" }` or for `explain`: `{ "explanation" }`.
+Response: `{ "valid", "compiles", "stub", "grounded", "code", "errors" }` (`refine` returns `{ "valid", "code", "errors" }`), or for `explain`: `{ "explanation" }`. Without an LLM answer the code is a placeholder that passes on every page: `stub: true`, `valid: false`. `valid` is true only for code that compiles and is not a stub.
 
-**MCP:** `browser_laws` with `action`: `list`, `check`, `proposals`, `validate`, `author`, `accept`, `reject`, `add`, `replace`, `delete`. Proposals include `rationale`, `evidence`, and `kind`. `browser_scripting_help` topic `laws` mirrors scripting usage.
+**MCP:** `browser_laws` with `action`: `list`, `check`, `transition-check`, `explore`, `proposals`, `mine`, `report`, `validate`, `author`, `accept`, `reject`, `clear-proposals`, `add`, `replace`, `delete`. `check` accepts `resetMemory`; `transition-check` and `explore` take the REST fields above; `accept` takes `severity`, `reject` takes `similar`, `mine` takes `minObservations`, `report` takes `format` and `path`. `list` shows why a Law never ran ("never exercised (When guard 31×)"). Proposals include `rationale`, `evidence`, and `kind`. `browser_scripting_help` topic `laws` mirrors scripting usage.
 
 ### POST /api/security/shadow/clear
 Clear accumulated findings. Optional: `{ "category": "headers" }`.

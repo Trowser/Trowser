@@ -39,6 +39,22 @@ public partial class MainWindow
         _decisionStore.Resolved += OnDecisionResolved;
         Activated += OnWindowActivatedForDecisionAttention;
         Deactivated += OnWindowDeactivatedForDecisionAttention;
+        WireLawProposalCards();
+    }
+
+    private Laws.LawProposalDecisions? _lawProposalCards;
+
+    /// <summary>Mined Law proposals ask about themselves with review cards (throttled; Experimental setting).</summary>
+    private void WireLawProposalCards()
+    {
+        _lawProposalCards = new Laws.LawProposalDecisions(
+            _lawService,
+            _decisionStore,
+            () => _securityShadow.Enabled && _securityShadow.Config.LawsEnabled
+                  && _securityShadow.Config.LawsMiningEnabled && _securityShadow.Config.LawProposalCards);
+        _lawProposalCards.EditRequested += _ => Dispatcher.BeginInvoke(() =>
+            ShowShadowFindingsDialog(lawsTab: false, proposalsTab: true));
+        _lawProposalCards.Acted += message => Dispatcher.BeginInvoke(() => StatusText.Text = message);
     }
 
     // Fires from the API/MCP thread that created the decision — marshal to the UI thread.

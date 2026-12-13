@@ -540,13 +540,13 @@ public partial class TrowserApiServer
         }
         else if (format == "html")
         {
-            content = JournalReportGenerator.GenerateHtml(entries, sessionFile, currentUrl);
+            content = JournalReportGenerator.GenerateHtml(entries, sessionFile, currentUrl, lawsHtml: _context.Laws?.BuildReportIfAnyRan()?.ToHtml());
             contentType = "text/html; charset=utf-8";
             ext = "html";
         }
         else
         {
-            content = JournalReportGenerator.GenerateMarkdown(entries, sessionFile, currentUrl);
+            content = JournalReportGenerator.GenerateMarkdown(entries, sessionFile, currentUrl, _context.Laws?.BuildReportIfAnyRan()?.ToMarkdown());
             contentType = "text/markdown; charset=utf-8";
             ext = "md";
         }

@@ -235,6 +235,8 @@ public partial class MainWindow : Window, INotifyPropertyChanged
         _securityShadow.Config.SerendipityRandomize = _llmSettings.Shadow.SerendipityRandomize;
         _securityShadow.Config.LightLawBudgetMs = _llmSettings.Shadow.LightLawBudgetMs;
         _securityShadow.Config.LawsMiningEnabled = _llmSettings.Shadow.LawsMiningEnabled;
+        _securityShadow.Config.LawProposalCards = _llmSettings.Shadow.LawProposalCards;
+        _securityShadow.Config.PassiveTransitionLaws = _llmSettings.Shadow.PassiveTransitionLaws;
         _powerMode.Configure(_llmSettings.PowerMode.Enabled, _llmSettings.PowerMode.ShowOverlays);
         _redTeamWhisper.Configure(_llmSettings.Whisper.Enabled, _llmSettings.Whisper.NotifyGui);
         _testDataService.UseOnline = _llmSettings.TestDataUseOnline;
@@ -639,7 +641,10 @@ public partial class MainWindow : Window, INotifyPropertyChanged
 
             _automationContext.SecurityShadow = _securityShadow;
             _lawService.Wire(_automationContext, _securityShadow);
+            _lawService.Proposals.EnablePersistence(Path.Combine(
+                Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "Trowser", "law-proposals.json"));
             _automationContext.Laws = _lawService;
+            _lawService.ResultsChanged += ScheduleLawsStatusRefresh;
             _automationContext.BookmarkService = new Bookmarks.BookmarkService(
                 _automationContext, _sessionLogger, _pointerStore, () => _safeMode, _identityStore);
 
@@ -773,6 +778,7 @@ public partial class MainWindow : Window, INotifyPropertyChanged
                     _llmSettings.Shadow.SerendipityTimerEnabled,
                     _llmSettings.Shadow.SerendipityIntervalSeconds,
                     _llmSettings.Shadow.SerendipityRandomize);
+                UpdateLawsStatusDisplay();
             });
         }
         catch (Exception ex)

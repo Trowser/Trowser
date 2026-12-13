@@ -10,7 +10,7 @@ var required = Array.Empty<string>();
 
 Law("No forbidden strings on page")
     .OnPage("*")
-    .Expect((PageFacts p) => forbidden.All(f => !p.Text("body").Contains(f, StringComparison.OrdinalIgnoreCase)))
+    .Expect(p => forbidden.All(f => Must.NotContains(p.Text("body"), f)))
     .Severity(Severity.Low)
     .Tags("generic");
 
@@ -18,5 +18,5 @@ if (required.Length > 0)
 {
     Law("Required strings present")
         .OnPage("*")
-        .Expect((PageFacts p) => required.All(r => p.Text("body").Contains(r, StringComparison.OrdinalIgnoreCase)));
+        .Expect(p => required.All(r => Must.Contains(p.Text("body"), r)));
 }

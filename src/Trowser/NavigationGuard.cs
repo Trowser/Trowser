@@ -48,7 +48,7 @@ public class NavigationGuard
 
         foreach (var part in parts)
         {
-            if (part == "*.*")
+            if (part is "*.*" or "*")
             {
                 _allowAll = true;
                 return;
@@ -62,7 +62,8 @@ public class NavigationGuard
     /// <summary>
     /// Build a temporary navigation scope for Monkey Trowser from the current page URL.
     /// Uses a naive registrable-domain heuristic (last two host labels) so subdomains stay in scope.
-    /// Loopback, IP, and single-label hosts are scoped to the exact origin host.
+    /// Loopback, IP, and single-label hosts are scoped to the exact origin (host and port).
+    /// A non-default port is kept on every pattern: a dev server on :8080 is not the site on :80.
     /// </summary>
     public static bool TryBuildTemporaryScopeFromPageUrl(string url, out string scope)
     {
@@ -77,13 +78,14 @@ public class NavigationGuard
         var host = uri.Host;
         if (string.IsNullOrWhiteSpace(host))
             return false;
+        var port = uri.IsDefaultPort ? "" : $":{uri.Port}";
 
         if (SecurityHostScope.IsLoopback(host)
             || System.Net.IPAddress.TryParse(host, out _)
             || host.Contains(':', StringComparison.Ordinal)
             || !host.Contains('.'))
         {
-            scope = $"{uri.Scheme}://{host}";
+            scope = $"{uri.Scheme}://{host}{port}";
             return true;
         }
 
@@ -92,7 +94,7 @@ public class NavigationGuard
             ? host
             : $"{parts[^2]}.{parts[^1]}";
 
-        scope = $"https://*.{domain},http://*.{domain},https://{domain},http://{domain}";
+        scope = $"https://*.{domain}{port},http://*.{domain}{port},https://{domain}{port},http://{domain}{port}";
         return true;
     }
 
@@ -125,10 +127,15 @@ public class NavigationGuard
     /// <summary>
     /// Convert a simple wildcard pattern to a regex pattern.
     /// '*' matches any characters except '/'.
-    /// A trailing path is always allowed (i.e. https://*.example.com matches https://www.example.com/any/path).
+    /// A trailing path is always allowed (i.e. https://*.example.com matches https://www.example.com/any/path),
+    /// and a trailing "/*" means the same: http://127.0.0.1:8080/* covers every page of that origin.
     /// </summary>
     private static string ConvertToRegex(string pattern)
     {
+        var anyPath = pattern.EndsWith("/*", StringComparison.Ordinal);
+        if (anyPath)
+            pattern = pattern[..^2];
+
         // Normalize: strip trailing slashes so "https://site.com/" and "https://site.com"
         // produce the same regex. Without this, a trailing slash creates a pattern requiring
         // a double slash ("//") before any path can match, blocking all sub-page navigation.
@@ -138,7 +145,7 @@ public class NavigationGuard
         var escaped = Regex.Escape(pattern).Replace("\\*", "[^/]*");
 
         // Allow any trailing path after the pattern
-        if (!pattern.EndsWith("*"))
+        if (anyPath || !pattern.EndsWith("*"))
             escaped += "(/.*)?";
 
         return "^" + escaped + "$";

@@ -10,7 +10,8 @@ namespace Trowser.SessionLog;
 /// </summary>
 public static class HtmlReportGenerator
 {
-    public static void Generate(string mdPath, string htmlPath)
+    /// <param name="lawsHtml">Optional Laws section (<c>LawReport.ToHtml()</c>), already escaped, appended after the log.</param>
+    public static void Generate(string mdPath, string htmlPath, string? lawsHtml = null)
     {
         var mdContent = ReadAllTextShared(mdPath);
         var mdDir = Path.GetDirectoryName(Path.GetFullPath(mdPath))!;
@@ -40,6 +41,8 @@ public static class HtmlReportGenerator
         sb.AppendLine("<main>");
 
         RenderMarkdown(sb, mdContent, mdDir);
+        if (!string.IsNullOrWhiteSpace(lawsHtml))
+            sb.AppendLine(lawsHtml);
 
         sb.AppendLine("</main>");
         sb.AppendLine("</div>");

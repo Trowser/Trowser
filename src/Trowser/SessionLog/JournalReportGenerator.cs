@@ -26,10 +26,12 @@ public sealed class JournalPanelViewState
 public static class JournalReportGenerator
 {
     /// <summary>Render the journal as Markdown.</summary>
+    /// <param name="lawsMarkdown">Optional Laws section (<c>LawReport.ToMarkdown()</c>) appended at the end.</param>
     public static string GenerateMarkdown(
         IReadOnlyList<SessionLogger.JournalEntry> entries,
         string? sessionFilePath = null,
-        string? currentUrl = null)
+        string? currentUrl = null,
+        string? lawsMarkdown = null)
     {
         var sb = new StringBuilder();
         var g = Group(entries);
@@ -149,6 +151,12 @@ public static class JournalReportGenerator
             sb.AppendLine();
         }
 
+        if (!string.IsNullOrWhiteSpace(lawsMarkdown))
+        {
+            sb.AppendLine(lawsMarkdown.TrimEnd());
+            sb.AppendLine();
+        }
+
         return sb.ToString();
     }
 
@@ -163,7 +171,8 @@ public static class JournalReportGenerator
         string? sessionFilePath = null,
         string? currentUrl = null,
         bool compact = false,
-        JournalPanelViewState? viewState = null)
+        JournalPanelViewState? viewState = null,
+        string? lawsHtml = null)
     {
         var mdDir = !string.IsNullOrEmpty(sessionFilePath)
             ? Path.GetDirectoryName(Path.GetFullPath(sessionFilePath))
@@ -281,6 +290,9 @@ public static class JournalReportGenerator
             sb.AppendLine("</ul>");
             sb.AppendLine(SectionCloseTag(compact));
         }
+
+        if (!compact && !string.IsNullOrWhiteSpace(lawsHtml))
+            sb.AppendLine(lawsHtml);
 
         sb.AppendLine("</div>");
         if (compact)

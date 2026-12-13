@@ -14,6 +14,9 @@ public class ScriptResult
     public bool IsCancelled { get; init; }
     public object? ReturnValue { get; init; }
     public string? Error { get; init; }
+
+    /// <summary>The exception the script ended with (unwrapped), when it failed.</summary>
+    public Exception? Exception { get; init; }
     public long ElapsedMs { get; init; }
 }
 
@@ -162,6 +165,7 @@ public class ScriptEngine
             {
                 Success = false,
                 Error = $"{innerEx.GetType().Name}: {innerEx.Message}",
+                Exception = innerEx,
                 ElapsedMs = stopwatch.ElapsedMilliseconds
             };
         }

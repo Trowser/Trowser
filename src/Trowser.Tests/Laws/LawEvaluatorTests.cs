@@ -60,6 +60,31 @@ public class LawEvaluatorTests
     }
 
     [Fact]
+    public async Task Deferred_confirmation_records_only_the_confirming_read()
+    {
+        var registry = new LawRegistry();
+        new LawBuilder(registry, "price shown", null, "test")
+            .OnPage("*")
+            .Expect(p => p.Text("#price") != "");
+        var law = registry.All[0];
+        var key = PageFacts.Key("#price", "text");
+        var eval = new LawEvaluator();
+
+        var first = await eval.EvaluatePageLawDeferringConfirmAsync(law, "https://example.com/", "example.com", "T",
+            new StaticFetcher(new Dictionary<string, object?> { [key] = "" }), CancellationToken.None);
+        Assert.Null(first);
+        Assert.True(eval.Ledger.IsEmpty);
+
+        var late = await eval.ConfirmPageLawAsync(law, "https://example.com/", "example.com", "T",
+            new StaticFetcher(new Dictionary<string, object?> { [key] = "£5" }), CancellationToken.None);
+        Assert.Equal(LawVerdict.Pass, late.Verdict);
+
+        var stillBroken = await eval.ConfirmPageLawAsync(law, "https://example.com/", "example.com", "T",
+            new StaticFetcher(new Dictionary<string, object?> { [key] = "" }), CancellationToken.None);
+        Assert.Equal(LawVerdict.Fail, stillBroken.Verdict);
+    }
+
+    [Fact]
     public void ResponseLaw_includes_evidence_and_request_url_on_fail()
     {
         var registry = new LawRegistry();

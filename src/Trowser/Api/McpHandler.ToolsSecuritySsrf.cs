@@ -95,6 +95,10 @@ private Task<object> ToolSecurityShadow(JsonElement args)
                 shadow.Config.RunHeavyAfterQuicktest = rhProp.GetBoolean();
             if (args.TryGetProperty("lawsMining", out var lmProp))
                 shadow.Config.LawsMiningEnabled = lmProp.GetBoolean();
+            if (args.TryGetProperty("lawProposalCards", out var lpcProp))
+                shadow.Config.LawProposalCards = lpcProp.GetBoolean();
+            if (args.TryGetProperty("lightLawBudgetMs", out var lbProp) && lbProp.TryGetInt32(out var lb))
+                shadow.Config.LightLawBudgetMs = ShadowConfig.ClampLightLawBudget(lb);
             if (args.TryGetProperty("serendipityTimer", out var stProp))
             {
                 shadow.Config.SerendipityTimerEnabled = stProp.GetBoolean();
@@ -221,7 +225,12 @@ private Task<object> ToolLaws(JsonElement args)
                 return ToolLawsCheckAsync(
                     GetString(args, "nameFilter"),
                     GetBoolOrNull(args, "allLoaded") ?? true,
-                    GetBoolOrNull(args, "includeTraffic") ?? false);
+                    GetBoolOrNull(args, "includeTraffic") ?? false,
+                    GetBoolOrNull(args, "resetMemory") ?? false);
+            case "transition-check":
+                return ToolLawsTransitionCheckAsync(args);
+            case "explore":
+                return ToolLawsExploreAsync(args);
             case "proposals":
                 return Task.FromResult(TextContent(FormatLawProposals(laws)));
             case "replace":
@@ -234,9 +243,16 @@ private Task<object> ToolLaws(JsonElement args)
             case "author":
                 return ToolLawsAuthorAsync(GetString(args, "text") ?? GetString(args, "prompt") ?? "");
             case "accept":
-                return ToolLawsAcceptProposalAsync(GetString(args, "id") ?? "");
+                return ToolLawsAcceptProposalAsync(GetString(args, "id") ?? "", GetString(args, "severity"));
             case "reject":
-                return ToolLawsRejectProposalAsync(GetString(args, "id") ?? "");
+                return ToolLawsRejectProposalAsync(GetString(args, "id") ?? "", GetBoolOrNull(args, "similar") ?? false);
+            case "clear-proposals":
+                var cleared = laws.ClearProposals();
+                return Task.FromResult(TextContent($"Cleared {cleared} proposal(s). Nothing was recorded as accepted or rejected."));
+            case "mine":
+                return Task.FromResult(ToolLawsMine(laws, GetInt(args, "minObservations", 5)));
+            case "report":
+                return Task.FromResult(ToolLawsReport(laws, GetString(args, "format"), GetString(args, "path")));
             case "add":
                 return ToolLawsAddAsync(GetString(args, "code") ?? "", GetString(args, "fileName"));
             default:
@@ -258,7 +274,7 @@ private Task<object> ToolLaws(JsonElement args)
             foreach (var l in all)
             {
                 var src = string.IsNullOrEmpty(l.SourceFile) ? "?" : Path.GetFileName(l.SourceFile);
-                var verdict = l.LastVerdict?.ToString() ?? "not exercised";
+                var verdict = l.StatusLabel;
                 var failHint = l.LastFailDetail != null
                     ? $" | lastFail={TruncateLawListField(l.LastFailDetail)} @ {l.LastFailUrl ?? "?"}"
                     : "";
@@ -288,10 +304,10 @@ private Task<object> ToolLaws(JsonElement args)
         var sb = new StringBuilder();
         foreach (var p in props)
         {
-            sb.AppendLine($"- [{p.Id}] {p.Title} ({p.Source}, {p.Kind ?? "proposal"})");
+            sb.AppendLine($"- [{p.Id}] {p.Title} ({p.Source}, {p.Kind ?? "proposal"}, score {p.Score})");
             if (!string.IsNullOrWhiteSpace(p.Rationale))
                 sb.AppendLine($"  Why: {p.Rationale}");
-            sb.AppendLine($"  Samples: {p.Observations} · counterexamples: {p.Counterexamples}");
+            sb.AppendLine($"  Samples: {p.Observations}" + (p.Pages > 0 ? $" on {p.Pages} page(s)" : "") + $" · counterexamples: {p.Counterexamples}");
             foreach (var line in p.Evidence.Take(3))
                 sb.AppendLine($"  · {line}");
         }
@@ -324,9 +340,11 @@ private Task<object> ToolLaws(JsonElement args)
     private static string TruncateLawListField(string s) =>
         s.Length <= 96 ? s : s[..93] + "...";
 
-private async Task<object> ToolLawsCheckAsync(string? nameFilter, bool allLoaded, bool includeTraffic)
+private async Task<object> ToolLawsCheckAsync(string? nameFilter, bool allLoaded, bool includeTraffic, bool resetMemory)
     {
         var laws = _context.Laws!;
+        if (resetMemory)
+            laws.ResetMemory();
         var scope = allLoaded ? LawCheckScope.AllLoaded : LawCheckScope.ScriptConsoleDeclared;
         var summary = Host != null
             ? await Host.CheckLawsOnUiAsync(nameFilter, scope, includeTraffic)
@@ -334,35 +352,111 @@ private async Task<object> ToolLawsCheckAsync(string? nameFilter, bool allLoaded
         return TextContent(FormatLawCheckSummary(summary));
     }
 
+    private async Task<object> ToolLawsTransitionCheckAsync(JsonElement args)
+    {
+        var laws = _context.Laws!;
+        var scope = (GetBoolOrNull(args, "allLoaded") ?? true) ? LawCheckScope.AllLoaded : LawCheckScope.ScriptConsoleDeclared;
+        var nameFilter = GetString(args, "nameFilter");
+        var transition = GetString(args, "transition");
+        var mode = Trowser.Security.Orchestration.SafetyGate.Resolve(args);
+        var summary = Host != null
+            ? await Host.CheckTransitionLawsOnUiAsync(nameFilter, transition, mode, scope)
+            : await laws.CheckTransitionLawsAsync(nameFilter, transition, mode, scope);
+        return TextContent(FormatLawCheckSummary(summary));
+    }
+
+    private async Task<object> ToolLawsExploreAsync(JsonElement args)
+    {
+        var laws = _context.Laws!;
+        var options = new LawExploreOptions
+        {
+            DurationSeconds = GetInt(args, "durationSeconds", 60),
+            MaxSteps = GetInt(args, "maxSteps", 40),
+            Seed = args.TryGetProperty("seed", out var seedProp) && seedProp.ValueKind == JsonValueKind.Number ? seedProp.GetInt32() : null,
+            NameFilter = GetString(args, "nameFilter"),
+            Shrink = GetBoolOrNull(args, "shrink") ?? true,
+            Scope = GetString(args, "scope"),
+            SafetyMode = Trowser.Security.Orchestration.SafetyGate.Resolve(args)
+        };
+        var report = Host != null
+            ? await Host.ExploreLawsOnUiAsync(options)
+            : await laws.ExploreAsync(options);
+        var sb = new StringBuilder();
+        sb.AppendLine(report.SummaryLine);
+        if (report.Violation != null)
+        {
+            sb.AppendLine($"Violation: {report.Violation.Name}: {report.Violation.Detail ?? report.Violation.Message}");
+            sb.AppendLine("Steps (shrunk):");
+            for (var i = 0; i < report.ShrunkTrail.Count; i++)
+                sb.AppendLine($"  {i + 1}. {report.ShrunkTrail[i].Label}");
+        }
+        return TextContent(sb.ToString().TrimEnd());
+    }
+
 private async Task<object> ToolLawsAuthorAsync(string text)
     {
         var laws = _context.Laws!;
-        var (ok, code, errors) = await laws.CreateAuthor().AuthorAsync(text);
+        var page = await laws.BuildAuthoringContextAsync();
+        var (ok, code, errors) = await laws.CreateAuthor().AuthorAsync(text, page);
         code = LawCodeGenerator.StripConsoleRunnerLines(code);
-        var body = ok
-            ? $"Valid Law source (save with action add — no CheckLaws() in file):\n\n{code}"
-            : $"Law compile errors:\n{string.Join("\n", errors)}\n\nDraft:\n{code}";
+        var body = !ok
+            ? $"Law compile errors:\n{string.Join("\n", errors)}\n\nDraft:\n{code}"
+            : LawCodeGenerator.IsStub(code)
+                ? $"Placeholder only (no LLM answer): it passes on every page until the TODO line is replaced with a real check. Do not add it as is.\n\n{code}"
+                : $"Valid Law source{(page != null ? " for the open page" : "")} (save with action add — no CheckLaws() in file):\n\n{code}";
         return TextContent(body);
     }
 
-private async Task<object> ToolLawsAcceptProposalAsync(string id)
+private async Task<object> ToolLawsAcceptProposalAsync(string id, string? severityText)
     {
         var laws = _context.Laws!;
-        var proposal = laws.Proposals.Accept(id);
-        if (proposal == null)
+        Trowser.Security.Severity? severity = null;
+        if (!string.IsNullOrWhiteSpace(severityText))
+        {
+            if (!Enum.TryParse<Trowser.Security.Severity>(severityText, ignoreCase: true, out var parsed) || !Enum.IsDefined(parsed))
+                return ErrorContent("\"severity\" must be one of: " + string.Join(", ", Enum.GetNames<Trowser.Security.Severity>()));
+            severity = parsed;
+        }
+        var accepted = await laws.AcceptProposalAsync(id, severity);
+        if (accepted == null)
             return ErrorContent("Proposal not found.");
-        var path = await laws.AppendProposalToUserLawsAsync(proposal);
-        return TextContent($"Accepted into {path}");
+        return TextContent($"Accepted into {accepted.Value.Path}");
     }
 
-    private Task<object> ToolLawsRejectProposalAsync(string id)
+    private Task<object> ToolLawsRejectProposalAsync(string id, bool similar)
     {
         var laws = _context.Laws!;
         if (string.IsNullOrWhiteSpace(id))
             return Task.FromResult<object>(ErrorContent("Provide \"id\" of the proposal to reject."));
-        if (!laws.Proposals.Reject(id))
+        if (!laws.Proposals.Reject(id, similar))
             return Task.FromResult<object>(ErrorContent("Proposal not found."));
-        return Task.FromResult<object>(TextContent("Proposal rejected."));
+        return Task.FromResult<object>(TextContent(similar
+            ? "Proposal rejected; similar proposals will not be offered again."
+            : "Proposal rejected."));
+    }
+
+    private static object ToolLawsMine(LawService laws, int minObservations)
+    {
+        var proposals = laws.MineNow(Math.Clamp(minObservations, 1, 1000));
+        return TextContent($"Mined {proposals.Count} proposal(s).\n\n{FormatLawProposals(laws)}");
+    }
+
+    private object ToolLawsReport(LawService laws, string? format, string? path)
+    {
+        var fmt = (format ?? "markdown").Trim().ToLowerInvariant();
+        if (!LawReport.IsKnownFormat(fmt))
+            return ErrorContent("format must be json, markdown, html or junit.");
+        var report = laws.BuildReport();
+        var content = report.Render(fmt);
+        if (string.IsNullOrWhiteSpace(path))
+            return TextContent(content);
+        if (!ExportPathGuard.TryResolve(path, SafeMode, out var full, out var guardError))
+            return ErrorContent(guardError ?? "Export path rejected.");
+        var dir = Path.GetDirectoryName(full);
+        if (!string.IsNullOrEmpty(dir))
+            Directory.CreateDirectory(dir);
+        File.WriteAllText(full, content, new UTF8Encoding(false));
+        return TextContent($"{report.SummaryLine}\nWritten to {full}");
     }
 
 private async Task<object> ToolLawsAddAsync(string code, string? fileName)

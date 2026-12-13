@@ -88,7 +88,8 @@ internal static class LawBannedApiChecker
                     CheckMemberAccess(m, violations);
                     break;
                 case IdentifierNameSyntax id:
-                    if (id.Identifier.Text is "Navigate" or "Click" or "Type" or "Fetch")
+                    if (id.Identifier.Text is "Navigate" or "Click" or "Type" or "Fetch"
+                        && !IsLawActionMember(id))
                         violations.Add($"Automation action '{id.Identifier.Text}' is not allowed in Law files.");
                     else if (BannedTypeNames.Contains(id.Identifier.Text))
                         violations.Add($"Banned type or namespace in Law files: {id.Identifier.Text}");
@@ -196,6 +197,11 @@ internal static class LawBannedApiChecker
             || expr.EndsWith(".Process", StringComparison.Ordinal))
             violations.Add($"Banned API in Law files: {expr}.{member}");
     }
+
+    private static bool IsLawActionMember(IdentifierNameSyntax id) =>
+        id.Parent is MemberAccessExpressionSyntax m
+        && m.Name == id
+        && m.Expression.ToString() is "LawAction" or "Trowser.Laws.LawAction";
 
     private static void CheckName(string name, List<string> violations)
     {

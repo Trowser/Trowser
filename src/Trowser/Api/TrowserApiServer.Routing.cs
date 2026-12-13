@@ -1342,6 +1342,14 @@ public partial class TrowserApiServer
                 await HandlePostLawsCheck(request, response);
                 break;
 
+            case "/api/laws/transition-check" when method == "POST":
+                await HandlePostLawsTransitionCheck(request, response);
+                break;
+
+            case "/api/laws/explore" when method == "POST":
+                await HandlePostLawsExplore(request, response);
+                break;
+
             case "/api/laws/proposals" when method == "GET":
                 await HandleGetLawProposals(request, response);
                 break;
@@ -1352,6 +1360,18 @@ public partial class TrowserApiServer
 
             case "/api/laws/proposals/reject" when method == "POST":
                 await HandlePostLawProposalReject(request, response);
+                break;
+
+            case "/api/laws/proposals/clear" when method == "POST":
+                await HandlePostLawProposalsClear(response);
+                break;
+
+            case "/api/laws/mine" when method == "POST":
+                await HandlePostLawsMine(request, response);
+                break;
+
+            case "/api/laws/report" when method == "GET":
+                await HandleGetLawsReport(request, response);
                 break;
 
             case "/api/laws/author" when method == "POST":

@@ -3,7 +3,7 @@
 Quick-scan table of contents for all Trowser REST endpoints and MCP tools.
 No arguments — just method, path, and one-line purpose.
 
-> **Auto-generated** from `TrowserApiServer*.cs` and `McpHandler.ToolDefinitions.cs` on 2026-12-11.
+> **Auto-generated** from `TrowserApiServer*.cs` and `McpHandler.ToolDefinitions.cs` on 2026-12-13.
 > Do not edit by hand — run `scripts/generate-api-index.ps1` after API changes.
 > Full details: [trowser-api-reference.md](trowser-api-reference.md) · Doc map: [DOCUMENTATION.md](../DOCUMENTATION.md)
 
@@ -545,12 +545,17 @@ No arguments — just method, path, and one-line purpose.
 | GET | `/api/laws` | List loaded Laws and compile diagnostics (`laws[]`, `diagnostics[]`). |
 | POST | `/api/laws/add` | Append Law source to `Documents\Trowser Quicktests\Laws\{fileName}` (default `custom.csx`) and reload. |
 | POST | `/api/laws/author` | Natural language → Law source with compile/refine loop (uses configured LLM when available). |
-| POST | `/api/laws/check` | Run Laws on the UI thread: `{ "nameFilter?", "allLoaded": true, "includeTraffic": false }` → `{ "passed", "failed", "res… |
+| POST | `/api/laws/check` | Run Laws on the UI thread: `{ "nameFilter?", "allLoaded": true, "includeTraffic": false, "resetMemory": false }` → `{ "p… |
 | POST | `/api/laws/delete` | Delete a user Law file: `{ "fileName" }` or `{ "path" }`. |
+| POST | `/api/laws/explore` | **Explore with Laws**: a bounded, seeded random walk on the current site (clicks, fills, selects, reloads, back) that ch… |
+| POST | `/api/laws/mine` | Rank what mining has observed so far and refresh the proposal list now (mining also ranks on its own as traffic arrives). |
 | GET | `/api/laws/proposals` | GET /api/laws/proposals — laws proposals |
 | POST | `/api/laws/proposals/accept` | POST /api/laws/proposals/accept — laws proposals accept |
+| POST | `/api/laws/proposals/clear` | POST /api/laws/proposals/clear — laws proposals clear |
 | POST | `/api/laws/proposals/reject` | POST /api/laws/proposals/reject — laws proposals reject |
 | POST | `/api/laws/replace` | Overwrite a user Law file: `{ "fileName", "code" }` → `{ "valid", "path", "errors?" }`. |
+| GET | `/api/laws/report` | The **Laws report** for this session, built from every verdict recorded so far (Shadow, `CheckLaws`, explore, transition… |
+| POST | `/api/laws/transition-check` | Run **transition and action Laws** (`.Across(Transition.Reload)`, `.After(LawAction.Click(" |
 | POST | `/api/laws/validate` | Body: `{ "code": "<Law .csx C |
 | GET | `/api/network/{id}` | One captured network entry by id, with request/response headers and any captured body. |
 | POST | `/api/network/clear` | Clear network log |
@@ -574,7 +579,7 @@ No arguments — just method, path, and one-line purpose.
 | GET | `/api/session-memory` | Volatile session memory for the built-in AI Assistant (focus, tasks, last compact handoff). **Gate-free**. |
 | POST | `/api/session-memory` | Update session memory. Body: `{ "action": "get"/"set_focus"/"add_task"/"update_task", ... }`. **Gate-free**. |
 | GET | `/api/session/cookie-header` | **Gate-free** cookie header material for an absolute `url` query parameter. |
-| POST | `/api/shadow/check` | Run **Shadow Heavy** now on the UI thread: all page-fact Laws — `OnPage`, plus `OnAction` and `OnTimer` Laws, which run… |
+| POST | `/api/shadow/check` | Run **Shadow Heavy** now on the UI thread: all page-fact Laws — `OnPage`, plus on-demand `OnDemand`, `OnAction` and `OnT… |
 | GET | `/api/sse/connections` | GET /api/sse/connections — sse connections |
 | GET | `/api/sse/messages` | GET /api/sse/messages — sse messages |
 | POST | `/api/surpriseme` | Run a random non-destructive quicktest from the embedded catalog. Returns quicktest name and assertion summary. |

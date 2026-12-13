@@ -24,6 +24,14 @@ public class SmartTester
     private readonly List<SmartTestIssue> _issues = new();
     private readonly List<SmartTestPageSummary> _pageSummaries = new();
     private readonly HashSet<string> _visitedPages = new(StringComparer.OrdinalIgnoreCase);
+    private readonly HashSet<string> _lawIssuesSeen = new(StringComparer.Ordinal);
+    private bool _checkLaws;
+
+    /// <summary>
+    /// Optional per-step oracle: given the network and console ids before the action, returns the Laws broken by it
+    /// (name, detail). Called after every successful action when <see cref="SmartTestOptions.CheckLaws"/> is on.
+    /// </summary>
+    public Func<int, int, Task<IReadOnlyList<(string Name, string Detail)>>>? LawOracle { get; init; }
     private int _totalElementsTested;
     private int _totalFormsFuzzed;
     private int _maxPages;
@@ -61,6 +69,7 @@ public class SmartTester
     {
         options ??= new SmartTestOptions();
         _maxPages = options.MaxPages;
+        _checkLaws = options.CheckLaws && LawOracle != null;
         var startTime = DateTime.UtcNow;
 
         NavigationGuard? previousGuard = null;
@@ -355,6 +364,8 @@ public class SmartTester
     {
         var consoleIdsBefore = new HashSet<int>(_ctx.GetConsoleErrors().Select(e => e.Id));
         var netIdsBefore = new HashSet<int>(_ctx.Network.FindErrors().Select(e => e.Id));
+        var netMaxBefore = _ctx.Network.Entries.Count > 0 ? _ctx.Network.Entries.Max(e => e.Id) : 0;
+        var consoleMaxBefore = _ctx.Console.Entries.Count > 0 ? _ctx.Console.Entries.Max(e => e.Id) : 0;
 
         try
         {
@@ -426,7 +437,39 @@ public class SmartTester
             _log($"      ✗ {detail}", ne.StatusCode >= 500 ? "#F44747" : "#CCA700");
         }
 
+        if (_checkLaws)
+            await CheckLawsAfterAction(pageUrl, elementLabel, action, netMaxBefore, consoleMaxBefore);
+
         return true;
+    }
+
+    private async Task CheckLawsAfterAction(string pageUrl, string elementLabel, string action, int netSince, int consoleSince)
+    {
+        IReadOnlyList<(string Name, string Detail)> broken;
+        try
+        {
+            await _ctx.WaitForIdle(quietPeriodMs: 300, timeoutMs: 5000);
+            broken = await LawOracle!(netSince, consoleSince);
+        }
+        catch (Exception ex)
+        {
+            TrowserLog.Warn($"Monkey Trowser Law oracle failed: {ex.Message}");
+            return;
+        }
+
+        foreach (var (name, detail) in broken)
+        {
+            // One issue per Law and page: the first action that breaks it is the interesting one.
+            if (!_lawIssuesSeen.Add(NormalizeUrl(pageUrl) + "\n" + name))
+                continue;
+            _issues.Add(new SmartTestIssue
+            {
+                Page = pageUrl, Element = elementLabel, Action = action,
+                Issue = $"Law \"{name}\" broken: {Truncate(detail, 160)}",
+                IssueType = "law"
+            });
+            _log($"      ✗ Law broken: {name}", "#F44747");
+        }
     }
 
     #endregion

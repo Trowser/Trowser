@@ -116,8 +116,8 @@ public class LawSandboxTests
     {
         var registry = new LawRegistry();
         var b = new LawBuilder(registry, "menu visible", null, "test");
-        b = trigger == LawTriggerKind.Action ? b.OnAction() : b.OnTimer();
-        b.Expect((PageFacts p) => p.Visible("#menu"));
+        var law0 = trigger == LawTriggerKind.Action ? b.OnAction() : b.OnTimer();
+        law0.Expect(p => p.Visible("#menu"));
 
         var law = registry.All[0];
         Assert.True(law.UsesPageFacts);
@@ -227,12 +227,15 @@ public class LawSandboxTests
     [InlineData("check", false)]
     [InlineData("proposals", false)]
     [InlineData("reject", false)]
+    [InlineData("clear-proposals", false)]
     [InlineData("add", true)]
     [InlineData("replace", true)]
     [InlineData("validate", true)]
     [InlineData("author", true)]
     [InlineData("accept", true)]
     [InlineData("delete", true)]
+    [InlineData("transition-check", true)]
+    [InlineData("explore", true)]
     public void Safe_mode_blocks_law_code_actions_only(string action, bool blocked)
     {
         using var doc = JsonDocument.Parse($$"""{"action":"{{action}}"}""");
@@ -246,6 +249,9 @@ public class LawSandboxTests
     [InlineData("/api/laws/proposals/accept", true)]
     [InlineData("/api/laws/check", false)]
     [InlineData("/api/laws/proposals/reject", false)]
+    [InlineData("/api/laws/proposals/clear", false)]
+    [InlineData("/api/laws/transition-check", true)]
+    [InlineData("/api/laws/explore", true)]
     public void Safe_mode_blocks_law_code_routes(string path, bool blocked) =>
         Assert.Equal(blocked, SafeModePolicy.IsRouteBlocked(path, "POST", null));
 

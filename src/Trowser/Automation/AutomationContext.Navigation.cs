@@ -261,7 +261,7 @@ public partial class AutomationContext
         {
             throw new InvalidOperationException(
                 $"Navigation blocked: {url} is outside the navigation scope ({NavigationGuard.Scope}). " +
-                $"Change the scope in Trowser settings to allow this URL.");
+                $"To allow it, change the scope (Settings, --scope, or POST /api/settings/scope; Explore and Monkey runs take a scope parameter, e.g. http://127.0.0.1:8080/*).");
         }
 
         var webView = ActiveTab.WebView;
@@ -432,7 +432,7 @@ public partial class AutomationContext
             {
                 throw new InvalidOperationException(
                     $"Navigation blocked: {url} is outside the navigation scope ({NavigationGuard.Scope}). " +
-                    $"Change the scope in Trowser settings to allow this URL.");
+                    $"To allow it, change the scope (Settings, --scope, or POST /api/settings/scope; Explore and Monkey runs take a scope parameter, e.g. http://127.0.0.1:8080/*).");
             }
 
             var baselineSig = await GetDocumentNavigationSignatureAsync();
@@ -640,7 +640,7 @@ public partial class AutomationContext
         {
             throw new InvalidOperationException(
                 $"Navigation blocked: {url} is outside the navigation scope ({NavigationGuard.Scope}). " +
-                "Change the scope in Trowser settings to allow this URL.");
+                "To allow it, change the scope (Settings, --scope, or POST /api/settings/scope; Explore and Monkey runs take a scope parameter, e.g. http://127.0.0.1:8080/*).");
         }
 
         var webView = ActiveTab.WebView;

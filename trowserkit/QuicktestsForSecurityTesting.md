@@ -6,9 +6,9 @@ How to use Trowser's security quicktests for hands-on security testing. The quic
 
 **Where to find them:** Script Console toolbar → **Quicktests** dropdown → **Security**.
 
-The default pass sits directly under **Security**: **1 Security Scan**, **2 Attack Surface From Network**, **2 JavaScript Vulnerabilities**, **2 Secrets Harvest**, **3 Auto Scan**, **3 Dom Flows**, and **4 Total Logout Test**.
+The default pass sits directly under **Security**: **1 Security Scan**, **2 Attack Surface From Network**, **2 JavaScript Vulnerabilities**, **2 Secrets Harvest**, **3 Auto Scan**, and **4 Total Logout Test**.
 
-Conditional checks live under **Security → Specialized**: client-surface triage, IndexedDB, JWT, cache, firewall, GraphQL, HTTP smuggling, Nuclei, OAuth/OIDC, SAML, Swaggering, WAF bypass, XS-Leaks, XSSI, and BOLA across sessions. **Costly Operations** is under **Performance** (same engine as `POST /api/security/costly-operations`).
+Conditional checks live under **Security → Specialized**: client-surface triage, DOM flows, IndexedDB, JWT, cache, firewall, GraphQL, HTTP smuggling, Nuclei, OAuth/OIDC, SAML, Swaggering, WAF bypass, XS-Leaks, XSSI, and BOLA across sessions. **Costly Operations** is under **Performance** (same engine as `POST /api/security/costly-operations`).
 
 **How to run:** Select a quicktest, click **Run** (or press Ctrl+Enter). Output appears in the Script Console. Assertions show PASS/FAIL with a summary at the end.
 
@@ -145,6 +145,8 @@ Public-by-design keys (Google `AIza`, Stripe `pk_live`, Mapbox `pk.`, PostHog, S
 **What to look for:** Auth tokens or JWTs in IndexedDB, unexpected databases, PII in store values.
 
 ### Quicktest: 3 Dom Flows
+
+**Menu:** Security → Specialized.
 
 **What it does:** Builds a DOM XSS **flow graph** from the runtime sensor: attacker-controlled source → sink (`innerHTML`, `eval`, `location`, script insertion, …) → consequence (`exec`, `nav-hijack`, inert). Default is observe-only. Fails the assertion only on **executable** (`exec`) chains.
 

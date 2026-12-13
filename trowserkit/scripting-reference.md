@@ -99,7 +99,7 @@ The **Quicktests ▾** dropdown in the Script Console toolbar provides ready-mad
 | `2 IndexedDbDump` | Dump IndexedDB + storage audit (tokens/JWTs/PII in localStorage, sessionStorage, IndexedDB). **Security → Specialized** |
 | `2 ClientSurface` | Browser-side triage: which client bug classes to pursue or skip (no active probes). **Security → Specialized** |
 | `3 XssiScan` | XSSI/JSONP scan: script-includable arrays, callbacks, assignments from network log. **Security → Specialized** |
-| `3 DomFlows` | Runtime sensor DOM XSS flow graph (source → sink → consequence) |
+| `3 DomFlows` | Runtime sensor DOM XSS flow graph (source → sink → consequence). **Security → Specialized** |
 | `3 XsLeaks` | Cross-site leak differentials (`autoStates` from session traffic/identities; fallback current vs synthetic miss — informational tier; uses mocks — not `--safe`). **Security → Specialized** |
 | `LinkCheck` | Check all links on the page for broken URLs |
 | `MonkeyTest` | Random actions with gremlins.js and Monkey Trowser |

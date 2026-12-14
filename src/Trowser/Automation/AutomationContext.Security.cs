@@ -35,7 +35,16 @@ public partial class AutomationContext
     public async Task<SecurityResult> PrintSecurityReport(
         bool includeDetails = true, bool checkForUpdates = true)
     {
-        var result = await GetSecurityChecker().RunAsync();
+        _logColored("Security scan powered by Retire.js", "#888888");
+        var result = await CheckSecurity();
+        PrintSecurityReportResult(result, includeDetails);
+        if (checkForUpdates)
+            await LogSecurityUpdateNotice();
+        return result;
+    }
+
+    public void PrintSecurityReportResult(SecurityResult result, bool includeDetails = true)
+    {
         var report = result.Format(includeDetails);
 
         var lines = report.Split(Environment.NewLine);
@@ -63,17 +72,11 @@ public partial class AutomationContext
             else
                 _logColored(line, "#CCCCCC");
         }
-
-        if (checkForUpdates)
-            await LogSecurityUpdateNotice();
-
-        return result;
     }
 
-    public async Task AssertSecure(Severity? minSeverity = null, string? message = null)
+    public Task AssertSecure(SecurityResult result, Severity? minSeverity = null, string? message = null,
+        bool logResults = true)
     {
-        _logColored("Security scan powered by Retire.js", "#888888");
-        var result = await GetSecurityChecker().RunAsync();
         var desc = message ?? "No known JavaScript vulnerabilities";
 
         var vulnerable = minSeverity.HasValue
@@ -82,23 +85,40 @@ public partial class AutomationContext
 
         if (vulnerable.Count == 0)
         {
-            Assert.Pass($"{desc} ({result.LibraryCount} library/libraries scanned)");
+            var msg = $"{desc} ({result.LibraryCount} library/libraries scanned)";
+            if (logResults) Assert.Pass(msg);
+            else Assert.PassQuiet(msg);
         }
         else
         {
             var totalVulns = vulnerable.Sum(l => l.Vulnerabilities.Count);
-            Assert.Fail($"{desc}: {vulnerable.Count} library/libraries with {totalVulns} vulnerability/vulnerabilities");
-            foreach (var lib in vulnerable.OrderByDescending(l => l.HighestSeverity))
+            var failMsg = $"{desc}: {vulnerable.Count} library/libraries with {totalVulns} vulnerability/vulnerabilities";
+            if (logResults)
             {
-                var sevLabel = lib.HighestSeverity?.ToString().ToUpper() ?? "?";
-                var cves = lib.Vulnerabilities
-                    .SelectMany(v => v.CVEs)
-                    .Distinct()
-                    .Take(3);
-                var cveStr = cves.Any() ? $" ({string.Join(", ", cves)})" : "";
-                _logColored($"    [{sevLabel}] {lib.Name} {lib.Version}{cveStr}", "#F44747");
+                Assert.Fail(failMsg);
+                foreach (var lib in vulnerable.OrderByDescending(l => l.HighestSeverity))
+                {
+                    var sevLabel = lib.HighestSeverity?.ToString().ToUpper() ?? "?";
+                    var cves = lib.Vulnerabilities
+                        .SelectMany(v => v.CVEs)
+                        .Distinct()
+                        .Take(3);
+                    var cveStr = cves.Any() ? $" ({string.Join(", ", cves)})" : "";
+                    _logColored($"    [{sevLabel}] {lib.Name} {lib.Version}{cveStr}", "#F44747");
+                }
             }
+            else
+                Assert.FailQuiet(failMsg);
         }
+
+        return Task.CompletedTask;
+    }
+
+    public async Task AssertSecure(Severity? minSeverity = null, string? message = null)
+    {
+        _logColored("Security scan powered by Retire.js", "#888888");
+        var result = await CheckSecurity();
+        await AssertSecure(result, minSeverity, message);
     }
 
     public async Task<RepositoryUpdateInfo> CheckSecurityUpdates()
@@ -746,6 +766,12 @@ public partial class AutomationContext
     public async Task<Security.StorageAuditResult> PrintStorageSecurityReport(bool includeDetails = true)
     {
         var result = await CheckStorageSecurity();
+        PrintStorageSecurityReportResult(result, includeDetails);
+        return result;
+    }
+
+    public void PrintStorageSecurityReportResult(Security.StorageAuditResult result, bool includeDetails = true)
+    {
         var report = result.Format(includeDetails);
 
         foreach (var line in report.Split(Environment.NewLine))
@@ -770,13 +796,11 @@ public partial class AutomationContext
             else
                 _logColored(line, "#CCCCCC");
         }
-
-        return result;
     }
 
-    public async Task AssertStorageSecurity(Security.Severity? minSeverity = null, string? message = null)
+    public Task AssertStorageSecurity(Security.StorageAuditResult result, Security.Severity? minSeverity = null,
+        string? message = null, bool logResults = true)
     {
-        var result = await CheckStorageSecurity();
         var desc = message ?? "No web storage security issues should be present";
 
         var flagged = minSeverity.HasValue
@@ -785,17 +809,33 @@ public partial class AutomationContext
 
         if (flagged.Count == 0)
         {
-            Assert.Pass($"{desc} (local: {result.LocalStorageCount}, session: {result.SessionStorageCount} keys)");
+            var msg = $"{desc} (local: {result.LocalStorageCount}, session: {result.SessionStorageCount} keys)";
+            if (logResults) Assert.Pass(msg);
+            else Assert.PassQuiet(msg);
         }
         else
         {
-            Assert.Fail($"{desc}: {flagged.Count} issue(s) found");
-            foreach (var f in flagged.OrderByDescending(f => f.Severity))
+            var failMsg = $"{desc}: {flagged.Count} issue(s) found";
+            if (logResults)
             {
-                var color = f.Severity >= Security.Severity.High ? "#F44747" : "#CCA700";
-                _logColored($"    [{f.Severity.ToString().ToUpper()}] {f.StorageType}.{f.Key}: {f.Description}", color);
+                Assert.Fail(failMsg);
+                foreach (var f in flagged.OrderByDescending(f => f.Severity))
+                {
+                    var color = f.Severity >= Security.Severity.High ? "#F44747" : "#CCA700";
+                    _logColored($"    [{f.Severity.ToString().ToUpper()}] {f.StorageType}.{f.Key}: {f.Description}", color);
+                }
             }
+            else
+                Assert.FailQuiet(failMsg);
         }
+
+        return Task.CompletedTask;
+    }
+
+    public async Task AssertStorageSecurity(Security.Severity? minSeverity = null, string? message = null)
+    {
+        var result = await CheckStorageSecurity();
+        await AssertStorageSecurity(result, minSeverity, message);
     }
 
     public Security.AttackSurfaceResult CheckAttackSurface(
@@ -923,13 +963,19 @@ public partial class AutomationContext
         bool includeXml = false)
     {
         var result = TryDecodeSamlFromNetwork(urlFilter);
+        PrintSamlFromNetworkReportResult(result, includeXml);
+        return Task.FromResult(result);
+    }
+
+    public void PrintSamlFromNetworkReportResult(Security.SamlDecodeResult? result, bool includeXml = false)
+    {
         if (result == null)
         {
             if (Network.Entries.Count == 0)
                 _logColored("Network log is empty — complete a SAML flow, then re-run.", "#CCA700");
             else
                 _logColored("No SAMLRequest/SAMLResponse found in the network log.", "#CCA700");
-            return Task.FromResult<Security.SamlDecodeResult?>(null);
+            return;
         }
 
         foreach (var line in result.Format(includeXml).Split(Environment.NewLine))
@@ -945,19 +991,18 @@ public partial class AutomationContext
             else
                 _logColored(line, "#CCCCCC");
         }
-
-        return Task.FromResult<Security.SamlDecodeResult?>(result);
     }
 
-    public Task AssertSamlSecurity(Security.Severity? minSeverity = null, string? urlFilter = null,
-        string? message = null)
+    public Task AssertSamlSecurity(Security.SamlDecodeResult? result, Security.Severity? minSeverity = null,
+        string? message = null, bool logResults = true)
     {
-        var result = TryDecodeSamlFromNetwork(urlFilter);
         var desc = message ?? "Latest SAML message in the log should have no notable security findings";
 
         if (result == null)
         {
-            Assert.Pass("No SAML in network log (skipped)");
+            const string skipMsg = "No SAML in network log (skipped)";
+            if (logResults) Assert.Pass(skipMsg);
+            else Assert.PassQuiet(skipMsg);
             return Task.CompletedTask;
         }
 
@@ -966,15 +1011,32 @@ public partial class AutomationContext
             : result.SecurityFindings;
 
         if (flagged.Count == 0)
-            Assert.Pass($"{desc} ({result.MessageType})");
+        {
+            var msg = $"{desc} ({result.MessageType})";
+            if (logResults) Assert.Pass(msg);
+            else Assert.PassQuiet(msg);
+        }
         else
         {
-            Assert.Fail($"{desc}: {flagged.Count} finding(s)");
-            foreach (var f in flagged.OrderByDescending(f => f.Severity))
-                _logColored($"    [{f.Severity}] {f.Category}: {f.Description}", "#F44747");
+            var failMsg = $"{desc}: {flagged.Count} finding(s)";
+            if (logResults)
+            {
+                Assert.Fail(failMsg);
+                foreach (var f in flagged.OrderByDescending(f => f.Severity))
+                    _logColored($"    [{f.Severity}] {f.Category}: {f.Description}", "#F44747");
+            }
+            else
+                Assert.FailQuiet(failMsg);
         }
 
         return Task.CompletedTask;
+    }
+
+    public Task AssertSamlSecurity(Security.Severity? minSeverity = null, string? urlFilter = null,
+        string? message = null)
+    {
+        var result = TryDecodeSamlFromNetwork(urlFilter);
+        return AssertSamlSecurity(result, minSeverity, message);
     }
 
     public async Task<Security.AutoScanPipeline.AutoScanResult> RunAutoScan(
@@ -1076,6 +1138,38 @@ public partial class AutomationContext
         }
     }
 
+    public Task AssertAutoScanClean(
+        Security.AutoScanPipeline.AutoScanResult result,
+        string? minSeverity = null,
+        string? message = null,
+        bool logResults = true)
+    {
+        var desc = message ?? "Auto-scan should find no vulnerabilities";
+
+        var flagged = string.IsNullOrEmpty(minSeverity) ? result.Findings : result.GetByMinSeverity(minSeverity);
+
+        if (flagged.Count == 0)
+        {
+            var msg = $"{desc} ({result.EndpointsScanned} endpoints, {string.Join("+", result.ScannersRun)})";
+            if (logResults) Assert.Pass(msg);
+            else Assert.PassQuiet(msg);
+        }
+        else
+        {
+            var failMsg = $"{desc}: {flagged.Count} finding(s)";
+            if (logResults)
+            {
+                Assert.Fail(failMsg);
+                foreach (var f in flagged)
+                    _logColored($"    [{f.Severity.ToUpper()}] [{f.Scanner}] {f.Title} — {f.Endpoint}", "#F44747");
+            }
+            else
+                Assert.FailQuiet(failMsg);
+        }
+
+        return Task.CompletedTask;
+    }
+
     public async Task AssertAutoScanClean(
         string? host = null,
         int maxEndpointsPerScanner = 5,
@@ -1083,18 +1177,7 @@ public partial class AutomationContext
         string? message = null)
     {
         var result = await RunAutoScan(host, maxEndpointsPerScanner);
-        var desc = message ?? "Auto-scan should find no vulnerabilities";
-
-        var flagged = string.IsNullOrEmpty(minSeverity) ? result.Findings : result.GetByMinSeverity(minSeverity);
-
-        if (flagged.Count == 0)
-            Assert.Pass($"{desc} ({result.EndpointsScanned} endpoints, {string.Join("+", result.ScannersRun)})");
-        else
-        {
-            Assert.Fail($"{desc}: {flagged.Count} finding(s)");
-            foreach (var f in flagged)
-                _logColored($"    [{f.Severity.ToUpper()}] [{f.Scanner}] {f.Title} — {f.Endpoint}", "#F44747");
-        }
+        await AssertAutoScanClean(result, minSeverity, message);
     }
 
     public async Task<SwaggeringOrchestrator.SwaggeringResult> PrintSwaggeringReport(
@@ -1393,6 +1476,12 @@ public partial class AutomationContext
         string mode = "observe", int waitMs = 400, IReadOnlyList<string>? sources = null)
     {
         var result = await RunDomFlowsAsync(mode, waitMs, sources);
+        PrintDomFlowsReportResult(result);
+        return result;
+    }
+
+    public void PrintDomFlowsReportResult(Security.DomFlow.DomFlowGraph.DomFlowResult result)
+    {
         _logColored($"=== DOM XSS flow graph ({result.Mode}) ===", "#4EC9B0");
         _logColored($"URL: {result.Url}", "#CCCCCC");
         _logColored(result.Summary, result.ExploitableChainCount > 0 ? "#F44747" : "#CCCCCC");
@@ -1414,25 +1503,42 @@ public partial class AutomationContext
         }
         foreach (var a in result.NextActions)
             _logColored($"  next: {a}", "#569CD6");
-        return result;
     }
 
-    public async Task AssertDomFlowsClean(string? minConsequence = "exec", string? message = null)
+    public Task AssertDomFlowsClean(Security.DomFlow.DomFlowGraph.DomFlowResult result,
+        string? minConsequence = "exec", string? message = null, bool logResults = true)
     {
-        var result = await RunDomFlowsAsync("observe");
         var desc = message ?? "No confirmed executable DOM XSS flows";
         var flagged = result.Chains.Where(c =>
             minConsequence == "exec"
                 ? c.Consequence == "exec"
                 : c.Consequence is not "inert").ToList();
         if (flagged.Count == 0)
-            Assert.Pass($"{desc} ({result.Chains.Count} observed chain(s))");
+        {
+            var msg = $"{desc} ({result.Chains.Count} observed chain(s))";
+            if (logResults) Assert.Pass(msg);
+            else Assert.PassQuiet(msg);
+        }
         else
         {
-            Assert.Fail($"{desc}: {flagged.Count} chain(s)");
-            foreach (var c in flagged.Take(12))
-                _logColored($"    {c.Source} → {c.Sink} ({c.Consequence}/{c.Confidence})", "#F44747");
+            var failMsg = $"{desc}: {flagged.Count} chain(s)";
+            if (logResults)
+            {
+                Assert.Fail(failMsg);
+                foreach (var c in flagged.Take(12))
+                    _logColored($"    {c.Source} → {c.Sink} ({c.Consequence}/{c.Confidence})", "#F44747");
+            }
+            else
+                Assert.FailQuiet(failMsg);
         }
+
+        return Task.CompletedTask;
+    }
+
+    public async Task AssertDomFlowsClean(string? minConsequence = "exec", string? message = null)
+    {
+        var result = await RunDomFlowsAsync("observe");
+        await AssertDomFlowsClean(result, minConsequence, message);
     }
 
     public async Task PrintIndexedDbReport(string? dbFilter = null, int limit = 40)
@@ -1551,6 +1657,12 @@ public partial class AutomationContext
         IReadOnlyCollection<string>? tests = null)
     {
         var result = await RunFirewallTest(tests, verbose: includeDetails);
+        PrintFirewallTestReportResult(result, includeDetails);
+        return result;
+    }
+
+    public void PrintFirewallTestReportResult(Security.FirewallResult result, bool includeDetails = true)
+    {
         foreach (var line in result.Format(includeDetails).Split(Environment.NewLine))
         {
             if (line.Contains("[CRITICAL]") || line.Contains("[HIGH]"))
@@ -1564,8 +1676,36 @@ public partial class AutomationContext
             else
                 _logColored(line, "#CCCCCC");
         }
+    }
 
-        return result;
+    public Task AssertFirewallTestClean(Security.FirewallResult result, string? message = null,
+        bool logResults = true)
+    {
+        var desc = message ?? "Client-side defenses (CSP/SRI/sandbox/Permissions-Policy) should block bypass attempts";
+
+        if (result.DefensesIneffective == 0)
+        {
+            var msg = $"{desc} (verdict: {result.OverallVerdict}, tested: {result.DefensesTested})";
+            if (logResults) Assert.Pass(msg);
+            else Assert.PassQuiet(msg);
+        }
+        else
+        {
+            var failMsg = $"{desc}: {result.DefensesIneffective} defense(s) ineffective (bypassed)";
+            if (logResults)
+            {
+                Assert.Fail(failMsg);
+                foreach (var line in result.Format(verbose: false).Split(Environment.NewLine))
+                {
+                    if (line.Contains("bypassed", StringComparison.OrdinalIgnoreCase) || line.Contains('['))
+                        _logColored(line, "#F44747");
+                }
+            }
+            else
+                Assert.FailQuiet(failMsg);
+        }
+
+        return Task.CompletedTask;
     }
 
     public async Task AssertFirewallTestClean(
@@ -1573,19 +1713,7 @@ public partial class AutomationContext
         string? message = null)
     {
         var result = await RunFirewallTest(tests);
-        var desc = message ?? "Client-side defenses (CSP/SRI/sandbox/Permissions-Policy) should block bypass attempts";
-
-        if (result.DefensesIneffective == 0)
-            Assert.Pass($"{desc} (verdict: {result.OverallVerdict}, tested: {result.DefensesTested})");
-        else
-        {
-            Assert.Fail($"{desc}: {result.DefensesIneffective} defense(s) ineffective (bypassed)");
-            foreach (var line in result.Format(verbose: false).Split(Environment.NewLine))
-            {
-                if (line.Contains("bypassed", StringComparison.OrdinalIgnoreCase) || line.Contains('['))
-                    _logColored(line, "#F44747");
-            }
-        }
+        await AssertFirewallTestClean(result, message);
     }
 
     public async Task<Security.HttpSecurityProbes.JwtAnalyzeResult> RunJwtAnalysis(
@@ -1597,6 +1725,13 @@ public partial class AutomationContext
         IReadOnlyList<string>? explicitTokens = null)
     {
         var result = await RunJwtAnalysis(explicitTokens);
+        PrintJwtAnalysisReportResult(result, includePayload);
+        return result;
+    }
+
+    public void PrintJwtAnalysisReportResult(Security.HttpSecurityProbes.JwtAnalyzeResult result,
+        bool includePayload = false)
+    {
         foreach (var line in result.Format(includePayload).Split(Environment.NewLine))
         {
             if (line.Contains('!') || line.Contains("[sensitive claim]", StringComparison.OrdinalIgnoreCase))
@@ -1606,23 +1741,23 @@ public partial class AutomationContext
             else
                 _logColored(line, "#CCCCCC");
         }
-
-        return result;
     }
 
-    public async Task AssertJwtAnalysisClean(
+    public Task AssertJwtAnalysisClean(
+        Security.HttpSecurityProbes.JwtAnalyzeResult result,
         string? minSeverity = null,
-        IReadOnlyList<string>? explicitTokens = null,
-        string? message = null)
+        string? message = null,
+        bool logResults = true)
     {
-        var result = await RunJwtAnalysis(explicitTokens);
         var desc = message ?? "JWT tokens should have no notable security hygiene issues";
         var minRank = string.IsNullOrEmpty(minSeverity) ? 0 : MinSeverityRankFromString(minSeverity);
 
         if (result.Tokens.Count == 0)
         {
-            Assert.Pass("No JWT-shaped tokens found (skipped)");
-            return;
+            const string skipMsg = "No JWT-shaped tokens found (skipped)";
+            if (logResults) Assert.Pass(skipMsg);
+            else Assert.PassQuiet(skipMsg);
+            return Task.CompletedTask;
         }
 
         var flaggedTokens = 0;
@@ -1636,14 +1771,35 @@ public partial class AutomationContext
         }
 
         if (flaggedTokens == 0)
-            Assert.Pass($"{desc} ({result.Tokens.Count} token(s) checked)");
+        {
+            var msg = $"{desc} ({result.Tokens.Count} token(s) checked)";
+            if (logResults) Assert.Pass(msg);
+            else Assert.PassQuiet(msg);
+        }
         else
         {
-            Assert.Fail($"{desc}: {flaggedTokens} of {result.Tokens.Count} token(s) flagged");
-            foreach (var line in result.Format(includePayload: false).Split(Environment.NewLine))
-                if (line.Contains('!') || line.Contains("sensitive", StringComparison.OrdinalIgnoreCase))
-                    _logColored(line, "#F44747");
+            var failMsg = $"{desc}: {flaggedTokens} of {result.Tokens.Count} token(s) flagged";
+            if (logResults)
+            {
+                Assert.Fail(failMsg);
+                foreach (var line in result.Format(includePayload: false).Split(Environment.NewLine))
+                    if (line.Contains('!') || line.Contains("sensitive", StringComparison.OrdinalIgnoreCase))
+                        _logColored(line, "#F44747");
+            }
+            else
+                Assert.FailQuiet(failMsg);
         }
+
+        return Task.CompletedTask;
+    }
+
+    public async Task AssertJwtAnalysisClean(
+        string? minSeverity = null,
+        IReadOnlyList<string>? explicitTokens = null,
+        string? message = null)
+    {
+        var result = await RunJwtAnalysis(explicitTokens);
+        await AssertJwtAnalysisClean(result, minSeverity, message);
     }
 
     /// <summary>
@@ -2080,6 +2236,12 @@ public partial class AutomationContext
         int timeoutMs = 30000)
     {
         var result = await RunGraphqlAnalysis(url, headers, autoDetect, timeoutMs);
+        PrintGraphqlAnalysisReportResult(result);
+        return result;
+    }
+
+    public void PrintGraphqlAnalysisReportResult(Security.GraphqlAnalyzer.GraphqlResult result)
+    {
         foreach (var line in Security.GraphqlAnalyzer.Format(result).Split(Environment.NewLine))
         {
             if (line.Contains("[CRITICAL]") || line.Contains("[HIGH]"))
@@ -2095,8 +2257,53 @@ public partial class AutomationContext
             else
                 _logColored(line, "#CCCCCC");
         }
+    }
 
-        return result;
+    public Task AssertGraphqlAnalysisClean(
+        Security.GraphqlAnalyzer.GraphqlResult result,
+        string? minSeverity = null,
+        string? message = null,
+        bool logResults = true)
+    {
+        var desc = message ?? "GraphQL endpoint should have no notable security findings";
+        var minRank = string.IsNullOrEmpty(minSeverity) ? 0 : MinSeverityRankFromString(minSeverity);
+
+        if (result.Errors.Count > 0 && string.IsNullOrEmpty(result.Url))
+        {
+            const string skipMsg = "No GraphQL endpoint detected from network log (skipped)";
+            if (logResults) Assert.Pass(skipMsg);
+            else Assert.PassQuiet(skipMsg);
+            return Task.CompletedTask;
+        }
+
+        var flagged = string.IsNullOrEmpty(minSeverity)
+            ? result.Findings
+            : result.Findings.Where(f => MinSeverityRankFromString(f.Severity) >= minRank).ToList();
+
+        if (flagged.Count == 0)
+        {
+            string msg;
+            if (result.Findings.Count == 0)
+                msg = $"{desc} at {result.Url}";
+            else
+                msg = $"{desc} at {result.Url} ({result.Findings.Count} lower-severity finding(s) below {minSeverity ?? "any"} threshold)";
+            if (logResults) Assert.Pass(msg);
+            else Assert.PassQuiet(msg);
+        }
+        else
+        {
+            var failMsg = $"{desc}: {flagged.Count} finding(s)";
+            if (logResults)
+            {
+                Assert.Fail(failMsg);
+                foreach (var f in flagged)
+                    _logColored($"    [{f.Severity.ToUpper()}] {f.Title}", "#F44747");
+            }
+            else
+                Assert.FailQuiet(failMsg);
+        }
+
+        return Task.CompletedTask;
     }
 
     public async Task AssertGraphqlAnalysisClean(
@@ -2106,33 +2313,7 @@ public partial class AutomationContext
         string? message = null)
     {
         var result = await RunGraphqlAnalysis(url, headers);
-        var desc = message ?? "GraphQL endpoint should have no notable security findings";
-        var minRank = string.IsNullOrEmpty(minSeverity) ? 0 : MinSeverityRankFromString(minSeverity);
-
-        if (result.Errors.Count > 0 && string.IsNullOrEmpty(result.Url))
-        {
-            Assert.Pass("No GraphQL endpoint detected from network log (skipped)");
-            return;
-        }
-
-        var flagged = string.IsNullOrEmpty(minSeverity)
-            ? result.Findings
-            : result.Findings.Where(f => MinSeverityRankFromString(f.Severity) >= minRank).ToList();
-
-        if (flagged.Count == 0)
-        {
-            if (result.Findings.Count == 0)
-                Assert.Pass($"{desc} at {result.Url}");
-            else
-                Assert.Pass(
-                    $"{desc} at {result.Url} ({result.Findings.Count} lower-severity finding(s) below {minSeverity ?? "any"} threshold)");
-        }
-        else
-        {
-            Assert.Fail($"{desc}: {flagged.Count} finding(s)");
-            foreach (var f in flagged)
-                _logColored($"    [{f.Severity.ToUpper()}] {f.Title}", "#F44747");
-        }
+        await AssertGraphqlAnalysisClean(result, minSeverity, message);
     }
 
     public async Task<Security.JavaScriptStaticAudit.JsAuditResult> RunJavaScriptStaticAudit(
@@ -2282,6 +2463,12 @@ public partial class AutomationContext
         var result = await RunNucleiScan(targetUrl, tags, minSeverity, maxTemplates, timeoutMs, safetyMode,
             registerChainFindings, targetUrls, templatesDir, includeBuiltinTemplates,
             followRedirects, dryRun, verboseTemplateTrace, includeBrowserCookies);
+        PrintNucleiReportResult(result, includeDetails);
+        return result;
+    }
+
+    public void PrintNucleiReportResult(NucleiRunner.NucleiScanResult result, bool includeDetails = true)
+    {
         foreach (var line in result.Format(includeDetails).Split(Environment.NewLine))
         {
             if (line.Contains("[CRITICAL]") || line.Contains("[HIGH]"))
@@ -2295,8 +2482,39 @@ public partial class AutomationContext
             else
                 _logColored(line, "#CCCCCC");
         }
+    }
 
-        return result;
+    public Task AssertNucleiClean(
+        NucleiRunner.NucleiScanResult result,
+        string? minSeverity = "medium",
+        string? message = null,
+        bool logResults = true)
+    {
+        var desc = message ?? "Nuclei template scan should find no notable exposures";
+        var flagged = string.IsNullOrEmpty(minSeverity)
+            ? result.Findings
+            : result.GetByMinSeverity(minSeverity);
+
+        if (flagged.Count == 0)
+        {
+            var msg = $"{desc} ({result.TemplatesRun} probe(s), {result.TemplatesLoaded} template(s) loaded)";
+            if (logResults) Assert.Pass(msg);
+            else Assert.PassQuiet(msg);
+        }
+        else
+        {
+            var failMsg = $"{desc}: {flagged.Count} match(es)";
+            if (logResults)
+            {
+                Assert.Fail(failMsg);
+                foreach (var f in flagged.OrderByDescending(f => MinSeverityRankFromString(f.Severity)))
+                    _logColored($"    [{f.Severity.ToUpper()}] {f.TemplateName} — {f.Url}", "#F44747");
+            }
+            else
+                Assert.FailQuiet(failMsg);
+        }
+
+        return Task.CompletedTask;
     }
 
     public async Task AssertNucleiClean(
@@ -2306,19 +2524,7 @@ public partial class AutomationContext
         string? message = null)
     {
         var result = await RunNucleiScan(targetUrl, tags, minSeverity: null);
-        var desc = message ?? "Nuclei template scan should find no notable exposures";
-        var flagged = string.IsNullOrEmpty(minSeverity)
-            ? result.Findings
-            : result.GetByMinSeverity(minSeverity);
-
-        if (flagged.Count == 0)
-            Assert.Pass($"{desc} ({result.TemplatesRun} probe(s), {result.TemplatesLoaded} template(s) loaded)");
-        else
-        {
-            Assert.Fail($"{desc}: {flagged.Count} match(es)");
-            foreach (var f in flagged.OrderByDescending(f => MinSeverityRankFromString(f.Severity)))
-                _logColored($"    [{f.Severity.ToUpper()}] {f.TemplateName} — {f.Url}", "#F44747");
-        }
+        await AssertNucleiClean(result, minSeverity, message);
     }
 
     public async Task<Security.HttpRequestSmugglingScanner.SmugglingResult> RunHttpSmugglingScan(
@@ -2509,7 +2715,13 @@ public partial class AutomationContext
 
     public async Task<ThirdParty.ThirdPartyResult> PrintThirdPartyReport(bool includeDetails = true)
     {
-        var result = await GetThirdPartyChecker().RunAsync();
+        var result = await CheckThirdParty();
+        PrintThirdPartyReportResult(result, includeDetails);
+        return result;
+    }
+
+    public void PrintThirdPartyReportResult(ThirdParty.ThirdPartyResult result, bool includeDetails = true)
+    {
         var report = result.Format(includeDetails);
 
         var lines = report.Split(Environment.NewLine);
@@ -2544,29 +2756,42 @@ public partial class AutomationContext
             else
                 _logColored(line, "#CCCCCC");
         }
-
-        return result;
     }
 
-    public async Task AssertThirdPartySecure(string? message = null)
+    public Task AssertThirdPartySecure(ThirdParty.ThirdPartyResult result, string? message = null,
+        bool logResults = true)
     {
-        var result = await GetThirdPartyChecker().RunAsync();
         var desc = message ?? "Third-party resource review (SRI)";
         var withoutSri = result.Resources.Where(r => !r.HasSri && r.Type is "script" or "stylesheet").ToList();
 
         if (withoutSri.Count == 0)
         {
-            Assert.Pass($"{desc}: SRI present on all third-party scripts/stylesheets ({result.TotalCount} third-party resource(s) total)");
-            return;
+            var msg = $"{desc}: SRI present on all third-party scripts/stylesheets ({result.TotalCount} third-party resource(s) total)";
+            if (logResults) Assert.Pass(msg);
+            else Assert.PassQuiet(msg);
+            return Task.CompletedTask;
         }
 
-        _logColored(
-            $"[LOW/informative] {withoutSri.Count} third-party script/stylesheet load(s) omit SRI — typical; optional hardening vs CDN/host tampering.",
-            "#569CD6");
-        foreach (var r in withoutSri.Take(10))
-            _logColored($"    [{r.Type}] {r.Url}", "#CCCCCC");
+        if (logResults)
+        {
+            _logColored(
+                $"[LOW/informative] {withoutSri.Count} third-party script/stylesheet load(s) omit SRI — typical; optional hardening vs CDN/host tampering.",
+                "#569CD6");
+            foreach (var r in withoutSri.Take(10))
+                _logColored($"    [{r.Type}] {r.Url}", "#CCCCCC");
+        }
 
-        Assert.Pass($"{desc} completed ({result.TotalCount} third-party resource(s); {withoutSri.Count} script/stylesheet without SRI — informational only)");
+        var completedMsg =
+            $"{desc} completed ({result.TotalCount} third-party resource(s); {withoutSri.Count} script/stylesheet without SRI — informational only)";
+        if (logResults) Assert.Pass(completedMsg);
+        else Assert.PassQuiet(completedMsg);
+        return Task.CompletedTask;
+    }
+
+    public async Task AssertThirdPartySecure(string? message = null)
+    {
+        var result = await CheckThirdParty();
+        await AssertThirdPartySecure(result, message);
     }
 
     #endregion

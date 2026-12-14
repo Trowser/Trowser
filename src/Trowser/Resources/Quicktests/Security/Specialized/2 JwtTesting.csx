@@ -20,8 +20,8 @@ Log($"URL: {url}");
 Log("");
 
 Assert.Section("JWT token hygiene");
-await AssertJwtAnalysisClean(minSeverity: "medium");
-await PrintJwtAnalysisReport(includePayload: false);
+var jwt = await PrintJwtAnalysisReport(includePayload: false);
+await AssertJwtAnalysisClean(jwt, minSeverity: "medium", logResults: false);
 
 if (includeForging)
 {

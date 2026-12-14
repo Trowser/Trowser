@@ -19,8 +19,8 @@ if (preErrors.Count > 0)
     Log($"Note: {preErrors.Count} console error(s) already present before test");
 
 Log("");
-await AssertRobust();
-await PrintMonkeyTestReport();
+var gremlins = await PrintMonkeyTestReport();
+await AssertRobust(gremlins, logResults: false);
 
 var postErrors = GetConsoleErrors();
 var newErrors = postErrors.Count - preErrors.Count;

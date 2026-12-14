@@ -11,5 +11,5 @@ Log($"URL: {url}");
 Log("");
 
 Assert.Section("JavaScript Libraries (Retire.js)");
-await AssertSecure();
-await PrintSecurityReport(includeDetails: true, checkForUpdates: true);
+var libraries = await PrintSecurityReport(includeDetails: true, checkForUpdates: true);
+await AssertSecure(libraries, logResults: false);

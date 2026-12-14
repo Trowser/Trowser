@@ -17,8 +17,8 @@ foreach (var t in ListNucleiTemplates())
     Log($"  {t.Id} [{t.Severity}] tags={string.Join(",", t.Tags)} methods={string.Join(",", t.Methods)} ({t.Source})");
 
 Assert.Section("Embedded nuclei templates (exposure / misconfig probes)");
-await AssertNucleiClean(minSeverity: "medium");
-await PrintNucleiReport(includeDetails: true);
+var nuclei = await PrintNucleiReport(includeDetails: true);
+await AssertNucleiClean(nuclei, minSeverity: "medium", logResults: false);
 
 // --- Optional: preview selection without sending HTTP ---
 // var preview = await RunNucleiScan(tags: new[] { "exposure" }, dryRun: true);

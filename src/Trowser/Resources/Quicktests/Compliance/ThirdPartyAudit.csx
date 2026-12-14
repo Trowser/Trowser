@@ -11,5 +11,5 @@ Log($"URL: {url}");
 Log("");
 
 Assert.Section("Third-Party Resources");
-await AssertThirdPartySecure();
-await PrintThirdPartyReport(includeDetails: true);
+var thirdParty = await PrintThirdPartyReport(includeDetails: true);
+await AssertThirdPartySecure(thirdParty, logResults: false);

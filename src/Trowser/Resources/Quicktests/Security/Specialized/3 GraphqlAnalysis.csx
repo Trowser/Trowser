@@ -12,5 +12,5 @@ Log($"URL: {url}");
 Log("");
 
 Assert.Section("GraphQL endpoint probes");
-await AssertGraphqlAnalysisClean(minSeverity: "medium");
-await PrintGraphqlAnalysisReport(includeDetails: true);
+var graphql = await PrintGraphqlAnalysisReport(includeDetails: true);
+await AssertGraphqlAnalysisClean(graphql, minSeverity: "medium", logResults: false);

@@ -12,5 +12,5 @@ Log($"URL: {url}");
 Log("");
 
 Assert.Section("Active client-side defense verification");
-await AssertFirewallTestClean();
-await PrintFirewallTestReport(includeDetails: false);
+var firewall = await PrintFirewallTestReport(includeDetails: false);
+await AssertFirewallTestClean(firewall, logResults: false);

@@ -57,5 +57,5 @@ Log($"URL: {url}");
 Log("");
 
 Assert.Section("Attack Surface Discovery & Targeted Scanning");
-await AssertAutoScanClean(minSeverity: "medium");
-await PrintAutoScanReport(includeDetails: true);
+var autoScan = await PrintAutoScanReport(includeDetails: true);
+await AssertAutoScanClean(autoScan, minSeverity: "medium", logResults: false);

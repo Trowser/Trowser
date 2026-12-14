@@ -16,5 +16,5 @@ await PrintIndexedDbReport();
 
 Log("");
 Assert.Section("Storage audit (includes IndexedDB)");
-await AssertStorageSecurity(minSeverity: Severity.Medium);
-await PrintStorageSecurityReport();
+var storage = await PrintStorageSecurityReport();
+await AssertStorageSecurity(storage, minSeverity: Severity.Medium, logResults: false);

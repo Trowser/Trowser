@@ -11,5 +11,5 @@ Log($"URL: {url}");
 Log("");
 
 Assert.Section("SAML message (network log)");
-await PrintSamlFromNetworkReport(includeXml: false);
-await AssertSamlSecurity(minSeverity: Severity.Medium);
+var saml = await PrintSamlFromNetworkReport(includeXml: false);
+await AssertSamlSecurity(saml, minSeverity: Severity.Medium, logResults: false);

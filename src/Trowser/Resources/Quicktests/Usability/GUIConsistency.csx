@@ -10,5 +10,5 @@ Log($"URL: {url}");
 Log("");
 
 Assert.Section("Visual Consistency & Image Optimization");
-await AssertConsistent();
-await PrintConsistencyReport(includeDetails: true);
+var consistency = await PrintConsistencyReport(includeDetails: true);
+await AssertConsistent(consistency, logResults: false);

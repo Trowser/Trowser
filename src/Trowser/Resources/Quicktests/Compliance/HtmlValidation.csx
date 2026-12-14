@@ -10,5 +10,6 @@ Log($"HTML validation: {title}");
 Log($"URL: {url}");
 Log("");
 
-await AssertHtmlValid();
-await PrintHtmlReport();
+Assert.Section("HTML validation");
+var html = await PrintHtmlReport();
+await AssertHtmlValid(html, logResults: false);

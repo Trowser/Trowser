@@ -13,5 +13,5 @@ Log($"URL: {url}");
 Log("");
 
 Assert.Section("Observe source → sink → consequence");
-await PrintDomFlowsReport("observe");
-await AssertDomFlowsClean();
+var domFlows = await PrintDomFlowsReport("observe");
+await AssertDomFlowsClean(domFlows, logResults: false);

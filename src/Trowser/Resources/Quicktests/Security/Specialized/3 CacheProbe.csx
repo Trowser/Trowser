@@ -17,7 +17,7 @@ Log("");
 
 Assert.Section("Cache map (identify + key indication)");
 var map = await PrintCacheMapReport(includeDetails: true);
-await AssertCacheMapClean();
+await AssertCacheMapClean(map, logResults: false);
 
 if (!map.Identify.Detected)
 {
@@ -27,7 +27,7 @@ if (!map.Identify.Detected)
 
 Assert.Section("Live-key error pollution (miss-forcing header → error store → clean GET)");
 var pollution = await PrintCachePollutionReport(includeDetails: true);
-await AssertCachePollutionClean();
+await AssertCachePollutionClean(pollution, logResults: false);
 
 if (pollution.BypassHeader != null)
 {

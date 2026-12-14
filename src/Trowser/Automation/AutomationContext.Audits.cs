@@ -284,7 +284,15 @@ public partial class AutomationContext
     public async Task<PerformanceResult> PrintPerformanceReport(
         bool includeNavigation = true, bool includeResources = true)
     {
-        var result = await GetPerformanceChecker().RunAsync();
+        _logColored("Performance measurement powered by web-vitals", "#888888");
+        var result = await CheckPerformance();
+        PrintPerformanceReportResult(result, includeNavigation, includeResources);
+        return result;
+    }
+
+    public void PrintPerformanceReportResult(PerformanceResult result,
+        bool includeNavigation = true, bool includeResources = true)
+    {
         var report = result.Format(includeNavigation, includeResources);
 
         var lines = report.Split(Environment.NewLine);
@@ -312,14 +320,10 @@ public partial class AutomationContext
             else
                 _logColored(line, "#CCCCCC");
         }
-
-        return result;
     }
 
-    public async Task AssertPerformance(string? message = null)
+    public Task AssertPerformance(PerformanceResult result, string? message = null, bool logResults = true)
     {
-        _logColored("Performance measurement powered by web-vitals", "#888888");
-        var result = await GetPerformanceChecker().RunAsync();
         var coreVitals = result.GetCoreWebVitals();
         var desc = message ?? "Core Web Vitals should be Good";
 
@@ -328,23 +332,40 @@ public partial class AutomationContext
 
         if (poor.Count == 0 && needsWork.Count == 0)
         {
-            Assert.Pass($"{desc} ({coreVitals.Count} metric(s) all Good)");
+            var msg = $"{desc} ({coreVitals.Count} metric(s) all Good)";
+            if (logResults) Assert.Pass(msg);
+            else Assert.PassQuiet(msg);
         }
         else
         {
             var failedCount = poor.Count + needsWork.Count;
-            Assert.Fail($"{desc}: {failedCount} metric(s) below threshold");
-            foreach (var m in poor)
+            var failMsg = $"{desc}: {failedCount} metric(s) below threshold";
+            if (logResults)
             {
-                var formatted = m.Unit == "ms" ? $"{m.Value:F0}ms" : $"{m.Value:F3}";
-                _logColored($"    [POOR] {m.Name}: {formatted}", "#F44747");
+                Assert.Fail(failMsg);
+                foreach (var m in poor)
+                {
+                    var formatted = m.Unit == "ms" ? $"{m.Value:F0}ms" : $"{m.Value:F3}";
+                    _logColored($"    [POOR] {m.Name}: {formatted}", "#F44747");
+                }
+                foreach (var m in needsWork)
+                {
+                    var formatted = m.Unit == "ms" ? $"{m.Value:F0}ms" : $"{m.Value:F3}";
+                    _logColored($"    [NEEDS IMPROVEMENT] {m.Name}: {formatted}", "#CCA700");
+                }
             }
-            foreach (var m in needsWork)
-            {
-                var formatted = m.Unit == "ms" ? $"{m.Value:F0}ms" : $"{m.Value:F3}";
-                _logColored($"    [NEEDS IMPROVEMENT] {m.Name}: {formatted}", "#CCA700");
-            }
+            else
+                Assert.FailQuiet(failMsg);
         }
+
+        return Task.CompletedTask;
+    }
+
+    public async Task AssertPerformance(string? message = null)
+    {
+        _logColored("Performance measurement powered by web-vitals", "#888888");
+        var result = await CheckPerformance();
+        await AssertPerformance(result, message);
     }
 
     public async Task AssertPerformanceMetric(string metricName, double maxValue, string? message = null)
@@ -507,7 +528,13 @@ public partial class AutomationContext
     {
         _logColored("HTML validation powered by html-validate", "#888888");
 
-        var result = await GetHtmlValidateChecker().RunAsync();
+        var result = await CheckHtml();
+        PrintHtmlReportResult(result, includeDetails);
+        return result;
+    }
+
+    public void PrintHtmlReportResult(HtmlValidateResult result, bool includeDetails = true)
+    {
         var report = result.Format(includeDetails);
 
         var lines = report.Split(Environment.NewLine);
@@ -533,31 +560,41 @@ public partial class AutomationContext
             else
                 _logColored(line, "#CCCCCC");
         }
+    }
 
-        return result;
+    public Task AssertHtmlValid(HtmlValidateResult result, string? message = null, bool logResults = true)
+    {
+        var desc = message ?? "HTML markup should be valid";
+
+        if (result.IsValid)
+        {
+            var msg = $"{desc} ({result.TotalCount} warnings, 0 errors)";
+            if (logResults) Assert.Pass(msg);
+            else Assert.PassQuiet(msg);
+        }
+        else
+        {
+            var failMsg = $"{desc}: {result.ErrorCount} error(s), {result.WarningCount} warning(s)";
+            if (logResults)
+            {
+                Assert.Fail(failMsg);
+                foreach (var msg in result.GetErrors().Take(10))
+                    _logColored($"    line {msg.Line}:{msg.Column} {msg.Message} ({msg.RuleId})", "#F44747");
+                if (result.ErrorCount > 10)
+                    _logColored($"    ... and {result.ErrorCount - 10} more error(s)", "#F44747");
+            }
+            else
+                Assert.FailQuiet(failMsg);
+        }
+
+        return Task.CompletedTask;
     }
 
     public async Task AssertHtmlValid(string? message = null)
     {
         _logColored("HTML validation powered by html-validate", "#888888");
-
-        var result = await GetHtmlValidateChecker().RunAsync();
-        var desc = message ?? "HTML markup should be valid";
-
-        if (result.IsValid)
-        {
-            Assert.Pass($"{desc} ({result.TotalCount} warnings, 0 errors)");
-        }
-        else
-        {
-            Assert.Fail($"{desc}: {result.ErrorCount} error(s), {result.WarningCount} warning(s)");
-            foreach (var msg in result.GetErrors().Take(10))
-            {
-                _logColored($"    line {msg.Line}:{msg.Column} {msg.Message} ({msg.RuleId})", "#F44747");
-            }
-            if (result.ErrorCount > 10)
-                _logColored($"    ... and {result.ErrorCount - 10} more error(s)", "#F44747");
-        }
+        var result = await CheckHtml();
+        await AssertHtmlValid(result, message);
     }
 
     #endregion
@@ -708,7 +745,13 @@ public partial class AutomationContext
 
     public async Task<Consistency.ConsistencyResult> PrintConsistencyReport(bool includeDetails = true)
     {
-        var result = await GetConsistencyChecker().RunAsync();
+        var result = await CheckConsistency();
+        PrintConsistencyReportResult(result, includeDetails);
+        return result;
+    }
+
+    public void PrintConsistencyReportResult(Consistency.ConsistencyResult result, bool includeDetails = true)
+    {
         var report = result.Format(includeDetails);
 
         var lines = report.Split(Environment.NewLine);
@@ -732,29 +775,42 @@ public partial class AutomationContext
             else
                 _logColored(line, "#CCCCCC");
         }
-
-        return result;
     }
 
-    public async Task AssertConsistent(string? message = null)
+    public Task AssertConsistent(Consistency.ConsistencyResult result, string? message = null, bool logResults = true)
     {
-        var result = await GetConsistencyChecker().RunAsync();
         var desc = message ?? "GUI should be visually consistent";
 
         if (result.WarningCount == 0)
         {
-            Assert.Pass($"{desc} (all metrics within thresholds)");
+            var msg = $"{desc} (all metrics within thresholds)";
+            if (logResults) Assert.Pass(msg);
+            else Assert.PassQuiet(msg);
         }
         else
         {
-            Assert.Fail($"{desc}: {result.WarningCount} consistency warning(s)");
-            foreach (var f in result.Findings.Where(f => f.IsWarning))
+            var failMsg = $"{desc}: {result.WarningCount} consistency warning(s)";
+            if (logResults)
             {
-                _logColored($"    [WARNING] {f.Category}: {f.Description}", "#CCA700");
-                foreach (var v in f.Values)
-                    _logColored($"      • {v}", "#CCA700");
+                Assert.Fail(failMsg);
+                foreach (var f in result.Findings.Where(f => f.IsWarning))
+                {
+                    _logColored($"    [WARNING] {f.Category}: {f.Description}", "#CCA700");
+                    foreach (var v in f.Values)
+                        _logColored($"      • {v}", "#CCA700");
+                }
             }
+            else
+                Assert.FailQuiet(failMsg);
         }
+
+        return Task.CompletedTask;
+    }
+
+    public async Task AssertConsistent(string? message = null)
+    {
+        var result = await CheckConsistency();
+        await AssertConsistent(result, message);
     }
 
     #endregion
@@ -834,8 +890,13 @@ public partial class AutomationContext
     {
         _logColored("Backward compatibility scan — analyzing JavaScript for modern features", "#888888");
 
-        var targets = CompatibilityChecker.BuildTargets(minIos, minAndroid);
-        var result = await GetCompatibilityChecker().RunAsync(targets);
+        var result = await CheckCompatibility(minIos, minAndroid);
+        PrintCompatibilityReportResult(result, includeDetails);
+        return result;
+    }
+
+    public void PrintCompatibilityReportResult(CompatibilityResult result, bool includeDetails = true)
+    {
         var report = result.Format(includeDetails);
 
         var lines = report.Split(Environment.NewLine);
@@ -865,42 +926,53 @@ public partial class AutomationContext
             else
                 _logColored(line, "#CCCCCC");
         }
+    }
 
-        return result;
+    public Task AssertCompatible(CompatibilityResult result, string? message = null, bool logResults = true)
+    {
+        var desc = message ?? "No backward compatibility issues for target browsers";
+
+        if (result.IsCompatible)
+        {
+            var targetNames = string.Join(", ", result.Targets.Select(t => t.Name));
+            var msg = $"{desc} ({result.Features.Count} feature(s) checked against {targetNames})";
+            if (logResults) Assert.Pass(msg);
+            else Assert.PassQuiet(msg);
+        }
+        else
+        {
+            var atRisk = result.Targets.Where(t => t.UnsupportedFeatures.Count > 0).ToList();
+            var totalIssues = atRisk.Sum(t => t.UnsupportedFeatures.Count);
+            var failMsg = $"{desc}: {totalIssues} incompatible feature(s) found";
+            if (logResults)
+            {
+                Assert.Fail(failMsg);
+                foreach (var target in atRisk.OrderByDescending(t => t.RiskLevel))
+                {
+                    var riskLabel = target.RiskLevel.ToString().ToUpper();
+                    _logColored($"    [{riskLabel}] {target.Name}: {target.UnsupportedFeatures.Count} unsupported feature(s)", "#F44747");
+                    foreach (var f in target.UnsupportedFeatures.Take(5))
+                    {
+                        var catLabel = f.Category == FeatureCategory.Syntax ? "SYNTAX" : "API";
+                        _logColored($"      [{catLabel}] {f.Name} (requires {target.Engine} {GetRequiredVersion(f, target.Engine)}+)", "#CCA700");
+                    }
+                    if (target.UnsupportedFeatures.Count > 5)
+                        _logColored($"      ... and {target.UnsupportedFeatures.Count - 5} more", "#CCA700");
+                }
+            }
+            else
+                Assert.FailQuiet(failMsg);
+        }
+
+        return Task.CompletedTask;
     }
 
     public async Task AssertCompatible(
         int? minIos = null, int? minAndroid = null, string? message = null)
     {
         _logColored("Backward compatibility scan — analyzing JavaScript for modern features", "#888888");
-        var targets = CompatibilityChecker.BuildTargets(minIos, minAndroid);
-        var result = await GetCompatibilityChecker().RunAsync(targets);
-        var desc = message ?? "No backward compatibility issues for target browsers";
-
-        if (result.IsCompatible)
-        {
-            var targetNames = string.Join(", ", result.Targets.Select(t => t.Name));
-            Assert.Pass($"{desc} ({result.Features.Count} feature(s) checked against {targetNames})");
-        }
-        else
-        {
-            var atRisk = result.Targets.Where(t => t.UnsupportedFeatures.Count > 0).ToList();
-            var totalIssues = atRisk.Sum(t => t.UnsupportedFeatures.Count);
-            Assert.Fail($"{desc}: {totalIssues} incompatible feature(s) found");
-
-            foreach (var target in atRisk.OrderByDescending(t => t.RiskLevel))
-            {
-                var riskLabel = target.RiskLevel.ToString().ToUpper();
-                _logColored($"    [{riskLabel}] {target.Name}: {target.UnsupportedFeatures.Count} unsupported feature(s)", "#F44747");
-                foreach (var f in target.UnsupportedFeatures.Take(5))
-                {
-                    var catLabel = f.Category == FeatureCategory.Syntax ? "SYNTAX" : "API";
-                    _logColored($"      [{catLabel}] {f.Name} (requires {target.Engine} {GetRequiredVersion(f, target.Engine)}+)", "#CCA700");
-                }
-                if (target.UnsupportedFeatures.Count > 5)
-                    _logColored($"      ... and {target.UnsupportedFeatures.Count - 5} more", "#CCA700");
-            }
-        }
+        var result = await CheckCompatibility(minIos, minAndroid);
+        await AssertCompatible(result, message);
     }
 
     private static string GetRequiredVersion(DetectedFeature feature, string engine) =>
@@ -999,8 +1071,13 @@ public partial class AutomationContext
         options ??= new MonkeyTestOptions();
         _logColored($"Running {options.Actions} random actions at {options.Delay}ms intervals (~{options.EstimatedDuration:F0}s)...", "#CCCCCC");
 
-        var result = await RunMonkeyTestCore(options);
-        await AssertLawsAfterStressAsync("monkey");
+        var result = await RunMonkeyTest(options);
+        PrintMonkeyTestReportResult(result);
+        return result;
+    }
+
+    public void PrintMonkeyTestReportResult(MonkeyTestResult result)
+    {
         var report = result.Format(includeDetails: true);
 
         var lines = report.Split(Environment.NewLine);
@@ -1021,8 +1098,38 @@ public partial class AutomationContext
             else
                 _logColored(line, "#CCCCCC");
         }
+    }
 
-        return result;
+    public Task AssertRobust(MonkeyTestResult result, string? message = null, bool logResults = true)
+    {
+        var desc = message ?? "Page should survive monkey testing";
+
+        if (result.Survived)
+        {
+            var msg = $"{desc} ({result.ActionsPerformed} actions, {result.DurationSeconds:F1}s, seed {result.Seed})";
+            if (logResults) Assert.Pass(msg);
+            else Assert.PassQuiet(msg);
+        }
+        else
+        {
+            var unique = result.UniqueErrors;
+            var failMsg = $"{desc}: {result.ErrorCount} error(s) in {result.ActionsPerformed} actions (seed {result.Seed} to reproduce)";
+            if (logResults)
+            {
+                Assert.Fail(failMsg);
+                foreach (var err in unique.Take(5))
+                {
+                    var truncMsg = err.Length > 120 ? err[..117] + "..." : err;
+                    _logColored($"    {truncMsg}", "#F44747");
+                }
+                if (unique.Count > 5)
+                    _logColored($"    ... and {unique.Count - 5} more unique error(s)", "#F44747");
+            }
+            else
+                Assert.FailQuiet(failMsg);
+        }
+
+        return Task.CompletedTask;
     }
 
     public async Task AssertRobust(MonkeyTestOptions? options = null, string? message = null)
@@ -1032,26 +1139,8 @@ public partial class AutomationContext
         options ??= new MonkeyTestOptions();
         _logColored($"Running {options.Actions} random actions...", "#CCCCCC");
 
-        var result = await RunMonkeyTestCore(options);
-        await AssertLawsAfterStressAsync("monkey");
-        var desc = message ?? "Page should survive monkey testing";
-
-        if (result.Survived)
-        {
-            Assert.Pass($"{desc} ({result.ActionsPerformed} actions, {result.DurationSeconds:F1}s, seed {result.Seed})");
-        }
-        else
-        {
-            var unique = result.UniqueErrors;
-            Assert.Fail($"{desc}: {result.ErrorCount} error(s) in {result.ActionsPerformed} actions (seed {result.Seed} to reproduce)");
-            foreach (var err in unique.Take(5))
-            {
-                var truncMsg = err.Length > 120 ? err[..117] + "..." : err;
-                _logColored($"    {truncMsg}", "#F44747");
-            }
-            if (unique.Count > 5)
-                _logColored($"    ... and {unique.Count - 5} more unique error(s)", "#F44747");
-        }
+        var result = await RunMonkeyTest(options);
+        await AssertRobust(result, message);
     }
 
     // --- Monkey Trowser (smart robustness) ---
@@ -1440,21 +1529,34 @@ public partial class AutomationContext
     public async Task<CacheMapResult> PrintCacheMapReport(CacheMapOptions? options = null, bool includeDetails = true)
     {
         var result = await CheckCacheMap(options);
-        PrintColoredReport(result.Format(includeDetails));
+        PrintCacheMapReportResult(result, includeDetails);
         return result;
+    }
+
+    public void PrintCacheMapReportResult(CacheMapResult result, bool includeDetails = true) =>
+        PrintColoredReport(result.Format(includeDetails));
+
+    public Task AssertCacheMapClean(CacheMapResult result, string? message = null, bool logResults = true)
+    {
+        var desc = message ?? "No confirmed unkeyed-reflected or cacheable-error cache-map findings";
+        if (result.HasConfirmedIssue)
+        {
+            var failMsg = $"{desc}: {string.Join("; ", result.Findings.Where(f => f.Confidence == "confirmed").Select(f => f.Title))}";
+            if (logResults) Assert.Fail(failMsg);
+            else Assert.FailQuiet(failMsg);
+            return Task.CompletedTask;
+        }
+
+        var msg = $"{desc} (detected={result.Identify.Detected}, status={result.Identify.DocumentStatus})";
+        if (logResults) Assert.Pass(msg);
+        else Assert.PassQuiet(msg);
+        return Task.CompletedTask;
     }
 
     public async Task AssertCacheMapClean(CacheMapOptions? options = null, string? message = null)
     {
         var result = await CheckCacheMap(options);
-        var desc = message ?? "No confirmed unkeyed-reflected or cacheable-error cache-map findings";
-        if (result.HasConfirmedIssue)
-        {
-            Assert.Fail($"{desc}: {string.Join("; ", result.Findings.Where(f => f.Confidence == "confirmed").Select(f => f.Title))}");
-            return;
-        }
-
-        Assert.Pass($"{desc} (detected={result.Identify.Detected}, status={result.Identify.DocumentStatus})");
+        await AssertCacheMapClean(result, message);
     }
 
     public Task<CachePollutionResult> RunCachePollutionScan(CachePollutionOptions? options = null, CancellationToken ct = default) =>
@@ -1468,21 +1570,34 @@ public partial class AutomationContext
     public async Task<CachePollutionResult> PrintCachePollutionReport(CachePollutionOptions? options = null, bool includeDetails = true)
     {
         var result = await CheckCachePollution(options);
-        PrintColoredReport(result.Format(includeDetails));
+        PrintCachePollutionReportResult(result, includeDetails);
         return result;
+    }
+
+    public void PrintCachePollutionReportResult(CachePollutionResult result, bool includeDetails = true) =>
+        PrintColoredReport(result.Format(includeDetails));
+
+    public Task AssertCachePollutionClean(CachePollutionResult result, string? message = null, bool logResults = true)
+    {
+        var desc = message ?? "No confirmed live-key cache error stored";
+        if (result.HasConfirmedIssue)
+        {
+            var failMsg = $"{desc}: {result.Message}";
+            if (logResults) Assert.Fail(failMsg);
+            else Assert.FailQuiet(failMsg);
+            return Task.CompletedTask;
+        }
+
+        var msg = $"{desc} ({result.Message})";
+        if (logResults) Assert.Pass(msg);
+        else Assert.PassQuiet(msg);
+        return Task.CompletedTask;
     }
 
     public async Task AssertCachePollutionClean(CachePollutionOptions? options = null, string? message = null)
     {
         var result = await CheckCachePollution(options);
-        var desc = message ?? "No confirmed live-key cache error stored";
-        if (result.HasConfirmedIssue)
-        {
-            Assert.Fail($"{desc}: {result.Message}");
-            return;
-        }
-
-        Assert.Pass($"{desc} ({result.Message})");
+        await AssertCachePollutionClean(result, message);
     }
 
     private void PrintColoredReport(string report)

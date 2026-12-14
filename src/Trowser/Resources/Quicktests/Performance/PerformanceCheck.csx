@@ -9,5 +9,6 @@ Log($"Performance check: {title}");
 Log($"URL: {url}");
 Log("");
 
-await AssertPerformance();
-await PrintPerformanceReport();
+Assert.Section("Performance (Web Vitals)");
+var perf = await PrintPerformanceReport();
+await AssertPerformance(perf, logResults: false);

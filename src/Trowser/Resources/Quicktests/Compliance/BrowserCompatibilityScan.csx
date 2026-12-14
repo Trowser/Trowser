@@ -12,5 +12,5 @@ Log($"URL: {url}");
 Log("");
 
 Assert.Section("Backward Compatibility");
-await AssertCompatible(minIos: 16, minAndroid: 13);
-await PrintCompatibilityReport(minIos: 16, minAndroid: 13);
+var compat = await PrintCompatibilityReport(minIos: 16, minAndroid: 13);
+await AssertCompatible(compat, logResults: false);

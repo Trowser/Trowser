@@ -2,7 +2,7 @@
 
 A concise guide for AI-driven and manual security testing using the Trowser REST API. You will also have the Trowser API reference (`trowser-api-reference.md`) and endpoint index (`trowser-api-index.md`); this guide focuses on **methodology, patterns, and gotchas** rather than repeating API docs.
 
-Every call in this guide is a REST request on the local API (default `http://localhost:6923`, `Authorization: Bearer <api-key>` except `GET /api/ping`). MCP tool names map to those paths (e.g. `browser_security` → `POST /api/security`, `browser_security_js_libraries` → `POST /api/security/js-libraries`, `browser_security_headers` → `POST /api/security/headers`). If the MCP server is down, use the REST paths.
+Every call in this guide is a REST request on the local API (default `http://localhost:6923`, `Authorization: Bearer <api-key>` except `GET /api/ping`). MCP tool names map to those paths (e.g. `browser_security` → `POST /api/security`, `browser_security_overview_triage` → `POST /api/security/overview/triage`, `browser_security_js_libraries` → `POST /api/security/js-libraries`, `browser_security_headers` → `POST /api/security/headers`). If the MCP server is down, use the REST paths.
 
 ---
 
@@ -82,7 +82,7 @@ Playbooks **wrap** the same REST primitives documented here — they do not repl
 | `full` | `POST /api/orchestrate/full` | Phase 4b–4c (chains, proof), Phase 7 (reporting) |
 | `quick` | `POST /api/orchestrate/quick` | Default LLM sweep (~60–120s); then `a07-authn` if session testing needed |
 | `a01-access` | `POST /api/orchestrate/a01-access` | Authorization Testing (`authz/*`), BAC APIs, IDOR Testing |
-| `a02-misconfig` | `POST /api/orchestrate/a02-misconfig` | Phase 2 individual scans, gotchas (discover on SPAs); passive rollup also **`POST /api/security`** (Quicktest **1 Security Scan**) |
+| `a02-misconfig` | `POST /api/orchestrate/a02-misconfig` | Phase 2 individual scans, gotchas (path exposure on SPAs); judged overview **`POST /api/security`** (Quicktest **1 Security Scan**) |
 | `a03-supplychain` | `POST /api/orchestrate/a03-supplychain` | Secrets Harvest Methodology |
 | `a04-crypto` | `POST /api/orchestrate/a04-crypto` | Secrets Harvest Methodology, session/cookie checks, IndexedDB dump |
 | `a05-injection` | `POST /api/orchestrate/a05-injection` | XSS Testing, **Client-source-led investigation**, Fuzzing, Injection Testing, DOM flow graph (full; ~1800s) |
@@ -186,7 +186,7 @@ Use when playbooks are insufficient, you need full control, or you are **drillin
 *Largely covered by `a02-misconfig`, `a03-supplychain`, `a04-crypto`, and `full`. Run individual scans for targeted re-checks.*
 
 - [ ] Run `POST /api/audit-all` for a broad **page-health** baseline (a11y, perf, SEO, OWASP rollup modules — heavier than security-only)
-- [ ] Or run **`POST /api/security`** — passive **Security Scan** overview (same modules as Quicktests → **1 Security Scan**: tech stack, Retire.js CVEs, headers, CORS, XSS, mixed content, cookies, source maps, storage, HTTP methods, discover). Retire.js only: **`POST /api/security/js-libraries`**
+- [ ] Or run **`POST /api/security`** — **security overview** (Quicktest **1 Security Scan**): judged FAIL / WARN / INFO / NOT TESTED across sections — secrets, Retire.js, headers (CSP graded), login cookies, session (URLs/JWT/storage), transport, CORS, private-data cache (needs login), exposed files, clickjacking, HTTP methods, DOM leads, Shadow sitewide. Default **`safetyMode`: `"safe"`** (GET/HEAD/OPTIONS/TRACE only). Retire.js only: **`POST /api/security/js-libraries`**. Deeper credential sweep: **`POST /api/security/secrets-harvest`** (separate memory/triage). Logout: Quicktest **4 Total Logout Test**, not the overview.
 - [ ] Or run individual scans: `/api/security/headers`, `/api/security/cookies`, `/api/security/cors`, **`/api/security/xss`** (passive DOM sink/source audit — not active probing), **`/api/security/dom-xss-audit`** (first-choice **active DOM XSS** on the **current page**: passive patterns + dom-flow probe + trace-input on query/hash — one call), **`/api/security/xss-scan`** (alias **`/api/security/xss-dom-audit`** — **not** the same as `dom-xss-audit`; reflected HTTP + optional stored + lighter DOM navigation probes from the network log), **`/api/security/trace-input`** (single-parameter precision / form fields / one-off repro after a finding), `/api/security/mixed-content`, `/api/security/source-maps`, `/api/security/storage`, `/api/security/firewall-test`, `/api/third-party`, `/api/security/methods`, `/api/security/discover`, `/api/security/path-traversal`, `/api/security/csrf`
 - [ ] Run `POST /api/security/auto-scan` — detects SQLi, IDOR (path params), method enumeration, CSRF in one call
 - [ ] Run `POST /api/security/secrets-harvest` — unified leak scan (session JS, inline/SSR state, cookies/storage, network, page text; rule pack + `role: leak` vs context); browse first, check `coverage` WARNs, triage false positives via `POST /api/security/secrets-harvest/triage`
@@ -427,8 +427,27 @@ Pair with **XSS Testing** (Phase 3) once you know the param name and sink from s
 
 | Endpoint | Role |
 |----------|------|
-| `POST /api/security` | **Security Scan** overview on the current page (Quicktest **1 Security Scan** parity): tech stack, Retire.js, headers, CORS, XSS, mixed content, cookies, source maps, storage, methods, discover. Optional body: `includeDiscover`, `includeMethods`, discover wordlist options. |
+| `POST /api/security` | **Security overview** for the current site (Quicktest **1 Security Scan**): prioritized, judged findings — not a dump of legacy module JSON. Triage with **`POST /api/security/overview/triage`**; history with **`GET /api/security/overview/memory`**. Body: `safetyMode`, `sections` / `skipSections`, `maxSeconds`, `maxRequests`, `authCookieNames`, `extraPaths`, `includeDiscover` / `includeMethods`, etc. Full field list: [trowser-api-reference.md](trowser-api-reference.md#post-apisecurity). |
 | `POST /api/audit-all` | Full **page health** (accessibility, performance, SEO, link check, GUI consistency, plus security slices: CVE via `js-libraries`, XSS, mixed content, source maps, headers, cookies, storage, supply-chain hints, secrets harvest, misconfiguration, and more). Use when quality + security rollup is the goal. |
+
+### Security overview methodology (`POST /api/security`)
+
+Same engine as Quicktest **1 Security Scan** and scripting `PrintSecurityOverview` — see [scripting-reference.md — Security overview](scripting-reference.md#security-overview).
+
+**When to run:** After you have opened the app on a representative page and, when possible, **logged in** (cache checks, login-cookie judgment, and many WARN→FAIL upgrades depend on session context). Browse a few flows first so secrets can reuse same-origin scripts from the network log and Shadow sitewide has host pages to draw from.
+
+**How to read results:**
+- **`isClean`** is `false` only when at least one finding is **fail** (likely exploitable at `minSeverity` / `minConfidence`). **warn** is hygiene or unconfirmed; **info** is context; **not-tested** is never a pass.
+- Section ids: `secrets`, `libraries`, `headers`, `cookies`, `session`, `transport`, `cors`, `cache`, `exposure`, `clickjacking`, `methods`, `client`, `sitewide`. Use `sections` / `skipSections` to focus or to save budget.
+- **`fixFirst[]`** and per-finding **`why` / `fix` / `next`** are the triage spine; **`nextQuicktests[]`** points at follow-up quicktests when a section could not run or needs depth.
+- **`authCookieCheck`**: name-guessed session cookies are re-tested without them; if the response does not change, cookie issues stay **warn** ("Possible login cookie") unless you set **`authCookieNames`** or proved login during the session.
+- Per-host **memory**: **`isNew`**, **`fixedSinceLastRun`**, triage **`accepted`** / **`ignored`** (downgrade to info with `originalVerdict`). Local state only — **`POST /api/security/overview/triage`** or scripting `SecurityOverviewTriage`.
+
+**What it sends:** `"safe"` (default) — GET/HEAD/OPTIONS/TRACE without bodies (path wordlist, CORS probes, cache re-fetch, TLS handshake, etc.). `"passive"` — no outbound probes; judges page + captured traffic. `"active"` — adds PUT/DELETE/PATCH on the document URL. CLI **`--safe`** clamps probes to safe.
+
+**Coverage limits:** Default **`maxSeconds`** (~45) and **`maxRequests`** (~150); sections still running when the budget ends are **not-tested** (check **`warnings[]`**). Source maps (and secrets inside them) run under **`exposure`**, not as a separate overview section. The **`secrets`** section is a focused pass on current-page and same-site session scripts — for full pipeline, coverage WARNs, and harvest triage, still run **`POST /api/security/secrets-harvest`**.
+
+**Overview vs standalone routes:** Re-run **`/api/security/headers`**, **`/api/security/cors`**, **`dom-xss-audit`**, **`/api/security/storage`** (IndexedDB), **`/api/security/discover`**, etc. when you need the raw module shape, active XSS proof, or parameters the overview does not expose. The overview **`exposure`** section reports paths only when **content matches** the expected file (SPA catch-all HTML does not count); standalone **`/api/security/discover`** uses **`spaMode`** baseline filtering instead — both are SPA-aware but not identical (gotchas below).
 
 ### Individual Scans Worth Running
 | Endpoint | What It Catches |
@@ -1013,7 +1032,10 @@ Large built-ins with **`pitchfork`** / **`cluster-bomb`** can run many minutes a
 **`injectionPoints.<name>.payloadSet` as an array** means merge **library ids** (`["starter/sqli-detect","starter/boundaries"]`), not inline payload strings — put inline lists in **`payloadSets`** and reference them by marker name. See **Fuzzing** above and the API reference for markers, encoding (`raw` vs `auto`), and payload library routes.
 
 ### `/api/security/discover` — SPA shells and SSO login gates
-Unknown paths are compared to one invalid-path probe. **`spaMode` defaults to `true`:** HTML responses with the same status, title, and similar body length as that probe are excluded, and `baselineNote` says how many. Set `spaMode: false` to keep them; the note then warns that they match the baseline. API-shaped bodies (`json`, `xml`, `text/plain`) stay in `discovered`. When several of those are byte-identical to the probe, `baselineNote` says so — compare bodies before treating them as separate endpoints. A site that returns **404** for unknown paths has no baseline, so real pages are unchanged.
+
+The security overview **`exposure`** section runs its own wordlist with **content verification** (a path counts only when the body looks like the real artifact — SPA shells and catch-all routes should not surface as `.env` / `.git` leaks). That logic is separate from this endpoint.
+
+Unknown paths here are compared to one invalid-path probe. **`spaMode` defaults to `true`:** HTML responses with the same status, title, and similar body length as that probe are excluded, and `baselineNote` says how many. Set `spaMode: false` to keep them; the note then warns that they match the baseline. API-shaped bodies (`json`, `xml`, `text/plain`) stay in `discovered`. When several of those are byte-identical to the probe, `baselineNote` says so — compare bodies before treating them as separate endpoints. A site that returns **404** for unknown paths has no baseline, so real pages are unchanged.
 
 Shibboleth / SAML / OIDC apps often **302 every unknown path** to the same IdP URL (with unique `SAMLRequest` / `state` query params). Trowser fingerprints the invalid-path baseline redirect (host+path, query stripped) and filters matching 3xx responses automatically — they are not findings. Authenticate first if you need discovery behind the login gate.
 
@@ -1677,7 +1699,7 @@ Enable Shadow at session start (off by default). Factory audits (XSS, Retire.js,
 
 ## Report Compilation
 After testing, compile findings from:
-- **`POST /api/security`** overview (or its modules: `js-libraries`, `headers`, `cors`, `xss`, `cookies`, `source-maps`, `storage`, `mixed-content`, `methods`, `discover`, `firewall-test`, `tech-stack`)
+- **`POST /api/security`** overview (`sections[]` / `fixFirst[]`, triage memory) plus any follow-up **`/api/security/*`** routes you ran for proof (`dom-xss-audit`, `secrets-harvest`, `discover`, `storage`, …)
 - **`POST /api/audit-all`** rollup when you ran page health
 - Shadow audit categories (internal names like `security-headers`, `retire-js`, `xss` — map to REST paths above when citing reproduction steps)
 - Attack surface inventory

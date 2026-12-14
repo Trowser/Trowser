@@ -1109,6 +1109,14 @@ public partial class TrowserApiServer
                 await HandlePostSecurity(request, response);
                 break;
 
+            case "/api/security/overview/triage" when method == "POST":
+                await HandlePostSecurityOverviewTriage(request, response);
+                break;
+
+            case "/api/security/overview/memory" when method == "GET":
+                await HandleGetSecurityOverviewMemory(request, response);
+                break;
+
             case "/api/security/js-libraries" when method == "POST":
                 await HandlePostSecurityJsLibraries(request, response);
                 break;

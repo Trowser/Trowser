@@ -76,9 +76,20 @@ public static class HttpMethodsSecurityProbe
     private static readonly string[] Methods =
  ["GET", "POST", "PUT", "DELETE", "PATCH", "OPTIONS", "HEAD", "TRACE"];
 
-    public static async Task<HttpMethodsSecurityResult> RunAsync(string url, TimeSpan? timeout = null)
+    /// <summary>Methods that never carry a body or change state: what the overview sends in safe mode.</summary>
+    public static readonly string[] ReadOnlyMethods = ["GET", "HEAD", "OPTIONS", "TRACE"];
+
+    /// <summary>
+    /// Probe <paramref name="url"/> with each method (default: all eight, including PUT, DELETE, PATCH, POST).
+    /// Pass <see cref="ReadOnlyMethods"/> to stay read-only.
+    /// </summary>
+    public static async Task<HttpMethodsSecurityResult> RunAsync(string url, TimeSpan? timeout = null,
+        IReadOnlyCollection<string>? methods = null)
     {
         timeout ??= TimeSpan.FromSeconds(10);
+        var toProbe = methods == null || methods.Count == 0
+            ? Methods
+            : Methods.Where(m => methods.Contains(m, StringComparer.OrdinalIgnoreCase)).ToArray();
         var results = new List<HttpMethodsProbeRow>();
         SpaShellGuard.ShellFingerprint? documentShell = null;
 
@@ -112,7 +123,7 @@ public static class HttpMethodsSecurityProbe
             // Origin shell capture is best-effort; method probes still run.
         }
 
-        foreach (var method in Methods)
+        foreach (var method in toProbe)
         {
             try
             {

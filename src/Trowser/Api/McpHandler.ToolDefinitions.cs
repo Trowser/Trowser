@@ -67,7 +67,7 @@ public partial class McpHandler
         "browser_audit_all",
         "browser_resource_snapshot", "browser_resource_compare", "browser_resource_probe",
         "browser_network_throttle",
-        "browser_security",
+        "browser_security", "browser_security_overview_triage", "browser_security_overview_memory",
         "browser_security_js_libraries",
         "browser_assert_text", "browser_assert_element", "browser_assert_url", "browser_assert_title",
         "browser_journal_add", "browser_journal_get", "browser_journal_export", "browser_journal_import", "browser_journal_update", "browser_journal_delete",
@@ -114,7 +114,7 @@ public partial class McpHandler
         "browser_screenshot_compare",
         "browser_resource_snapshot", "browser_resource_compare", "browser_resource_probe",
         "browser_network_throttle",
-        "browser_security", "browser_security_js_libraries", "browser_security_auto_scan",
+        "browser_security", "browser_security_overview_triage", "browser_security_overview_memory", "browser_security_js_libraries", "browser_security_auto_scan",
         "browser_security_headers", "browser_security_shadow", "browser_shadow_check", "browser_laws", "browser_security_tech_stack",
         "browser_assert_text", "browser_assert_element", "browser_assert_url", "browser_assert_title",
         "browser_journal_add", "browser_journal_get", "browser_journal_export", "browser_journal_import", "browser_journal_update", "browser_journal_delete",
@@ -556,15 +556,47 @@ public partial class McpHandler
             )),
 
         Tool("browser_security",
-            "Passive security overview on the current page (same modules as Quicktests → 1 Security Scan): " +
-            "tech stack, Retire.js CVEs, HTTP headers, CORS, DOM XSS patterns, mixed content, cookies, source maps, " +
-            "web storage, HTTP methods, and path discovery. Retire.js only: browser_security_js_libraries. " +
-            "REST: POST /api/security.",
+            "Security overview of the current site (same engine as Quicktests → 1 Security Scan). Returns judged findings: " +
+            "fail (likely exploitable), warn (hygiene or unconfirmed), info; sections that could not run are not-tested with a reason. " +
+            "Covers secrets, vulnerable JS libraries, headers (CSP graded), login cookies, session tokens/JWTs, HTTPS/TLS/mixed content, " +
+            "CORS, caching of private data, exposed files (content-verified), clickjacking, HTTP methods, DOM leads, and Shadow findings. " +
+            "Default safetyMode safe sends only GET/HEAD/OPTIONS/TRACE without bodies; passive sends nothing; active adds PUT/DELETE/PATCH probes. " +
+            "Per-host memory marks new and fixed findings; accept or ignore by id with browser_security_overview_triage. " +
+            "Not covered: injection (browser_security_auto_scan), access control, logout. REST: POST /api/security.",
             Schema(
-                ("includeDiscover", SBool("Run endpoint discovery wordlist (default true)")),
-                ("includeMethods", SBool("Probe HTTP methods on document URL (default true)")),
-                ("wordlist", SStr("Discover wordlist when includeDiscover (default common)")),
-                ("delayMs", SInt("Discover delay between probes in ms (default 0)"))
+                ("safetyMode", SStr("passive | safe (default) | active")),
+                ("sections", SArr("Only these sections: cookies, headers, session, secrets, libraries, transport, cors, cache, exposure, clickjacking, methods, client, sitewide")),
+                ("skipSections", SArr("Sections to skip")),
+                ("maxSeconds", SInt("Time budget in seconds (default 45); sections still running when it ends are not-tested")),
+                ("maxRequests", SInt("Cap on the scan's own probe requests, path discovery included (default 150)")),
+                ("useMemory", SBool("Per-host memory: new/fixed since last run, triage states (default true)")),
+                ("includeShadow", SBool("Include Shadow findings from other pages of the same host (default true)")),
+                ("includeDiscover", SBool("Run the path wordlist for exposed files (default true)")),
+                ("includeMethods", SBool("Probe HTTP methods on the document URL (default true)")),
+                ("wordlist", SStr("Discovery wordlist (default common)")),
+                ("extraPaths", SArr("Extra paths to check for exposed files, e.g. /backup.zip")),
+                ("authCookieNames", SArr("Cookie names that hold the login session, when name heuristics miss them")),
+                ("ignoreCookieNames", SArr("Cookie names that are never login cookies")),
+                ("minSeverity", SStr("A finding fails from this severity (default medium)")),
+                ("minConfidence", SStr("A finding fails from this confidence (default likely)"))
+            )),
+
+        Tool("browser_security_overview_triage",
+            "Mark a security overview finding by id (fingerprint) in local per-host memory: accepted (known risk), ignored (false positive), " +
+            "or open. Accepted and ignored findings are reported as info on later runs. Local Trowser state only; nothing is sent to the target. " +
+            "REST: POST /api/security/overview/triage.",
+            Schema(
+                ("fingerprint", SStr("Finding id (hex) from browser_security")),
+                ("state", SStr("open | accepted | ignored")),
+                ("note", SStr("Optional note, e.g. why it was accepted")),
+                ("host", SStr("Target host (default: current page host)"))
+            ), ["fingerprint", "state"]),
+
+        Tool("browser_security_overview_memory",
+            "Show per-host security overview memory: finding ids, titles, first/last seen, last verdict, triage states. " +
+            "REST: GET /api/security/overview/memory?host=.",
+            Schema(
+                ("host", SStr("Target host (default: current page host)"))
             )),
 
         Tool("browser_security_js_libraries",

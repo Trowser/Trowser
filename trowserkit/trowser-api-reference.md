@@ -1602,18 +1602,57 @@ Requires **either** `reloadBetweenIterations: true` **or** a non-empty `actions`
 **MCP:** `browser_resource_probe`
 
 ### POST /api/security
-Passive **security overview** on the current page — same module set as the embedded quicktest **1 Security Scan**: tech stack, Retire.js CVEs, HTTP security headers, CORS (document URL), DOM XSS patterns, mixed content, cookies, source maps, web storage, HTTP methods on the document URL, and path discovery.
+**Security overview** of the current site — the engine behind Quicktest **1 Security Scan** (`RunSecurityOverview` in scripts). Answers "are there obvious security problems I should know about?" with judged findings, not raw scanner output:
+
+- **fail**: likely exploitable (tier exploitable, severity ≥ `minSeverity`, confidence ≥ `minConfidence`) — `isClean` is `false` only when there is at least one fail.
+- **warn**: hygiene gap or an unconfirmed issue.
+- **info**: context only.
+- **not-tested**: the section could not run (no login, server unreachable, passive mode, time budget); never counted as a pass.
+
+Sections: `secrets`, `libraries` (Retire.js), `headers` (CSP graded none/bypassable/partial/strong), `cookies` (only login cookies can fail; others are info), `session` (tokens in URLs, JWT alg/expiry/claims, tokens in web storage), `transport` (plain HTTP, password forms over HTTP, mixed content, HTTPS redirect, TLS certificate; skipped on dev hosts), `cors` (look-alike / null / subdomain / http origins; `*` is info), `cache` (personal responses re-fetched without cookies; needs a login), `exposure` (wordlist + stack-specific paths, reported only when the content matches the file, so SPA catch-all pages never count; verbose error pages in captured traffic), `clickjacking`, `methods`, `client` (DOM sink leads), `sitewide` (Shadow findings from other pages of the host). Logout is not part of the scan — use Quicktest **4 Total Logout Test**.
+
+**Login cookies:** a cookie counts as the login session when a login response set it, when it is listed in `authCookieNames`, or when its name looks like a session cookie. Name guesses are checked: Trowser GETs a captured personal endpoint (or the page) with all cookies and again without the guessed ones. If the answer does not change (`authCookieCheck: "not-confirmed"`), their cookie issues are WARN instead of FAIL — anonymous cookies called `session` are common. Up to six GETs to the page's own origin; not sent in passive mode.
+
+**Speed:** page sections run in order while `cors`, `cache`, `exposure` and `methods` run beside them; the scan's own probes go at most 6 at a time and count toward `maxRequests`. A section still running when `maxSeconds` (plus a few seconds of grace) is used up is not-tested; path discovery and source-map checks stop early and say what they skipped. Source maps (including secrets in map sources) are checked once, by `exposure`. The secrets section scans scripts of the current page plus scripts the same site loaded earlier in the session; scripts other sites loaded are not rescanned. Retire.js, secrets and source-map fetches are not counted in `requests`.
+
+**What it sends:** `safetyMode: "safe"` (default) sends only GET/HEAD/OPTIONS/TRACE requests without bodies. `"passive"` sends nothing (judges captured traffic and the page only). `"active"` adds PUT/DELETE/PATCH method probes. The server's `--safe-mode` / safe security probes clamp to safe.
 
 | Field | Default | Description |
 |-------|---------|-------------|
-| `includeDiscover` | `true` | Run `POST /api/security/discover` (wordlist scan) |
-| `includeMethods` | `true` | Run `POST /api/security/methods` on the document URL |
-| `wordlist`, `basePath`, `delayMs`, `spaMode` | discover defaults | Passed through when `includeDiscover` is true |
-| `urls` | — | Optional multi-URL header sweep (same as `POST /api/security/headers`) |
+| `safetyMode` | `"safe"` | `passive` \| `safe` \| `active` |
+| `sections` | all | Only run these section ids |
+| `skipSections` | — | Section ids to skip |
+| `maxSeconds` | `45` | Time budget; sections still running when it ends are not-tested |
+| `maxRequests` | `150` | Cap on the scan's own probe requests (path discovery included); skipped checks are listed in `warnings[]` |
+| `useMemory` | `true` | Per-host memory: `isNew`, `fixedSinceLastRun`, triage states |
+| `includeShadow` | `true` | Include the `sitewide` section |
+| `includeDiscover` | `true` | Run the path wordlist in `exposure` |
+| `includeMethods` | `true` | `false` skips the `methods` section |
+| `wordlist` | `common` | Discovery wordlist |
+| `extraPaths` | — | Extra paths to check for exposed files |
+| `authCookieNames` / `ignoreCookieNames` | — | Override login-cookie detection by name |
+| `minSeverity` / `minConfidence` | `medium` / `likely` | Fail thresholds |
 
-**Response:** `isClean`, `elapsedMs`, and nested objects `techStack`, `jsLibraries`, `headers`, `cors`, `xss`, `mixedContent`, `cookies`, `sourceMaps`, `storage`, `methods`, `discover` (each matches the corresponding single-endpoint `data` shape). Top-level `isClean` is `false` if any included module reports issues.
+**Response:** `isClean`, `url`, `host`, `safetyMode`, `loggedIn`, `authMechanism`, `authCookies[]`, `authCookieCheck` (`confirmed` \| `not-confirmed` \| `declared` \| `not-run`), `techStack[]`, `elapsedMs`, `requests`, `counts` (`fail`, `warn`, `info`, `notTested`, `new`, `suppressed`), `fixFirst[]` (top 5), `sections[]` (`id`, `title`, `verdict`, `reason`, `elapsedMs`, `notes[]`, `findings[]`), `previousRuns`, `fixedSinceLastRun[]`, `notCovered[]`, `nextQuicktests[]`, `warnings[]`, `note` (short help on verdict meanings, triage, and related endpoints). Each finding has `section`, `category`, `title`, `verdict`, `severity`, `confidence`, `tier`, `endpoint`, `evidence`, `why`, `fix`, `next`, `fingerprint` (stable id), `isNew`, `triage`, `originalVerdict`.
 
 **MCP:** `browser_security`
+
+### POST /api/security/overview/triage
+Mark a security overview finding by `fingerprint` in local per-host memory: `accepted` (known risk), `ignored` (false positive), or `open`. Accepted and ignored findings are reported as info (with `originalVerdict`) on later runs. Local Trowser state only; nothing is sent to the target.
+
+| Field | Default | Description |
+|-------|---------|-------------|
+| `fingerprint` | — | Finding id (**required**) |
+| `state` | — | `open` \| `accepted` \| `ignored` (**required**) |
+| `note` | — | Why |
+| `host` | current page host | Target host |
+
+**MCP:** `browser_security_overview_triage`
+
+### GET /api/security/overview/memory
+Per-host overview memory: `host`, `runs`, `total`, `accepted`, `ignored`, `entries[]` (`fingerprint`, `section`, `title`, `lastVerdict`, `state`, `note`, `firstSeen`, `lastSeen`, `timesSeen`). Query: `host` (default: current page host).
+
+**MCP:** `browser_security_overview_memory`
 
 ### POST /api/security/js-libraries
 JavaScript CVE scan (Retire.js). No params needed. Detects libraries via `func` (live-DOM, including Bootstrap 3/4/5 plugin APIs), `uri`, `filename`, and `filecontent` (fetched script bodies — banners and characteristic tokens inside minified bundles). Response includes `caveats[]` and `hasBundledScripts` when few large bundled JS files are present; a clean result in that case is incomplete coverage, not proof. For declared dependencies, source maps, and OSV, use `POST /api/security/supply-chain-scan`.

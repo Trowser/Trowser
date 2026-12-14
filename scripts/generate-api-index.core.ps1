@@ -232,6 +232,8 @@ function Get-McpRestHint([string]$ToolName) {
         'browser_laws' { return 'GET /api/laws' }
         'browser_security_secrets_harvest_triage' { return 'POST /api/security/secrets-harvest/triage' }
         'browser_security_secrets_harvest_memory' { return 'GET /api/security/secrets-harvest/memory' }
+        'browser_security_overview_triage' { return 'POST /api/security/overview/triage' }
+        'browser_security_overview_memory' { return 'GET /api/security/overview/memory' }
         'browser_fuzz_payloads' { return 'GET /api/fuzz/payloads' }
         'browser_fuzz_payloads_save' { return 'POST /api/fuzz/payloads/save' }
         'browser_fuzz_payloads_delete' { return 'POST /api/fuzz/payloads/delete' }

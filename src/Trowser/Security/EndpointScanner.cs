@@ -74,6 +74,8 @@ public class DiscoverResult
     public string? BaselineNote { get; init; }
     /// <summary>Wordlist paths probed (same as <see cref="ScannedCount"/>).</summary>
     public int ProbeCount => ScannedCount;
+    /// <summary>Wordlist paths not probed because the caller's deadline passed.</summary>
+    public int SkippedByDeadline { get; init; }
     /// <summary>When <see cref="DiscoveredCount"/> is zero, explains why (SPA filter, errors, etc.).</summary>
     public string? ZeroResultReason { get; init; }
 
@@ -167,8 +169,9 @@ public class EndpointScanner
         _context = context;
     }
 
+    /// <param name="deadline">Optional: paths not yet probed when it passes are skipped (<see cref="DiscoverResult.SkippedByDeadline"/>).</param>
     public async Task<DiscoverResult> RunAsync(string wordlistName = "common", string basePath = "/",
-        int delayMs = 0, bool spaMode = true, string? spaProbePath = null)
+        int delayMs = 0, bool spaMode = true, string? spaProbePath = null, DateTime? deadline = null)
     {
         var url = await _context.GetCurrentUrl();
         if (string.IsNullOrEmpty(url) || !Uri.TryCreate(url, UriKind.Absolute, out var uri))
@@ -220,6 +223,7 @@ public class EndpointScanner
         var paths = GetWordlist(wordlistName);
         var discovered = new List<DiscoveredEndpoint>();
         var scanned = 0;
+        var skipped = 0;
 
         var concurrency = delayMs > 0 ? 1 : 10;
         var semaphore = new SemaphoreSlim(concurrency);
@@ -228,6 +232,11 @@ public class EndpointScanner
             await semaphore.WaitAsync();
             try
             {
+                if (deadline.HasValue && DateTime.UtcNow >= deadline.Value)
+                {
+                    Interlocked.Increment(ref skipped);
+                    return;
+                }
                 if (delayMs > 0)
                     await Task.Delay(delayMs);
 
@@ -240,10 +249,15 @@ public class EndpointScanner
                     using var request = new HttpRequestMessage(HttpMethod.Get, targetUrl);
                     request.Headers.TryAddWithoutValidation("User-Agent", $"Trowser/{App.Version} Security Scanner");
 
+                    // A request in flight at the deadline gets one more second, not the full client timeout.
+                    using var cts = deadline.HasValue
+                        ? new CancellationTokenSource(TimeSpan.FromMilliseconds(
+                            Math.Max(1_000, (deadline.Value - DateTime.UtcNow).TotalMilliseconds + 1_000)))
+                        : new CancellationTokenSource();
                     using var response = await SharedClient.SendAsync(request,
-                        HttpCompletionOption.ResponseHeadersRead);
+                        HttpCompletionOption.ResponseHeadersRead, cts.Token);
 
-                    var ep = await ParseDiscoveredAsync(response, fullPath, targetUrl);
+                    var ep = await ParseDiscoveredAsync(response, fullPath, targetUrl).WaitAsync(cts.Token);
                     if (ep == null) return;
 
                     lock (discovered)
@@ -275,6 +289,7 @@ public class EndpointScanner
             BaseUrl = baseUrl,
             Timestamp = DateTime.UtcNow,
             ScannedCount = scanned,
+            SkippedByDeadline = skipped,
             Discovered = filtered.Kept,
             SpaFilteredCount = filtered.SpaFilteredCount,
             AuthRedirectFilteredCount = filtered.AuthRedirectFilteredCount,

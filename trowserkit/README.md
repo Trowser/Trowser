@@ -367,9 +367,10 @@ Assertions log results inline and don't throw. A summary is printed automaticall
 | `Assert.LessThan(expected, actual, message?)` | Assert actual < expected |
 | `Assert.CountEquals(count, collection, message?)` | Assert collection has expected count |
 | `Assert.Pass(message)` | Unconditional pass |
+| `Assert.Warn(message, details?)` | Record a warning (yellow `WARN`). Counted in the summary and in `warned` API counts; does not fail the run or change the exit code |
 | `Assert.Fail(message)` | Unconditional fail |
 | `Assert.Section(name)` | Start a named test section (groups assertions in summary) |
-| `Assert.Summary()` | Print pass/fail summary (auto-called) |
+| `Assert.Summary()` | Print pass/warn/fail summary (auto-called) |
 | `Assert.Reset()` | Reset all assertion results |
 
 **Page text assertions:** `AssertPageContains(text)` and `AssertPageNotContains(text)` check visible page text.

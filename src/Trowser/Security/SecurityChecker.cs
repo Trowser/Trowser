@@ -580,6 +580,9 @@ public class SecurityChecker
             root.TryGetProperty("fileContentScanned", out var fcs) &&
             fcs.ValueKind == JsonValueKind.True;
 
+        if (inventory.Count > 0)
+            libraries.RemoveAll(l => !RetireJsExtractorOverlay.IsCorroborated(l.Name, l.DetectionMethod, inventory, l.Version));
+
         var caveats = RetireJsExtractorOverlay.BuildCaveats(inventory, libraries.Count);
         var hasBundled = inventory.Any(s =>
             RetireJsExtractorOverlay.LooksBundled(s.Url, s.EncodedBodySize));

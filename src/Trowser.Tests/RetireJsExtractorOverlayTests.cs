@@ -76,4 +76,18 @@ public class RetireJsExtractorOverlayTests
 
         Assert.Empty(RetireJsExtractorOverlay.BuildCaveats(scripts, detectedLibraryCount: 2));
     }
+
+    [Fact]
+    public void nextjs_func_detection_needs_a_next_script()
+    {
+        ScriptInventoryEntry[] plain = [new("https://linear.example/static/app.js", 1000)];
+        ScriptInventoryEntry[] next = [new("https://react.example/_next/static/chunks/main.js", 1000)];
+
+        Assert.False(RetireJsExtractorOverlay.IsCorroborated("nextjs", "func", plain));
+        Assert.True(RetireJsExtractorOverlay.IsCorroborated("nextjs", "func", next));
+        Assert.True(RetireJsExtractorOverlay.IsCorroborated("nextjs", "filecontent", plain));
+        Assert.True(RetireJsExtractorOverlay.IsCorroborated("jquery", "func", plain));
+        Assert.False(RetireJsExtractorOverlay.IsCorroborated("nextjs", "func", next, "1.4.5"));
+        Assert.True(RetireJsExtractorOverlay.IsCorroborated("nextjs", "func", next, "14.2.32"));
+    }
 }

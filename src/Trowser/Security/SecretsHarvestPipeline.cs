@@ -685,6 +685,33 @@ public static class SecretsHarvestPipeline
         return entries.Where(e => SecurityHostScope.MatchesHostFilter(e.Host, scopeHost)).ToList();
     }
 
+    /// <summary>
+    /// Entries whose request URLs are scanned: the scope host, the current page, and requests on other hosts
+    /// whose Referer or Origin is the scope host. Without a scope host the whole log is used.
+    /// </summary>
+    internal static List<NetworkEntry> EntriesForRequestUrlScan(
+        IReadOnlyList<NetworkEntry> all, IReadOnlyList<NetworkEntry> page, string? scopeHost)
+    {
+        if (string.IsNullOrWhiteSpace(scopeHost)) return all.ToList();
+        var pageIds = page.Select(e => e.Id).ToHashSet();
+        return all.Where(e => pageIds.Contains(e.Id)
+                              || SecurityHostScope.MatchesHostFilter(e.Host, scopeHost)
+                              || SentFromScope(e, scopeHost)).ToList();
+    }
+
+    /// <summary>True when the request's Referer or Origin is on <paramref name="scope"/> (the site loaded it).</summary>
+    internal static bool SentFromScope(NetworkEntry e, string scope)
+    {
+        foreach (var name in new[] { "Referer", "Origin" })
+        {
+            var v = e.RequestHeaders.FirstOrDefault(h => h.Key.Equals(name, StringComparison.OrdinalIgnoreCase)).Value;
+            if (!string.IsNullOrEmpty(v) && Uri.TryCreate(v, UriKind.Absolute, out var u)
+                && SecurityHostScope.MatchesHostFilter(u.Host, scope))
+                return true;
+        }
+        return false;
+    }
+
     private static void ScanNetworkResponses(
         AutomationContext ctx, HarvestOptions options, HarvestResult result, string? scopeHost)
     {
@@ -695,13 +722,15 @@ public static class SecretsHarvestPipeline
             // Scan request headers for Bearer tokens / API keys
             ScanRequestHeaders(allEntries, options, result);
             ScanRequestBodies(allEntries, options, result);
-            // Full log, not the scope-host subset: OIDC logout often hops to another host.
+            // Other hosts are kept when this site sent the request (OIDC logout often hops to the IdP),
+            // but not leftovers from sites visited earlier in the session.
             try
             {
+                var urlEntries = EntriesForRequestUrlScan(ctx.Network.Entries, ctx.Network.PageEntries, scopeHost);
                 SecretsHarvestRequestUrlScanner.CollectJwtInUrlFindings(
-                    ctx.Network.Entries, result.Url, result, options.MaxNetworkResponses);
+                    urlEntries, result.Url, result, options.MaxNetworkResponses);
                 SecretsHarvestRequestUrlScanner.CollectSensitiveQueryParamFindings(
-                    ctx.Network.Entries, result.Url, result, options.MaxNetworkResponses);
+                    urlEntries, result.Url, result, options.MaxNetworkResponses);
             }
             catch (Exception ex)
             {

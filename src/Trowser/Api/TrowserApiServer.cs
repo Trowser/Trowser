@@ -1247,6 +1247,7 @@ public partial class TrowserApiServer : IDisposable
                 assertions = new
                 {
                     passed = _context.Assert.PassCount,
+                    warned = _context.Assert.WarnCount,
                     failed = _context.Assert.FailCount,
                     total = _context.Assert.TotalCount,
                     allPassed = _context.Assert.AllPassed
@@ -1289,6 +1290,7 @@ public partial class TrowserApiServer : IDisposable
             assertions = new
             {
                 passed = _context.Assert.PassCount,
+                warned = _context.Assert.WarnCount,
                 failed = _context.Assert.FailCount,
                 total = _context.Assert.TotalCount,
                 allPassed = _context.Assert.AllPassed

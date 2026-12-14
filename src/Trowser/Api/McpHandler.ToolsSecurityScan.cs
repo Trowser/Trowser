@@ -25,8 +25,14 @@ namespace Trowser.Api;
 
 public partial class McpHandler
 {
-private Task<object> ToolSecurity() =>
-    RenderHostSafe(default, h => h.BuildSecurityOverviewAsync);
+private Task<object> ToolSecurity(JsonElement args) =>
+    RenderHostSafe(args, h => h.BuildSecurityOverviewAsync);
+
+private Task<object> ToolSecurityOverviewTriage(JsonElement args) =>
+    RenderHostSafe(args, h => h.BuildSecurityOverviewTriageAsync);
+
+private Task<object> ToolSecurityOverviewMemory(JsonElement args) =>
+    RenderHostSafe(args, h => h.BuildSecurityOverviewMemoryAsync);
 
 private Task<object> ToolSecurityJsLibraries() =>
     RenderHostSafe(default, h => h.BuildSecurityJsLibrariesAsync);

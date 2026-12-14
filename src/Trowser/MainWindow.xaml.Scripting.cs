@@ -838,6 +838,8 @@ public partial class MainWindow
                 StatusText.Text += _automationContext.Assert.AllPassed
                     ? $" | ALL {_automationContext.Assert.PassCount} PASSED"
                     : $" | {_automationContext.Assert.FailCount} FAILED";
+                if (_automationContext.Assert.WarnCount > 0)
+                    StatusText.Text += $" | {_automationContext.Assert.WarnCount} WARN";
             }
         }
         else
@@ -926,6 +928,8 @@ public partial class MainWindow
                 StatusText.Text += _automationContext.Assert.AllPassed
                     ? $" | ALL {_automationContext.Assert.PassCount} PASSED"
                     : $" | {_automationContext.Assert.FailCount} FAILED";
+                if (_automationContext.Assert.WarnCount > 0)
+                    StatusText.Text += $" | {_automationContext.Assert.WarnCount} WARN";
             }
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested)
@@ -1610,6 +1614,8 @@ public partial class MainWindow
                     StatusText.Text += _automationContext.Assert.AllPassed
                         ? $" | ALL {_automationContext.Assert.PassCount} PASSED"
                         : $" | {_automationContext.Assert.FailCount} FAILED";
+                    if (_automationContext.Assert.WarnCount > 0)
+                        StatusText.Text += $" | {_automationContext.Assert.WarnCount} WARN";
                 }
             }
             else

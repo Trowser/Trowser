@@ -459,9 +459,9 @@ public partial class McpHandler
     private object FormatAssertResult()
     {
         var last = _context.Assert.Results.Last();
-        var summary = $"Assertions: {_context.Assert.PassCount} passed, {_context.Assert.FailCount} failed";
+        var summary = $"Assertions: {_context.Assert.PassCount} passed, {_context.Assert.WarnCount} warned, {_context.Assert.FailCount} failed";
         var detail = last.Details != null ? $"\n  {last.Details}" : "";
-        return TextContent($"{(last.Passed ? "PASS" : "FAIL")}: {last.Description}{detail}\n{summary}");
+        return TextContent($"{last.Outcome.ToUpperInvariant()}: {last.Description}{detail}\n{summary}");
     }
 
     

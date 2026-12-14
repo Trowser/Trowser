@@ -126,7 +126,9 @@ public partial class TrowserApiServer
                 new { method = "POST", path = "/api/resource/snapshot", description = "Resource snapshot: JS heap, DOM nodes, event listeners, open WebSockets (CDP). Passive. Optional rememberBaseline: true for a follow-up compare." },
                 new { method = "POST", path = "/api/resource/compare", description = "Compare a saved baseline to current page after your own actions. Pass baseline from snapshot, or useRememberedBaseline: true. Passive." },
                 new { method = "POST", path = "/api/resource/probe", description = "Resource leak probe: baseline → repeat actions or reloads → GC → compare. Returns findings with severity. Click/type actions require safetyMode: active." },
-                new { method = "POST", path = "/api/security", description = "Passive security overview (Quicktests → 1 Security Scan modules): tech stack, CVEs, headers, CORS, XSS, cookies, storage, methods, discover" },
+                new { method = "POST", path = "/api/security", description = "Security overview (Quicktests → 1 Security Scan): judged fail/warn/info findings for secrets, JS libraries, headers (CSP graded), login cookies, session tokens, transport/TLS, CORS, cache, exposed files, clickjacking, HTTP methods, client leads, Shadow. Default safetyMode safe: GET/HEAD/OPTIONS/TRACE only. Body: safetyMode, sections, skipSections, maxSeconds, maxRequests, useMemory, includeShadow, includeDiscover, wordlist, extraPaths, authCookieNames, ignoreCookieNames, minSeverity, minConfidence." },
+                new { method = "POST", path = "/api/security/overview/triage", description = "Set a security overview finding's triage state in local per-host memory: { fingerprint, state: open|accepted|ignored, note?, host? }. accepted/ignored findings become info on later runs. Local Trowser state only; nothing is sent to the target." },
+                new { method = "GET", path = "/api/security/overview/memory", description = "Per-host security overview memory: fingerprints, titles, first/last seen, last verdict, triage states. Query: host (default: current page host)." },
                 new { method = "POST", path = "/api/security/js-libraries", description = "Retire.js scan for known vulnerable JavaScript library versions on the current page" },
                 new { method = "POST", path = "/api/security/headers", description = "Analyze HTTP response headers for security misconfigurations (OWASP)" },
                 new { method = "POST", path = "/api/validate-html", description = "Validate HTML markup using html-validate" },
@@ -980,12 +982,14 @@ public partial class TrowserApiServer
         await WriteSuccess(response, new
         {
             passed = _context.Assert.PassCount,
+            warned = _context.Assert.WarnCount,
             failed = _context.Assert.FailCount,
             total = _context.Assert.TotalCount,
             allPassed = _context.Assert.AllPassed,
             results = _context.Assert.Results.Select(r => new
             {
                 passed = r.Passed,
+                warning = r.Warning,
                 description = r.Description,
                 details = r.Details
             }).ToList()

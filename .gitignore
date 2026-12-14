@@ -55,6 +55,7 @@ src/**/obj/
 src/**/*_wpftmp.csproj
 TestResults/
 scripts/__pycache__/
+scripts/security-overview-realsites.ps1
 tests/regression/last-run.log
 tests/regression/results.txt
 tests/regression/results-latest.txt

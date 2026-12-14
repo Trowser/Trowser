@@ -405,6 +405,17 @@ public class SecretsHarvestNoiseTests
         Assert.Contains(hits, h => h.Kind.Contains("plaintext-password", StringComparison.OrdinalIgnoreCase));
     }
 
+    [Theory]
+    [InlineData("{\"MANDATORY_PASSWORD\":\"Please provide a password\",\"LABEL_PASSWORD\":\"Password\"}", false)]
+    [InlineData("{\"hint\":{\"password\":\"Password must be {{length}} characters long\"}}", false)]
+    [InlineData("{\"passwordHelp\":\"Please choose a strong password.\"}", false)]
+    [InlineData("{\"DB_PASSWORD\":\"hunter2!x\"}", true)]
+    public void CredentialExposure_ignores_translated_ui_text(string json, bool expected)
+    {
+        var hits = ResponseBodySecurityHeuristics.DetectCredentialExposure(json);
+        Assert.Equal(expected, hits.Any(h => h.Kind == "plaintext-password-in-json"));
+    }
+
     [Fact]
     public void DeduplicateFindings_KeepsDistinctValuesWithSharedPrefix()
     {
@@ -418,5 +429,40 @@ public class SecretsHarvestNoiseTests
         SecretsHarvestPipeline.DeduplicateFindings(result);
 
         Assert.Equal(2, result.Findings.Count);
+    }
+
+    [Fact]
+    public void RequestUrlScan_skips_entries_left_by_another_site()
+    {
+        NetworkEntry E(int id, string url, string? referer = null) => new()
+        {
+            Id = id, Url = url,
+            RequestHeaders = referer == null ? new() : new() { ["Referer"] = referer }
+        };
+        var leftover = E(1, "https://cdn.weglot.example/translate?api_key=wg_123");
+        var ownApi = E(2, "https://app.example.test/api/items");
+        var fromScope = E(3, "https://maps.vendor.example/js?key=abc", referer: "https://app.example.test/page");
+        var onPage = E(4, "https://cdn.other.example/lib.js");
+
+        var kept = SecretsHarvestPipeline.EntriesForRequestUrlScan([leftover, ownApi, fromScope, onPage], [onPage], "app.example.test");
+
+        Assert.Equal([2, 3, 4], kept.Select(e => e.Id).ToArray());
+    }
+
+    [Fact]
+    public void SessionScripts_skip_scripts_loaded_by_another_site()
+    {
+        NetworkEntry S(int id, string url, string? referer = null) => new()
+        {
+            Id = id, Url = url, StatusCode = 200, ResourceType = "Script",
+            RequestHeaders = referer == null ? new() : new() { ["Referer"] = referer }
+        };
+        var otherSite = S(1, "https://cdn.othersite.example/app.js", referer: "https://othersite.example/");
+        var own = S(2, "https://app.example.test/static/main.js");
+        var loadedByApp = S(3, "https://cdn.vendor.example/widget.js", referer: "https://app.example.test/page");
+
+        var kept = SecretsHarvestScriptCollector.SessionScriptEntries([otherSite, own, loadedByApp], "app.example.test");
+
+        Assert.Equal([2, 3], kept.Select(e => e.Id).Order().ToArray());
     }
 }

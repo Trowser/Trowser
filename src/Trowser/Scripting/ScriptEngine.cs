@@ -67,6 +67,7 @@ public class ScriptEngine
                 "Trowser.ResourceUsage",
                 "Trowser.Robustness",
                 "Trowser.Security",
+                "Trowser.Security.Overview",
                 "Trowser.EndpointProbe",
                 "Trowser.Testing",
                 "Trowser.TextExtraction",

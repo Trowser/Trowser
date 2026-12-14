@@ -51,35 +51,53 @@ Browse the application thoroughly — visit 5–10 key pages, submit a few forms
 
 ## Phase 2 — Automated Scans
 
-These quicktests run passive or low-impact analyses. They read the page DOM, check headers, scan JavaScript files, and inspect cookies/storage. Safe to run on any page.
+These quicktests run low-impact analyses on the current page and session. **1 Security Scan** defaults to **safe** mode (GET/HEAD/OPTIONS/TRACE only — path probes, CORS checks, cache re-fetch, TLS handshake). **3 Auto Scan** needs **`safetyMode: active`**. Log in and browse a few flows first when you want cache checks, login-cookie judgment, same-origin secrets from traffic, and Shadow **sitewide** rows.
 
-**REST/MCP (no Script Console):** **`POST /api/security`** / **`browser_security`** — same module set as quicktest **1 Security Scan**. **`POST /api/security/js-libraries`** / **`browser_security_js_libraries`** — Retire.js only (**2 JavaScript Vulnerabilities**). See [SecurityTestingWithTrowser.md — Phase 2](SecurityTestingWithTrowser.md#phase-2--automated-scans) for `audit-all` vs overview and individual `/api/security/*` routes.
+**REST/MCP (no Script Console):** **`POST /api/security`** / **`browser_security`** — same **security overview** engine as quicktest **1 Security Scan**. **`POST /api/security/js-libraries`** / **`browser_security_js_libraries`** — Retire.js only (**2 JavaScript Vulnerabilities**). See [Security overview methodology](SecurityTestingWithTrowser.md#security-overview-methodology-post-apisecurity) and [Phase 2 — Automated Scans](SecurityTestingWithTrowser.md#phase-2--automated-scans) for `audit-all` vs overview vs individual `/api/security/*` routes.
 
 ### Quicktest: 1 Security Scan
 
-**What it does:** The broadest single passive security check — runs **11** audits on the current page (REST/MCP equivalent: **`POST /api/security`**):
+**What it does:** The broadest single **“what should I worry about?”** pass — runs evidence sections and **judges** each item (REST/MCP equivalent: **`POST /api/security`**; scripting: `PrintSecurityOverview`):
 
-| Section | What it catches |
-|---------|----------------|
-| Tech Stack Detection | Servers, frameworks, JS libraries, WAFs, CDNs. Reveals what you're attacking. |
-| JavaScript Libraries (Retire.js) | Known CVEs in client-side libraries (jQuery, Angular, Bootstrap, etc.) |
-| HTTP Security Headers | Missing/weak CSP, HSTS, X-Frame-Options, Referrer-Policy, Permissions-Policy, server disclosure |
-| CORS Configuration | Reflected origins, wildcard misconfiguration, null origin acceptance |
-| DOM XSS Patterns | Inline event handlers, `javascript:` URLs, dangerous sinks (`eval`, `innerHTML`, `document.write`) |
-| Mixed Content | HTTP resources loaded on HTTPS pages (scripts, images, iframes) |
-| Cookie Security | Missing Secure/HttpOnly/SameSite flags, overly broad domains, excessive lifetimes |
-| Source Maps & Debug | Accessible `.map` files (source code disclosure), framework debug mode |
-| Web Storage | Auth tokens in localStorage/sessionStorage/**IndexedDB**, PII, stored XSS vectors |
-| HTTP Methods | TRACE (XST risk), unrestricted PUT/DELETE on the document URL |
-| Endpoint Discovery | Common admin/config paths (`/admin`, `/config`, `/swagger`, `.env`, etc.) |
+| Verdict | Meaning |
+|---------|---------|
+| **FAIL** | Likely exploitable — fix these first. |
+| **WARN** | Hygiene gap or not confirmed in context. |
+| **INFO** | Context only (hidden unless you set `includeInfo: true` in the script). |
+| **NOT TESTED** | Section could not run here — never counted as a pass. |
 
-**What to look for:** Any FAIL assertion. Pay special attention to:
-- Missing CSP → the application has no defense against XSS execution.
-- Missing HttpOnly on session cookies → XSS can steal sessions.
-- Source maps accessible → full source code is public.
-- Retire.js CVEs → check if the vulnerable code path is reachable.
+| Section id | What it catches |
+|------------|-----------------|
+| `secrets` | Credential patterns in current-page and same-site session scripts (not the full harvest pipeline). |
+| `libraries` | Retire.js CVEs in loaded JS. |
+| `headers` | CSP (graded none / bypassable / partial / strong), HSTS, frame options, disclosure. |
+| `cookies` | **Login** cookie flags — only confirmed login cookies can **FAIL**; others stay info. |
+| `session` | Tokens in URLs, JWT alg/expiry/claims, tokens in web storage. |
+| `transport` | Plain HTTP, password forms over HTTP, mixed content, redirect/TLS (skipped on dev hosts). |
+| `cors` | Look-alike / null / subdomain / http origins (`*` is info). |
+| `cache` | Personal responses re-fetched without cookies — needs a logged-in session. |
+| `exposure` | Wordlist + stack paths; reported only when **content matches** (SPA shells do not count as `.env`); source maps checked here. |
+| `clickjacking` | Missing or weak frame protections. |
+| `methods` | TRACE and dangerous verbs on the document URL (`active` adds PUT/DELETE/PATCH). |
+| `client` | DOM sink **leads** (follow with **2 Client Surface**, `dom-xss-audit`, `trace-input`). |
+| `sitewide` | Shadow findings from other pages on this host. |
 
-**What you do next:** For each finding, decide whether it's exploitable in context. A missing CSP header is informational on a static marketing page but critical on a banking application. Cross-reference with findings from Phase 3.
+Tech stack appears at the top of the report (`techStack[]`). **Logout is not tested** — use **4 Total Logout Test**.
+
+**Default traffic:** `safetyMode: safe` — only GET/HEAD/OPTIONS/TRACE without bodies. Uncomment options at the top of the script for `Passive` (no outbound probes), `Active` (extra method probes), `Sections` / `SkipSections`, `MaxSeconds`, `MaxRequests`, `AuthCookieNames`, `ExtraPaths`.
+
+**What to look for:** **FAIL** rows and **NOT TESTED** sections (budget, no login, passive mode). Pay special attention to:
+- Graded **weak/absent CSP** on pages that render user content.
+- **FAIL** on **confirmed** login cookies missing HttpOnly/Secure/SameSite.
+- **exposure** with real artifact content (not SPA noise).
+- Retire.js **FAIL** — confirm the vulnerable path is reachable.
+- **`authCookieCheck: not-confirmed`** — anonymous cookies named like sessions stay **WARN** unless you set `AuthCookieNames` or proved login during the session.
+
+**Memory and triage:** each finding has an **Id** (`fingerprint`). Per-host memory marks **new** / **fixed since last run**. Accept a known risk or false positive: `await SecurityOverviewTriage("<id>", "accepted", "reason")` — REST: **`POST /api/security/overview/triage`**. Accepted/ignored items return as **info** on later runs (`originalVerdict` preserved). Overview memory is separate from **2 Secrets Harvest** triage.
+
+**Relationship to other quicktests:** Run **2 Secrets Harvest** for the full credential pipeline, coverage WARNs, and harvest triage. Run **2 Indexed Db Dump** for IndexedDB. Run **2 JavaScript Vulnerabilities** for Retire.js on another page without re-running the whole overview.
+
+**What you do next:** Use each finding's **`fix` / `next`** lines and **`nextQuicktests[]`** from REST output. Prove DOM XSS and injection with Phase 3 tools — the overview surfaces leads, not full active XSS proof.
 
 ### Quicktest: 2 JavaScript Vulnerabilities
 
@@ -138,7 +156,7 @@ Public-by-design keys (Google `AIza`, Stripe `pk_live`, Mapbox `pk.`, PostHog, S
 
 **Menu:** Security → Specialized.
 
-**What it does:** Dumps IndexedDB for the current origin (CDP, with a JS fallback), then runs the same storage audit as **1 Security Scan** — now covering **localStorage, sessionStorage, and IndexedDB** for tokens, JWTs, and PII.
+**What it does:** Dumps IndexedDB for the current origin (CDP, with a JS fallback), then runs the full **`POST /api/security/storage`**-style audit across **localStorage, sessionStorage, and IndexedDB**. **1 Security Scan** covers tokens in web storage in its **`session`** section but does not dump IndexedDB — use this quicktest when you need that depth.
 
 **Prerequisites:** Navigate first; log in if the app only writes IndexedDB after auth.
 
@@ -402,7 +420,7 @@ See also **[SecurityTestingWithTrowser.md — Report Compilation](SecurityTestin
 
 | # | Quicktest (menu name) | Menu | Methodology phase | REST/MCP (when applicable) | Prerequisites |
 |---|------------------------|------|-------------------|----------------------------|---------------|
-| 1 | Security Scan | Security | Automated Scans | `POST /api/security` · `browser_security` | Navigate to target page |
+| 1 | Security Scan | Security | Automated Scans | `POST /api/security` · `browser_security` · `POST /api/security/overview/triage` | Browse key flows; log in when possible |
 | 2 | Attack Surface From Network | Security | Reconnaissance | `POST /api/security/attack-surface` | Browse the app first |
 | 2 | JavaScript Vulnerabilities | Security | Automated Scans | `POST /api/security/js-libraries` | Navigate to target page |
 | 2 | Secrets Harvest | Security | Automated Scans | `POST /api/security/secrets-harvest` (bundle-only: `js-audit`) | Browse the app first |
@@ -445,7 +463,7 @@ These are separate from the numbered Phase 1–5 quicktests above. Each runs one
 | A00 Full Site Security | `full` | All categories in sequence + attack-chain correlation | [SecurityTestingWithTrowser.md](SecurityTestingWithTrowser.md#playbook--drill-down-map) → chains, proof, Phase 7 |
 | A00 Specific Scan | *(uses `full` engine)* | Active **`depth: quick`** on one URL/method from the network log (no crawl) | Targeted re-run after browsing the API call |
 | A01 Access Control | `a01-access` | IDOR, authz, horizontal/vertical privilege | authz/*, BAC, IDOR sections |
-| A02 Misconfiguration | `a02-misconfig` | Headers, CORS, cookies, discovery, methods | Phase 2 scans; discover SPA gotchas |
+| A02 Misconfiguration | `a02-misconfig` | Headers, CORS, cookies, exposure, methods | Judged overview + Phase 2 scans; exposure vs discover SPA behavior |
 | A03 Supply Chain | `a03-supplychain` | Retire.js, manifests, CI/CD, bundle fingerprinting | Secrets harvest; `supply-chain-scan` |
 | A04 Crypto and Secrets | `a04-crypto` | JWT hygiene, secrets harvest, session entropy, storage | Secrets methodology; IndexedDB dump and JWT quicktests (Security → Specialized) |
 | A05 Injection | `a05-injection` | SQLi, XSS, SSTI, CSTI, parser confusion, DOM XSS flow graph (full) | XSS Testing; client-source-led investigation |
@@ -478,8 +496,8 @@ Some security APIs **still** don't have quicktests because they need custom temp
 | Brute Force (`security/brute-force`) | Needs login URL and body template | REST/MCP with login endpoint config |
 | Trace Input (`security/trace-input`) | Needs CSS selectors for input + submit elements | REST/MCP with element selectors |
 | SAML Replay (`security/saml-replay`) | Interactive: capture, modify, replay — multiple steps | REST/MCP with captured assertion |
-| CORS probing (deep) | Document-only CORS is in **1 Security Scan** / `POST /api/security`; multi-endpoint sweep needs flags | `POST /api/security/cors` with `includeAttackSurfaceUrls: true` or re-run overview |
-| Page passive rollup | Same modules as **1 Security Scan** | `POST /api/security` / `browser_security` |
+| CORS probing (deep) | Document URL CORS is in overview **`cors`** section; multi-endpoint sweep needs flags | `POST /api/security/cors` with `includeAttackSurfaceUrls: true` or re-run overview |
+| Security overview (full pass) | Judged sections + triage memory — not a quicktest menu item beyond **1 Security Scan** | `POST /api/security` / `browser_security`; triage `POST /api/security/overview/triage` |
 | Retire.js only | Same as **2 JavaScript Vulnerabilities** | `POST /api/security/js-libraries` |
 
 **Tip:** Many of these are easier to use by asking the Trowser LLM in the chat. Say "test this login for SQL injection" and it will call the right APIs with the right parameters.

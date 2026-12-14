@@ -227,7 +227,7 @@ public partial class AutomationContext
 
     public async Task<HeadersResult> PrintSecurityHeadersReport(bool includeDetails = true)
     {
-        var result = await GetHeadersChecker().RunAsync();
+        var result = await CheckSecurityHeaders();
         var report = result.Format(includeDetails);
 
         if (!result.FetchSucceeded)
@@ -268,7 +268,7 @@ public partial class AutomationContext
 
     public async Task AssertSecurityHeaders(Severity? minSeverity = null, string? message = null)
     {
-        var result = await GetHeadersChecker().RunAsync();
+        var result = await CheckSecurityHeaders();
         var desc = message ?? "Security headers should be properly configured";
 
         if (!result.FetchSucceeded)
@@ -276,7 +276,7 @@ public partial class AutomationContext
             _logColored(
                 $"HTTP security headers check skipped (could not fetch headers): {result.FetchError}",
                 "#CCA700");
-            Assert.Pass($"{desc} (skipped — {result.FetchError})");
+            Assert.Warn($"{desc}: not tested", result.FetchError);
             return;
         }
 
@@ -378,15 +378,22 @@ public partial class AutomationContext
         var result = await scanner.RunAsync(wordlist, basePath, delayMs, spaMode, spaProbePath);
         var desc = message ?? "No sensitive endpoints should be publicly accessible";
 
+        // Only paths the classifier rates medium or higher fail; health checks, robots.txt and the like are
+        // reported but expected on most sites.
         var accessible = result.Discovered.Where(d => d.StatusCode >= 200 && d.StatusCode < 300).ToList();
-        if (accessible.Count == 0)
+        var sensitive = accessible
+            .Where(d => Security.Overview.SecurityOverviewPolicy.SeverityRank(
+                EndpointDiscoveryClassifier.ClassifySeverity(d.Path, d.StatusCode, d.BodySnippet)) >= 2)
+            .ToList();
+        if (sensitive.Count == 0)
         {
-            Assert.Pass($"{desc} ({result.ScannedCount} paths scanned)");
+            Assert.Pass($"{desc} ({result.ScannedCount} paths scanned"
+                        + (accessible.Count > 0 ? $", {accessible.Count} harmless path(s) answered)" : ")"));
         }
         else
         {
-            Assert.Fail($"{desc}: {accessible.Count} accessible endpoint(s) found");
-            foreach (var ep in accessible.OrderBy(e => e.Path))
+            Assert.Fail($"{desc}: {sensitive.Count} sensitive endpoint(s) accessible");
+            foreach (var ep in sensitive.OrderBy(e => e.Path))
             {
                 var info = ep.ContentType != null ? $" [{ep.ContentType}]" : "";
                 _logColored($"    {ep.StatusCode} {ep.Path}{info}", "#F44747");

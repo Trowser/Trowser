@@ -120,6 +120,42 @@ internal static class RetireJsExtractorOverlay
         return caveats;
     }
 
+    /// <summary>
+    /// Script-path evidence a runtime (<c>func</c>) detection must have, for libraries whose version global uses a
+    /// generic name that other code also defines (for example <c>window.next</c>).
+    /// </summary>
+    private static readonly IReadOnlyDictionary<string, string> FuncDetectionRequiresScriptPath =
+        new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
+        {
+            ["nextjs"] = "/_next/"
+        };
+
+    /// <summary>
+    /// False when a detection is not backed by the page's scripts and is likely another global with the same name.
+    /// </summary>
+    public static bool IsCorroborated(string libraryName, string detectionMethod, IReadOnlyList<ScriptInventoryEntry> scripts,
+        string? version = null)
+    {
+        if (!detectionMethod.Equals("func", StringComparison.OrdinalIgnoreCase)
+            || !FuncDetectionRequiresScriptPath.TryGetValue(libraryName, out var path))
+            return true;
+        if (!scripts.Any(s => s.Url.Contains(path, StringComparison.OrdinalIgnoreCase)))
+            return false;
+        // Next.js-compatible runtimes set window.next.version to their own version. Real Next.js below 5 never
+        // served /_next/static/ chunks, so such a pairing is not Next.js.
+        if (libraryName.Equals("nextjs", StringComparison.OrdinalIgnoreCase)
+            && Version.TryParse(NormalizeVersion(version), out var v) && v.Major < 5
+            && scripts.Any(s => s.Url.Contains("/_next/static/", StringComparison.OrdinalIgnoreCase)))
+            return false;
+        return true;
+    }
+
+    private static string NormalizeVersion(string? version)
+    {
+        var digits = new string((version ?? "").TakeWhile(c => char.IsDigit(c) || c == '.').ToArray()).Trim('.');
+        return digits.Contains('.') ? digits : digits + ".0";
+    }
+
     public static string FileName(string? url)
     {
         if (string.IsNullOrEmpty(url))

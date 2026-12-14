@@ -1820,9 +1820,9 @@ private async Task<object> ToolAssertText(JsonElement args)
             await _context.AssertPageContains(text, message);
 
         var last = _context.Assert.Results.Last();
-        var summary = $"Assertions: {_context.Assert.PassCount} passed, {_context.Assert.FailCount} failed";
+        var summary = $"Assertions: {_context.Assert.PassCount} passed, {_context.Assert.WarnCount} warned, {_context.Assert.FailCount} failed";
         var detail = last.Details != null ? $"\n  {last.Details}" : "";
-        return TextContent($"{(last.Passed ? "PASS" : "FAIL")}: {last.Description}{detail}\n{summary}");
+        return TextContent($"{last.Outcome.ToUpperInvariant()}: {last.Description}{detail}\n{summary}");
     }
 
 private async Task<object> ToolAssertElement(JsonElement args)
@@ -2183,7 +2183,14 @@ private async Task<object> ToolRunScript(JsonElement args)
         {
             if (_context.Assert.TotalCount > 0)
             {
-                sb.AppendLine($"PASSED: {_context.Assert.PassCount}  FAILED: {_context.Assert.FailCount}  TOTAL: {_context.Assert.TotalCount}");
+                sb.AppendLine($"PASSED: {_context.Assert.PassCount}  WARNED: {_context.Assert.WarnCount}  FAILED: {_context.Assert.FailCount}  TOTAL: {_context.Assert.TotalCount}");
+                if (_context.Assert.WarnCount > 0)
+                {
+                    sb.AppendLine();
+                    sb.AppendLine("Warnings:");
+                    foreach (var r in _context.Assert.Results.Where(r => r.Warning))
+                        sb.AppendLine($"  - {r.Description}{(r.Details != null ? $": {r.Details}" : "")}");
+                }
                 if (!_context.Assert.AllPassed)
                 {
                     sb.AppendLine();
@@ -2206,7 +2213,7 @@ private async Task<object> ToolRunScript(JsonElement args)
         {
             sb.AppendLine($"SCRIPT ERROR: {result.Error}");
             if (_context.Assert.TotalCount > 0)
-                sb.AppendLine($"Assertions before error: PASSED: {_context.Assert.PassCount}  FAILED: {_context.Assert.FailCount}");
+                sb.AppendLine($"Assertions before error: PASSED: {_context.Assert.PassCount}  WARNED: {_context.Assert.WarnCount}  FAILED: {_context.Assert.FailCount}");
             sb.AppendLine($"Elapsed: {result.ElapsedMs}ms");
         }
 

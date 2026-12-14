@@ -134,7 +134,7 @@ public class SourceMapChecker
         {
             findings.Add(new SourceMapFinding
             {
-                Severity = Severity.Medium,
+                Severity = Severity.Info,
                 Category = "SourceMapReference",
                 Description = $"Source map reference found in inline content: {refUrl}",
                 Url = pageUrl,
@@ -239,7 +239,7 @@ public class SourceMapChecker
         {
             findings.Add(new SourceMapFinding
             {
-                Severity = Severity.Medium,
+                Severity = Severity.Info,
                 Category = "SourceMapReference",
                 Description = $"JavaScript sourceMappingURL directive found in page HTML: {m.Groups[1].Value}",
                 Url = pageUrl,
@@ -251,7 +251,7 @@ public class SourceMapChecker
         {
             findings.Add(new SourceMapFinding
             {
-                Severity = Severity.Medium,
+                Severity = Severity.Info,
                 Category = "SourceMapReference",
                 Description = $"CSS sourceMappingURL directive found in page HTML: {m.Groups[1].Value}",
                 Url = pageUrl,

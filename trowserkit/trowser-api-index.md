@@ -3,7 +3,7 @@
 Quick-scan table of contents for all Trowser REST endpoints and MCP tools.
 No arguments — just method, path, and one-line purpose.
 
-> **Auto-generated** from `TrowserApiServer*.cs` and `McpHandler.ToolDefinitions.cs` on 2026-12-13.
+> **Auto-generated** from `TrowserApiServer*.cs` and `McpHandler.ToolDefinitions.cs` on 2026-12-14.
 > Do not edit by hand — run `scripts/generate-api-index.ps1` after API changes.
 > Full details: [trowser-api-reference.md](trowser-api-reference.md) · Doc map: [DOCUMENTATION.md](../DOCUMENTATION.md)
 
@@ -271,7 +271,7 @@ No arguments — just method, path, and one-line purpose.
 
 | Method | Endpoint | Purpose |
 |--------|----------|---------|
-| POST | `/api/security` | Passive security overview (Quicktests → 1 Security Scan modules): tech stack, CVEs, headers, CORS, XSS, cookies, storage… |
+| POST | `/api/security` | Security overview (Quicktests → 1 Security Scan): judged fail/warn/info findings for secrets, JS libraries, headers (CSP… |
 | POST | `/api/security/account-enumeration-scan` | REST user-list leak (network-discovered `/api/users` paths + scaffold), login valid/invalid differential (status/length/… |
 | POST | `/api/security/api-inventory` | Dedicated API inventory pass (same enrichment as attack-surface + classification). |
 | POST | `/api/security/attack-surface` | Auto-generate an attack surface map from **captured network traffic** (endpoints, methods, parameters, auth, response patterns). |
@@ -355,6 +355,8 @@ No arguments — just method, path, and one-line purpose.
 | POST | `/api/security/open-redirect-scan` | Open redirect scanner (CWE-601): probes redirect/url/next parameters with external URLs using redirect:manual and checks Location header for off-site redirects. |
 | POST | `/api/security/openapi-smoke` | POST /api/security/openapi-smoke — security openapi smoke |
 | POST | `/api/security/osv-check` | OSV enrichment for a raw manifest body (JSON, lockfile, requirements.txt, etc.) without web fetch. |
+| GET | `/api/security/overview/memory` | Per-host security overview memory: fingerprints, titles, first/last seen, last verdict, triage states. |
+| POST | `/api/security/overview/triage` | Set a security overview finding's triage state in local per-host memory: { fingerprint, state: open/accepted/ignored, note?, host? }. |
 | POST | `/api/security/parser-probe` | **Parser differential** probe for JSON **POST/PUT/PATCH** endpoints: runs a **Content-Type matrix** (XML, form-urlencode… |
 | POST | `/api/security/password-reset-weak-scan` | Weak **security-question password reset** — fetch question, try canonical answers, optionally change password. |
 | POST | `/api/security/path-filter-bypass` | NUL-byte, double-encoding, and backslash-normalization bypass probes on directory bases. |
@@ -741,7 +743,7 @@ No arguments — just method, path, and one-line purpose.
 | `browser_screenshot_compare` | POST /api/screenshot/compare | Compare two screenshots pixel-by-pixel for visual regression testing. |
 | `browser_scripting_help` | GET /api/scripting-help | Returns a curated C# scripting (.csx) cheat sheet for Trowser (REST: GET /api/scripting-help?topic=…). |
 | `browser_scroll` | POST /api/scroll | Scroll the page (direction) or bring a targeted element into view (scrollIntoView). |
-| `browser_security` | POST /api/security | Passive security overview on the current page (same modules as Quicktests → 1 Security Scan): |
+| `browser_security` | POST /api/security | Security overview of the current site (same engine as Quicktests → 1 Security Scan). Returns judged findings: |
 | `browser_security_account_enumeration_scan` | POST /api/security/account-enumeration-scan | Account enumeration — REST user-list leak, login valid/invalid differential, registration duplicate email. |
 | `browser_security_api_inventory` | POST /api/security/api-inventory | OpenAPI/spec vs observed API inventory: tags paths as documented, shadow, or zombie-candidate; |
 | `browser_security_auth_bypass_pivot` | POST /api/security/auth-bypass-pivot | Captures a token (session, JWT analyze, or optional SQLi login bypass) and retests protected endpoints. |
@@ -810,6 +812,8 @@ No arguments — just method, path, and one-line purpose.
 | `browser_security_oidc_analyze` | POST /api/security/oidc-analyze | OIDC session dossier, optional provider metadata, and relying-party JWT checks. |
 | `browser_security_open_redirect_scan` | POST /api/security/open-redirect-scan | Open redirect scanner (CWE-601). Discovers redirect/url/next/return_to parameters from network log |
 | `browser_security_osv_check` | POST /api/security/osv-check | OSV.dev enrichment for a raw manifest body without web fetch — useful for testing manifest parsers and advisory lookup o… |
+| `browser_security_overview_memory` | GET /api/security/overview/memory | Show per-host security overview memory: finding ids, titles, first/last seen, last verdict, triage states. |
+| `browser_security_overview_triage` | POST /api/security/overview/triage | Mark a security overview finding by id (fingerprint) in local per-host memory: accepted (known risk), ignored (false pos… |
 | `browser_security_parser_probe` | POST /api/security/parser-probe | Parser differential probe: tests JSON POST/PUT/PATCH endpoints with Content-Type matrix (XML, form, multipart, java-seri… |
 | `browser_security_password_reset_weak_scan` | POST /api/security/password-reset-weak-scan | Weak password-reset via security questions — fetch question, try canonical answers. |
 | `browser_security_path_filter_bypass` | POST /api/security/path-filter-bypass | Path-filter bypass probes (NUL byte, double-encoding) on static file directory bases. |

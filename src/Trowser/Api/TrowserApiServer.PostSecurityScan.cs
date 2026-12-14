@@ -43,61 +43,135 @@ internal Task<object> BuildSecurityJsLibrariesAsync(JsonBody body) => BuildSecur
 
 internal async Task<object> BuildSecurityOverviewAsync(JsonBody body)
 {
-    var sw = Stopwatch.StartNew();
-    var includeDiscover = body.GetBool("includeDiscover", true);
-    var includeMethods = body.GetBool("includeMethods", true);
+    var options = new Security.Overview.SecurityOverviewOptions
+    {
+        SafetyMode = SafetyGate.Resolve(body),
+        Sections = body.GetStringArray("sections"),
+        SkipSections = body.GetStringArray("skipSections") ?? [],
+        MaxSeconds = body.GetInt("maxSeconds", 45),
+        MaxRequests = Math.Clamp(body.GetInt("maxRequests", 150), 10, 5_000),
+        UseMemory = body.GetBool("useMemory", true),
+        IncludeShadow = body.GetBool("includeShadow", true),
+        IncludeDiscovery = body.GetBool("includeDiscover", true),
+        Wordlist = body.GetString("wordlist") ?? "common",
+        ExtraPaths = body.GetStringArray("extraPaths"),
+        AuthCookieNames = body.GetStringArray("authCookieNames"),
+        IgnoreCookieNames = body.GetStringArray("ignoreCookieNames"),
+        MinSeverity = body.GetString("minSeverity") ?? "medium",
+        MinConfidence = body.GetString("minConfidence") ?? SecurityConfidence.Likely
+    };
+    if (SafeMode && options.SafetyMode > SafetyMode.Safe)
+        options.SafetyMode = SafetyMode.Safe;
+    if (!body.GetBool("includeMethods", true))
+        options.SkipSections!.Add(Security.Overview.OverviewSections.Methods);
 
-    var techStack = await BuildTechStackPayloadAsync();
-    var jsLibraries = await BuildSecurityAuditPayloadAsync();
-    var headers = await BuildSecurityHeadersAuditPayloadAsync(body);
-    var cors = await BuildSecurityCorsAsync(body);
-    var xss = await BuildSecurityXssPayloadAsync();
-    var mixedContent = await BuildMixedContentPayloadAsync();
-    var cookies = await BuildCookieAuditPayloadAsync();
-    var sourceMaps = await BuildSourceMapPayloadAsync();
-    var storage = await BuildStorageAuditPayloadAsync();
+    var unknown = (options.Sections ?? []).Concat(options.SkipSections!)
+        .Where(s => !Security.Overview.OverviewSections.All.Contains(s, StringComparer.OrdinalIgnoreCase))
+        .ToList();
+    if (unknown.Count > 0)
+        throw new ApiCommandException(400,
+            $"Unknown section(s): {string.Join(", ", unknown)}. Valid: {string.Join(", ", Security.Overview.OverviewSections.All)}");
 
-    object? methods = null;
-    if (includeMethods)
-        methods = await BuildSecurityMethodsAsync(body);
-
-    object? discover = null;
-    if (includeDiscover)
-        discover = await BuildSecurityDiscoverAsync(body);
-
-    sw.Stop();
-
-    bool methodsClean = methods == null || GetAnonymousBool(methods, "isClean");
-    bool discoverClean = discover == null || GetAnonymousBool(discover, "isClean");
-
-    bool isClean = GetAnonymousBool(jsLibraries, "isClean")
-        && GetAnonymousBool(headers, "isClean")
-        && GetAnonymousBool(cors, "isClean")
-        && GetAnonymousBool(xss, "isClean")
-        && GetAnonymousBool(mixedContent, "isClean")
-        && GetAnonymousBool(cookies, "isClean")
-        && GetAnonymousBool(sourceMaps, "isClean")
-        && GetAnonymousBool(storage, "isClean")
-        && methodsClean
-        && discoverClean;
+    Security.Overview.SecurityOverviewResult r;
+    try
+    {
+        r = await _context.RunSecurityOverview(options);
+    }
+    catch (InvalidOperationException ex)
+    {
+        throw new ApiCommandException(400, ex.Message);
+    }
 
     return new
     {
-        isClean,
-        elapsedMs = sw.ElapsedMilliseconds,
-        note = "Passive security overview (same modules as Quicktests → Security → 1 Security Scan). Retire.js only: POST /api/security/js-libraries.",
-        techStack,
-        jsLibraries,
-        headers,
-        cors,
-        xss,
-        mixedContent,
-        cookies,
-        sourceMaps,
-        storage,
-        methods,
-        discover
+        isClean = r.IsClean,
+        url = r.Url,
+        host = r.Host,
+        safetyMode = r.SafetyMode,
+        loggedIn = r.LoggedIn,
+        authMechanism = r.AuthMechanism,
+        authCookies = r.AuthCookies,
+        authCookieCheck = r.AuthCookieCheck,
+        techStack = r.TechStack,
+        elapsedMs = r.ElapsedMs,
+        requests = r.Requests,
+        counts = new
+        {
+            fail = r.FailCount,
+            warn = r.WarnCount,
+            info = r.InfoCount,
+            notTested = r.NotTestedCount,
+            @new = r.NewCount,
+            suppressed = r.SuppressedCount
+        },
+        fixFirst = r.TopFindings(5),
+        sections = r.Sections,
+        previousRuns = r.PreviousRuns,
+        fixedSinceLastRun = r.FixedSinceLastRun,
+        notCovered = r.NotCovered,
+        nextQuicktests = r.NextQuicktests,
+        warnings = r.Warnings,
+        note = "fail = likely exploitable; warn = hygiene or unconfirmed; not-tested sections never count as a pass. " +
+               "Accept or ignore a finding by id: POST /api/security/overview/triage. Retire.js only: POST /api/security/js-libraries."
     };
+}
+
+private Task HandlePostSecurityOverviewTriage(HttpListenerRequest request, HttpListenerResponse response) =>
+    RespondAsync(request, response, BuildSecurityOverviewTriageAsync);
+
+/// <summary>Local Trowser state only: sets a fingerprint's triage state in per-host overview memory.</summary>
+internal async Task<object> BuildSecurityOverviewTriageAsync(JsonBody body)
+{
+    var fingerprint = body.GetString("fingerprint");
+    var state = body.GetString("state");
+    if (string.IsNullOrWhiteSpace(fingerprint) || string.IsNullOrWhiteSpace(state))
+        throw new ApiCommandException(400, "'fingerprint' and 'state' (open | accepted | ignored) are required");
+    try
+    {
+        var entry = await _context.SecurityOverviewTriage(fingerprint, state, body.GetString("note"), body.GetString("host"));
+        return new { ok = true, entry };
+    }
+    catch (ArgumentException ex)
+    {
+        throw new ApiCommandException(400, ex.Message);
+    }
+}
+
+private async Task HandleGetSecurityOverviewMemory(HttpListenerRequest request, HttpListenerResponse response)
+{
+    try
+    {
+        await WriteSuccess(response, await BuildOverviewMemoryAsync(request.QueryString["host"]));
+    }
+    catch (ApiCommandException ex)
+    {
+        await WriteError(response, ex);
+    }
+}
+
+internal Task<object> BuildSecurityOverviewMemoryAsync(JsonBody body) =>
+    BuildOverviewMemoryAsync(body.GetString("host"));
+
+private async Task<object> BuildOverviewMemoryAsync(string? host)
+{
+    try
+    {
+        var memory = await _context.GetSecurityOverviewMemory(host);
+        return new
+        {
+            host = memory.Host,
+            updatedAt = memory.UpdatedAt,
+            runs = memory.Runs,
+            total = memory.Entries.Count,
+            accepted = memory.Entries.Values.Count(e => e.State == Security.Overview.SecurityOverviewMemory.StateAccepted),
+            ignored = memory.Entries.Values.Count(e => e.State == Security.Overview.SecurityOverviewMemory.StateIgnored),
+            entries = memory.Entries.Values.OrderByDescending(e => e.LastSeen).ToList()
+        };
+    }
+    catch (ArgumentException ex)
+    {
+        throw new ApiCommandException(400, ex.Message);
+    }
 }
 
 private Task HandlePostSecurityHeaders(HttpListenerRequest request, HttpListenerResponse response) =>

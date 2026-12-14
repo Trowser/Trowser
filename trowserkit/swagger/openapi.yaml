@@ -9448,3 +9448,28 @@ paths:
       responses:
         "200":
           description: Success
+
+
+  /api/security/overview/memory:
+    get:
+      operationId: get_security_overview_memory
+      tags: [Security Testing]
+      summary: "Per-host security overview memory: fingerprints, titles, first/last seen, last verdict, triage states."
+      responses:
+        "200":
+          description: Success
+
+
+  /api/security/overview/triage:
+    post:
+      operationId: post_security_overview_triage
+      tags: [Security Testing]
+      summary: "Set a security overview finding's triage state in local per-host memory: { fingerprint, state: open/accepted/ignored, note?, host? }."
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+      responses:
+        "200":
+          description: Success

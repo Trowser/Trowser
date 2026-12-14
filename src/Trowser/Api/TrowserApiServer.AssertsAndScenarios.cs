@@ -224,10 +224,11 @@ public partial class TrowserApiServer
         {
             allPassed = batchResults.All(r => r.Passed),
             count = batchResults.Count,
-            results = batchResults.Select(r => new { r.Passed, r.Description, r.Details }).ToList(),
+            results = batchResults.Select(r => new { r.Passed, r.Warning, r.Description, r.Details }).ToList(),
             assertions = new
             {
                 passed = _context.Assert.PassCount,
+                warned = _context.Assert.WarnCount,
                 failed = _context.Assert.FailCount,
                 total = _context.Assert.TotalCount
             }
@@ -308,11 +309,13 @@ public partial class TrowserApiServer
         return new
         {
             passed = lastResult.Passed,
+            warning = lastResult.Warning,
             description = lastResult.Description,
             details = lastResult.Details,
             assertions = new
             {
                 passed = _context.Assert.PassCount,
+                warned = _context.Assert.WarnCount,
                 failed = _context.Assert.FailCount,
                 total = _context.Assert.TotalCount
             }

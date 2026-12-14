@@ -6,6 +6,10 @@ namespace Trowser.Testing;
 public class AssertionResult
 {
     public bool Passed { get; init; }
+    /// <summary>True for <see cref="TestAssert.Warn"/>: worth a look, but does not fail the run (<see cref="Passed"/> is true).</summary>
+    public bool Warning { get; init; }
+    /// <summary>"pass", "warn" or "fail".</summary>
+    public string Outcome => !Passed ? "fail" : Warning ? "warn" : "pass";
     public string Description { get; init; } = "";
     public string? Details { get; init; }
     public string? Section { get; init; }
@@ -22,9 +26,13 @@ public class TestAssert
     private readonly List<AssertionResult> _results = new();
     private string? _currentSection;
 
-    public int PassCount => _results.Count(r => r.Passed);
+    /// <summary>Clean passes (excludes warnings).</summary>
+    public int PassCount => _results.Count(r => r.Passed && !r.Warning);
+    /// <summary>Warnings recorded by <see cref="Warn"/>. They do not fail the run.</summary>
+    public int WarnCount => _results.Count(r => r.Warning);
     public int FailCount => _results.Count(r => !r.Passed);
     public int TotalCount => _results.Count;
+    /// <summary>True when nothing failed. Warnings do not affect this.</summary>
     public bool AllPassed => _results.All(r => r.Passed);
     public IReadOnlyList<AssertionResult> Results => _results.AsReadOnly();
 
@@ -191,12 +199,30 @@ public class TestAssert
         Record(false, message, details);
     }
 
+    /// <summary>Like <see cref="Fail(string,string)"/> but only counts toward the summary (no per-assert log line).</summary>
+    public void FailQuiet(string message, string? details = null) => Record(false, message, details, log: false);
+
+    /// <summary>Like <see cref="Warn(string,string?)"/> but only counts toward the summary.</summary>
+    public void WarnQuiet(string message, string? details = null) => Record(true, message, details, warning: true, log: false);
+
+    /// <summary>Like <see cref="Pass(string)"/> but only counts toward the summary.</summary>
+    public void PassQuiet(string message) => Record(true, message, null, log: false);
+
     /// <summary>
     /// Unconditionally pass with a message.
     /// </summary>
     public void Pass(string message)
     {
         Record(true, message, null);
+    }
+
+    /// <summary>
+    /// Record a warning: something worth a look that should not fail the run.
+    /// Counted in <see cref="WarnCount"/> and the summary; <see cref="AllPassed"/> stays true.
+    /// </summary>
+    public void Warn(string message, string? details = null)
+    {
+        Record(true, message, details, warning: true);
     }
 
     /// <summary>
@@ -219,24 +245,30 @@ public class TestAssert
         {
             foreach (var section in sections)
             {
-                var sPass = section.Count(r => r.Passed);
+                var sPass = section.Count(r => r.Passed && !r.Warning);
+                var sWarn = section.Count(r => r.Warning);
                 var sTotal = section.Count();
-                var sFail = sTotal - sPass;
-                var color = sFail > 0 ? "#F44747" : "#4EC9B0";
-                var status = sFail > 0 ? $"{sPass}/{sTotal} passed, {sFail} FAILED" : $"{sPass}/{sTotal} passed";
+                var sFail = section.Count(r => !r.Passed);
+                var color = sFail > 0 ? "#F44747" : sWarn > 0 ? "#CCA700" : "#4EC9B0";
+                var status = $"{sPass}/{sTotal} passed";
+                if (sWarn > 0) status += $", {sWarn} warning{(sWarn == 1 ? "" : "s")}";
+                if (sFail > 0) status += $", {sFail} FAILED";
                 _logColored($"  {section.Key}: {status}", color);
             }
             _logColored("", "#666666");
         }
 
-        if (AllPassed)
+        if (AllPassed && WarnCount == 0)
         {
             _logColored($"  ALL PASSED: {PassCount}/{TotalCount} assertions", "#4EC9B0");
         }
         else
         {
             _logColored($"  PASSED: {PassCount}/{TotalCount}", "#4EC9B0");
-            _logColored($"  FAILED: {FailCount}/{TotalCount}", "#F44747");
+            if (WarnCount > 0)
+                _logColored($"  WARNINGS: {WarnCount}/{TotalCount}", "#CCA700");
+            if (FailCount > 0)
+                _logColored($"  FAILED: {FailCount}/{TotalCount}", "#F44747");
         }
 
         _logColored("────────────────────────────────────────────────", "#666666");
@@ -253,17 +285,26 @@ public class TestAssert
 
     #region Helpers
 
-    private void Record(bool passed, string description, string? details)
+    private void Record(bool passed, string description, string? details, bool warning = false, bool log = true)
     {
         _results.Add(new AssertionResult
         {
             Passed = passed,
+            Warning = warning,
             Description = description,
             Details = details,
             Section = _currentSection
         });
 
-        if (passed)
+        if (!log) return;
+
+        if (warning)
+        {
+            _logColored($"  WARN  {description}", "#CCA700");
+            if (!string.IsNullOrEmpty(details))
+                _logColored($"     {details}", "#CCA700");
+        }
+        else if (passed)
         {
             _logColored($"  PASS  {description}", "#4EC9B0");
         }

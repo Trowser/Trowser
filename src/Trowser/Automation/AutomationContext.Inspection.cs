@@ -126,6 +126,7 @@ public partial class AutomationContext
             ["assertionSummary"] = new Dictionary<string, object>
             {
                 ["passed"] = Assert.PassCount,
+                ["warned"] = Assert.WarnCount,
                 ["failed"] = Assert.FailCount,
                 ["total"] = Assert.TotalCount
             }

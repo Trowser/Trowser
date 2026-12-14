@@ -35,6 +35,10 @@ public static class SecretsHarvestHeuristics
         if (v.Length <= 32 && v.All(c => char.IsLetter(c) || c is ' ' or '-' or ':' or '\'')
             && v.Contains(' ', StringComparison.Ordinal))
             return true;
+        // Translated UI sentences ("Please provide a password.", "Must be {{length}} characters long.")
+        if (v.Split(' ', StringSplitOptions.RemoveEmptyEntries).Length >= 3
+            && (v[^1] is '.' or '!' or '?' || v.Contains("{{", StringComparison.Ordinal) || v.Contains("%s", StringComparison.Ordinal)))
+            return true;
         return false;
     }
 

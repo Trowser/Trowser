@@ -270,13 +270,8 @@ internal static class SecretsHarvestScriptCollector
         var entries = ctx.Network.Entries;
         if (!options.Scope.Equals("page", StringComparison.OrdinalIgnoreCase))
         {
-            foreach (var e in entries.OrderByDescending(x => x.Timestamp))
-            {
-                if (e.StatusCode is < 200 or >= 400 || e.IsTrowserGenerated) continue;
-                if (!e.ResourceType.Equals("Script", StringComparison.OrdinalIgnoreCase)) continue;
-                if (!LooksLikeScriptUrl(e.Url)) continue;
+            foreach (var e in SessionScriptEntries(entries, scopeHost))
                 if (seen.Add(e.Url)) urls.Add(e.Url);
-            }
         }
 
         result.Discovered = urls.Count;
@@ -345,6 +340,19 @@ internal static class SecretsHarvestScriptCollector
         result.FirstPartyScanned = result.Sources.Count(s => s.Kind == "js-bundle" && s.Party != Party.ThirdParty);
         return result;
     }
+
+    /// <summary>
+    /// Script responses captured earlier in the session that belong to the scanned site: served by it, or loaded
+    /// by it (Referer/Origin). Scripts other sites loaded are left out. Without a scope host all scripts count.
+    /// </summary>
+    internal static IEnumerable<NetworkEntry> SessionScriptEntries(IEnumerable<NetworkEntry> entries, string? scopeHost) =>
+        entries.OrderByDescending(x => x.Timestamp).Where(e =>
+            e.StatusCode is >= 200 and < 400 && !e.IsTrowserGenerated
+            && e.ResourceType.Equals("Script", StringComparison.OrdinalIgnoreCase)
+            && LooksLikeScriptUrl(e.Url)
+            && (string.IsNullOrWhiteSpace(scopeHost)
+                || Classify(e.Host, scopeHost) != Party.ThirdParty
+                || SecretsHarvestPipeline.SentFromScope(e, scopeHost)));
 
     private static async Task FetchAllAsync(
         AutomationContext ctx,

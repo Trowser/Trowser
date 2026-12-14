@@ -110,7 +110,7 @@ The **Quicktests ▾** dropdown in the Script Console toolbar provides ready-mad
 | `ToggleScreenCurtain` | Toggle blind-testing screen curtain (same as Ctrl+Shift+B) |
 | `RequestFuzzer` | 500 hunt from the network log: structural JSON faults, naughty strings, Content-Type matrix; injection when `fuzzLevel` is `aggressive` |
 | `2 SecretsHarvest` | Unified secret/credential scan: JS bundles, inline/SSR state, cookies, storage, network responses, page text, source maps; coverage WARN lines, new-since-last-run |
-| `1 SecurityScan` | Broad passive security: tech stack, JS CVEs, headers, CORS, XSS, mixed content, cookies, source maps, web storage, HTTP methods, path discovery |
+| `1 SecurityScan` | Security overview with judged FAIL / WARN / INFO / NOT TESTED results: secrets, JS CVEs, headers (CSP graded), login cookies, session tokens, HTTPS/TLS, CORS, private-data caching, exposed files, clickjacking, HTTP methods, DOM leads, Shadow. Safe mode sends only GET/HEAD/OPTIONS/TRACE. See [Security overview](#security-overview) |
 | `3 SamlFromNetwork` | Decode latest SAML from the network log and flag security issues (SSO flow first). **Security → Specialized** |
 | `3 GraphqlAnalysis` | GraphQL security probes; auto-detect endpoint from network log. **Security → Specialized** |
 | `ThirdPartyAudit` | Third-party resource inventory (domains, sizes, SRI coverage) — **Compliance** quicktests folder; same as `POST /api/third-party` |
@@ -1028,6 +1028,7 @@ Assertions **log pass/fail** but **do not throw**. Script continues after every 
 | `Assert.LessThan` | `(double expected, double actual, string? message)` | `actual < expected` |
 | `Assert.CountEquals` | `(int count, IEnumerable<T> collection, string? message)` | collection has exactly `count` items |
 | `Assert.Pass` | `(string message)` | Unconditional pass |
+| `Assert.Warn` | `(string message, string? details = null)` | Record a warning (yellow `WARN`). Shown in the summary and counted as `WarnCount` / `warned`; `AllPassed` and the CLI exit code ignore it. |
 | `Assert.Fail` | `(string message)` | Unconditional fail |
 | `Assert.Section` | `(string name)` | Start a named test section. Groups subsequent assertions in the summary. |
 | `Assert.Summary()` | | Print summary (with per-section breakdown). Auto-called at script end. |
@@ -1267,9 +1268,56 @@ REST equivalents: `POST /api/orchestrate/{id}`, dry-run at `POST /api/orchestrat
 
 ---
 
+## Security overview
+
+The engine behind Quicktest **1 Security Scan** and **`POST /api/security`** / **`browser_security`**. It runs evidence-gathering sections and judges each finding:
+
+- **FAIL**: likely exploitable.
+- **WARN**: a hygiene gap or an unconfirmed issue.
+- **INFO**: context only.
+- **NOT TESTED**: the section could not run here. It is never counted as a pass.
+
+The default safety mode, safe, sends only GET/HEAD/OPTIONS/TRACE requests without bodies. Per-host memory marks findings as new or fixed since the last run, and remembers triage decisions.
+
+| Method | Parameters | Returns |
+|--------|------------|---------|
+| `RunSecurityOverview` | `SecurityOverviewOptions? options = null` | `Task<SecurityOverviewResult>` |
+| `PrintSecurityOverview` | `SecurityOverviewOptions? options = null, bool includeInfo = false` | `Task<SecurityOverviewResult>` (runs and prints) |
+| `PrintSecurityOverviewResult` | `SecurityOverviewResult r, bool includeInfo = false` | `void` |
+| `AssertSecurityOverview` | `SecurityOverviewResult r, bool logResults = true` | `void`: records FAIL/WARN/NOT TESTED for the test summary; set `logResults: false` after `PrintSecurityOverview` to avoid duplicating section output |
+| `SecurityOverviewTriage` | `string fingerprint, string state, string? note = null, string? host = null` | `Task<SecurityOverviewMemory.Entry>`: `state` is `open`, `accepted` or `ignored` |
+| `GetSecurityOverviewMemory` / `ClearSecurityOverviewMemory` | `string? host = null` | Memory for the host / `bool` |
+
+**`SecurityOverviewOptions`:**
+- `SafetyMode` (`Trowser.Security.Orchestration.SafetyMode`, default `Safe`)
+- `Sections` and `SkipSections`. Section ids: `cookies`, `headers`, `session`, `secrets`, `libraries`, `transport`, `cors`, `cache`, `exposure`, `clickjacking`, `methods`, `client`, `sitewide`.
+- `MaxSeconds` (45). Page sections run in order while CORS, cache, exposure and methods run beside them; a section still running when the budget ends is NOT TESTED.
+- `MaxRequests` (150): cap on the overview's own probe requests, path discovery included.
+- `UseMemory`, `IncludeShadow`, `IncludeDiscovery`, `Wordlist`, `ExtraPaths`
+- `AuthCookieNames` and `IgnoreCookieNames`. A cookie found only by its name is checked by re-requesting a page without it; when nothing changes, its issues are WARN ("Possible login cookie") instead of FAIL. Naming it in `AuthCookieNames`, or logging in during the session, makes it count as the login cookie.
+- `MinSeverity` (`medium`) and `MinConfidence` (`likely`)
+
+**`SecurityOverviewResult`:**
+- `IsClean`, which is true when there are no FAILs.
+- `FailCount`, `WarnCount`, `InfoCount`, `NotTestedCount`, `NewCount`, `SuppressedCount`
+- `Sections` (each with `ElapsedMs`), `Section(id)`, `AllFindings`, `TopFindings(n)`
+- `FixedSinceLastRun`, `NotCovered`, `NextQuicktests`
+- `LoggedIn`, `AuthMechanism`, `AuthCookies`, `AuthCookieCheck` (`confirmed`, `not-confirmed`, `declared`, `not-run`), `TechStack`, `Requests`
+
+Logout is not part of the overview; run **4 Total Logout Test**.
+
+```csharp
+var r = await PrintSecurityOverview(new SecurityOverviewOptions { SkipSections = ["methods"] });
+AssertSecurityOverview(r, logResults: false);
+// Later: accept a known risk by its Id
+await SecurityOverviewTriage("6F7AF3FE75BA885B38ECC5D7", "accepted", "Legacy cookie, tracked in JIRA-123");
+```
+
+---
+
 ## Security (Retire.js)
 
-Scans for JavaScript libraries with known CVE vulnerabilities using the Retire.js vulnerability database. REST/MCP for this slice alone: **`POST /api/security/js-libraries`** / **`browser_security_js_libraries`**. The full passive Security Scan rollup is **`POST /api/security`** / **`browser_security`** (includes these helpers plus headers, CORS, XSS, and the other **1 Security Scan** modules).
+Scans for JavaScript libraries with known CVE vulnerabilities using the Retire.js vulnerability database. REST/MCP for this slice alone: **`POST /api/security/js-libraries`** / **`browser_security_js_libraries`**. The full Security Scan is **`POST /api/security`** / **`browser_security`** — see [Security overview](#security-overview).
 
 | Method | Parameters | Returns |
 |--------|------------|---------|

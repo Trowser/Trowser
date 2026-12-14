@@ -119,7 +119,7 @@ public class LawMinerTests
     }
 
     [Fact]
-    public void Mined_endpoint_with_id_segment_does_not_apply_to_sub_resources()
+    public async Task Mined_endpoint_with_id_segment_does_not_apply_to_sub_resources()
     {
         var store = new LawProposalStore();
         var miner = new LawMiner(store);
@@ -130,7 +130,7 @@ public class LawMinerTests
 
         var shape = Assert.Single(store.Proposals, x => x.Kind == "json-shape");
         var registry = new LawRegistry();
-        Assert.True(new LawLoader(registry).LoadSourceAsync("mined.csx", shape.Code).GetAwaiter().GetResult(), shape.Code);
+        Assert.True(await new LawLoader(registry).LoadSourceAsync("mined.csx", shape.Code), shape.Code);
         var law = registry.All.Single();
         var eval = new LawEvaluator();
         Assert.Equal(LawVerdict.Fail, eval.EvaluateResponseLaw(law, "https://app.example.com/", "app.example.com",

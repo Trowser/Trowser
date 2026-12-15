@@ -1,4 +1,4 @@
-﻿openapi: 3.0.3
+openapi: 3.0.3
 info:
   title: Trowser REST API
   description: |
@@ -4746,26 +4746,17 @@ paths:
   /api/security/auto-scan:
     post:
       operationId: post_security_auto_scan
+      deprecated: true
       tags: [Security Testing]
-      summary: "Automated scan pipeline: runs attack-surface then targeted scanners (SQLi, IDOR, CSRF, path-traversal, SSRF, open-redire..."
-      description: |
-        May require safetyMode in the request body (passive, safe, active, aggressive).
-        Legacy confirmBackend true is accepted as alias for active.
+      summary: "Deprecated alias of /api/security/active-scan."
       requestBody:
-        required: true
         content:
           application/json:
             schema:
-              allOf:
-                - $ref: '#/components/schemas/SafetyModeRequest'
-                - type: object
+              type: object
       responses:
         "200":
           description: Success
-        "403":
-          description: Blocked by safe mode
-        "503":
-          description: Server busy
 
 
   /api/security/bfla-probe:
@@ -9465,6 +9456,21 @@ paths:
       operationId: post_security_overview_triage
       tags: [Security Testing]
       summary: "Set a security overview finding's triage state in local per-host memory: { fingerprint, state: open/accepted/ignored, note?, host? }."
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+      responses:
+        "200":
+          description: Success
+
+
+  /api/security/active-scan:
+    post:
+      operationId: post_security_active_scan
+      tags: [Security Testing]
+      summary: "Active scan: ranks endpoints from traffic and runs injection/access-control checks on the best ones within a time and request budget (probe gate with back-off)."
       requestBody:
         content:
           application/json:

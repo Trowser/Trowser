@@ -152,7 +152,7 @@ public partial class AutomationContext
             next.Add("4 Total Logout Test — does logout really end the session on the server?");
         else
             next.Add("Log in and re-run 1 Security Scan — session, cookie and cache checks need a logged-in user.");
-        next.Add("3 Auto Scan — injection (SQL, XSS, command) on the forms and APIs you visited.");
+        next.Add("3 Active Scan — injection (SQL, XSS, command) on the forms and APIs you visited.");
         if (r.LoggedIn)
             next.Add("4 Bola Across Sessions — can one user read another user's data?");
         if (run.SeenTraffic.Contains("graphql")) next.Add("3 Graphql Analysis — GraphQL traffic seen.");
@@ -169,7 +169,7 @@ public partial class AutomationContext
 
         r.NotCovered.AddRange(
         [
-            "Injection (SQL, XSS, command, template) → 3 Auto Scan",
+            "Injection (SQL, XSS, command, template) → 3 Active Scan",
             "Access control between users and roles → 4 Bola Across Sessions, A01 Access Control",
             "Logout and session end → 4 Total Logout Test",
             "CSRF on state-changing requests → A01 Access Control",

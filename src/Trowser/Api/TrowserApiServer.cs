@@ -2768,7 +2768,7 @@ public partial class TrowserApiServer : IDisposable
             activeSqliProbe = activeSqli,
             issueCount = total,
             recommendation = totalCached == 0 && activeSqli == null
-                ? "Browse the app, then run POST /api/security/auto-scan with safetyMode: \"active\" to populate injection findings."
+                ? "Browse the app, then run POST /api/security/active-scan with safetyMode: \"active\" to populate injection findings."
                 : null
         };
     }

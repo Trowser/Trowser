@@ -211,7 +211,8 @@ public partial class McpHandler
                 "browser_sse_connections" => await ToolSseConnections(arguments),
                 "browser_sse_messages" => await ToolSseMessages(arguments),
                 "browser_security_sse_audit" => await ToolSecuritySseAudit(arguments),
-                "browser_security_auto_scan" => await ToolSecurityAutoScan(arguments),
+                "browser_security_active_scan" => await ToolSecurityAutoScan(arguments),
+                "browser_security_auto_scan" => await ToolSecurityAutoScan(arguments), // deprecated alias
                 "browser_security_secrets_harvest" => await ToolSecuritySecretsHarvest(arguments),
                 "browser_security_secrets_harvest_triage" => await ToolSecuritySecretsHarvestTriage(arguments),
                 "browser_security_secrets_harvest_memory" => await ToolSecuritySecretsHarvestMemory(arguments),

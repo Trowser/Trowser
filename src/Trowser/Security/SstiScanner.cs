@@ -24,6 +24,8 @@ public static class SstiScanner
         "{{7*8}}"
     ];
 
+    private static readonly System.Text.RegularExpressions.Regex ArithmeticTokenRx = new(@"7\*(?:'7'|7|8)");
+
     private static readonly string[] ErrorIndicators =
     [
         "jinja2", "TemplateNotFound", "UndefinedError", "freemarker", "VelocityException",
@@ -46,6 +48,8 @@ public static class SstiScanner
         public int Status { get; init; }
         public bool ReflectedArithmetic { get; init; }
         public bool TemplateError { get; init; }
+        /// <summary>A random-operand expression (e.g. 37*61) also evaluated: not a coincidence with a fixed number.</summary>
+        public bool RandomConfirmed { get; set; }
         public string? Indicator { get; init; }
         public string? ContentType { get; init; }
     }
@@ -102,6 +106,7 @@ public static class SstiScanner
         var arithmeticHits = new List<(string Payload, int Status, string? Ct, string Endpoint)>();
         var errorFindings = new List<UnifiedSecurityFinding>();
         var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var randomConfirmed = false;
         var param = string.IsNullOrWhiteSpace(paramName) ? markers[0] : paramName;
 
         foreach (var ctVariant in contentTypeVariants)
@@ -177,6 +182,26 @@ public static class SstiScanner
                     }));
             }
 
+            var hitForCt = arithmeticHits.FirstOrDefault(h => h.Ct == ctVariant && ArithmeticTokenRx.IsMatch(h.Payload));
+            if (hitForCt.Payload != null)
+            {
+                var (a, b) = (Random.Shared.Next(11, 90), Random.Shared.Next(11, 90));
+                var product = (a * b).ToString();
+                var randPayload = ArithmeticTokenRx.Replace(hitForCt.Payload, $"{a}*{b}");
+                var rHeaders = MergeHeaders(RequestMarkerSubstitute.ReplaceAllInHeaders(headers, randPayload), ctVariant);
+                var rUrl = RequestMarkerSubstitute.ReplaceAllInUrl(urlTemplate, randPayload);
+                var rBody = SubstituteBody(bodyTemplate, randPayload);
+                var rJson = await ctx.Fetch(rUrl, method, rHeaders, rBody, timeoutMs);
+                var (_, rText, _) = HttpSecurityProbes.ParseFetchJson(rJson);
+                var productRx = new System.Text.RegularExpressions.Regex($"(?<!\\d){product}(?!\\d)");
+                if (productRx.IsMatch(rText ?? "") && !productRx.IsMatch(baseText ?? ""))
+                {
+                    randomConfirmed = true;
+                    foreach (var r in rows.Where(r => r.ReflectedArithmetic && r.ContentType == ctVariant))
+                        r.RandomConfirmed = true;
+                }
+            }
+
             if (depthProfile.IncludeEngineCanary && arithmeticHits.Count > 0)
             {
                 foreach (var (engine, canaryPayload, marker) in EngineCanaries)
@@ -191,7 +216,7 @@ public static class SstiScanner
                     var (status, text, _) = HttpSecurityProbes.ParseFetchJson(json);
                     if (string.IsNullOrEmpty(text) || !text.Contains(marker, StringComparison.OrdinalIgnoreCase))
                         continue;
-                    if (baseText.Contains(marker, StringComparison.OrdinalIgnoreCase))
+                    if ((baseText ?? "").Contains(marker, StringComparison.OrdinalIgnoreCase))
                         continue;
 
                     rows.Add(new SstiRow
@@ -233,7 +258,7 @@ public static class SstiScanner
         var has49 = arithmeticHits.Any(h =>
             h.Payload.Contains("7*7", StringComparison.Ordinal) || h.Payload.Contains("7*'7'", StringComparison.Ordinal));
         var has56 = arithmeticHits.Any(h => h.Payload.Contains("7*8", StringComparison.Ordinal));
-        var dualConfirmed = !depthProfile.RequireDualArithmeticConfirm || (has49 && has56)
+        var dualConfirmed = randomConfirmed || !depthProfile.RequireDualArithmeticConfirm || (has49 && has56)
                             || arithmeticHits.Select(h => h.Payload).Distinct(StringComparer.Ordinal).Count() >= 2;
 
         foreach (var hit in arithmeticHits)

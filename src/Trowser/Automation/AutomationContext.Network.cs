@@ -11,6 +11,7 @@ using Trowser.Performance;
 using Trowser.ResourceUsage;
 using Trowser.Robustness;
 using Trowser.Security;
+using Trowser.Security.ActiveScan;
 using Trowser.Security.ChainEngine;
 using Trowser.Security.LlmRedTeam;
 using Trowser.Security.Orchestration;
@@ -58,6 +59,66 @@ public partial class AutomationContext
     /// </summary>
     internal void RecordOutboundRequest(string method, string url, string? body, int status, long elapsedMs, string? error, string transport)
         => CurrentRequestTrace?.Record(method, url, body, status, elapsedMs, error, transport);
+
+    #endregion
+
+    #region Probe gate (request budget and back-off for active scans)
+
+    private readonly AsyncLocal<ProbeGate?> _probeGate = new();
+
+    /// <summary>Same UI-thread marshaling fallback as <see cref="_requestTraceFallback"/>.</summary>
+    private ProbeGate? _probeGateFallback;
+
+    /// <summary>The probe gate active on the current async flow, or null outside an active scan.</summary>
+    public ProbeGate? CurrentProbeGate => _probeGate.Value ?? _probeGateFallback;
+
+    /// <summary>Route probe requests through <paramref name="gate"/> until the returned scope is disposed. Nests.</summary>
+    internal IDisposable BeginProbeGate(ProbeGate gate)
+    {
+        var previous = _probeGate.Value ?? _probeGateFallback;
+        _probeGate.Value = gate;
+        _probeGateFallback = gate;
+        return new ProbeGateScope(this, previous);
+    }
+
+    private sealed class ProbeGateScope(AutomationContext ctx, ProbeGate? previous) : IDisposable
+    {
+        private bool _disposed;
+
+        public void Dispose()
+        {
+            if (_disposed) return;
+            _disposed = true;
+            ctx._probeGate.Value = previous;
+            ctx._probeGateFallback = previous;
+        }
+    }
+
+    /// <summary>
+    /// Admit one probe request through the active gate (no-op without one): waits out back-off and returns the
+    /// timeout to use. Throws when the request budget is used up or the endpoint is no longer probed.
+    /// </summary>
+    internal async Task<int> AdmitProbeAsync(string method, string url, int timeoutMs, CancellationToken ct = default)
+    {
+        var gate = CurrentProbeGate;
+        if (gate == null) return timeoutMs;
+        var admission = gate.Admit(method, url, timeoutMs);
+        if (admission.DelayMs > 0)
+            await Task.Delay(admission.DelayMs, ct);
+        return admission.TimeoutMs;
+    }
+
+    /// <summary>Report the outcome of an admitted probe request to the active gate (no-op without one).</summary>
+    internal void ObserveProbe(
+        string method, string url, int status, long elapsedMs, string? error,
+        IReadOnlyDictionary<string, string>? headers = null, string? body = null)
+    {
+        var gate = CurrentProbeGate;
+        if (gate == null) return;
+        string? retryAfter = null;
+        headers?.TryGetValue("Retry-After", out retryAfter);
+        gate.Observe(method, url, status, elapsedMs, error, retryAfter, ProbeGate.LooksLikeWafBlock(status, headers, body));
+    }
 
     #endregion
 

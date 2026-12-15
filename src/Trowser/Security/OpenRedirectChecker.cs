@@ -179,10 +179,19 @@ public sealed class OpenRedirectChecker
         List<OpenRedirectObservation> observations,
         CancellationToken ct)
     {
-        var baselineValue = pt.OriginalValue ?? "/";
+        // Values left in captured URLs by our own tracing canaries are not real application values.
+        var baselineValue = pt.OriginalValue is { Length: > 0 } ov && !ov.StartsWith(TraceInputReachCanary.Prefix, StringComparison.Ordinal)
+            ? ov : "/";
         var baselineProbe = RedirectParamDiscovery.BuildProbeRequest(pt, baselineValue);
         var baselineFetch = await FetchManualAsync(baselineProbe, pt.Method, timeout);
         var baselineSignals = ToSignals(baselineFetch);
+
+        // Unreachable endpoint: probing every payload only burns time and the failure budget.
+        if (baselineFetch.Status == 0)
+        {
+            _log($"  skip {pt.ParamName}: baseline request failed", "#888888");
+            return 1;
+        }
 
         var payloads = RedirectParamDiscovery.BuildPayloads(
             probeHost, pt.OriginalValue, options.IncludeAdaptiveBypasses, options.Payloads);
@@ -191,13 +200,23 @@ public sealed class OpenRedirectChecker
         var openRedirectConfirmed = false;
         ProbeFilterState? filterState = null;
         var probeDirectBlocked = false;
+        var consecutiveFailures = 0;
 
         foreach (var payload in payloads)
         {
             ct.ThrowIfCancellationRequested();
+            // Bypass-only payloads are worth sending only once a plain off-site URL was rejected.
+            if (RedirectParamDiscovery.IsBypassOnlyPayload(payload) && !probeDirectBlocked && filterState?.AllowlistRejectCount is null or 0)
+                continue;
             sent++;
             var probeReq = RedirectParamDiscovery.BuildProbeRequest(pt, payload);
             var fetch = await FetchManualAsync(probeReq, pt.Method, timeout);
+            consecutiveFailures = fetch.Status == 0 ? consecutiveFailures + 1 : 0;
+            if (consecutiveFailures >= 2)
+            {
+                _log($"  giving up on {pt.ParamName}: repeated failed requests", "#888888");
+                return sent;
+            }
 
             if (!Uri.TryCreate(probeReq.Url, UriKind.Absolute, out var requestUri))
                 continue;
@@ -214,7 +233,8 @@ public sealed class OpenRedirectChecker
                 _log($"  FLAG {findings[^1].Indicator} ({findings[^1].Confidence}): {pt.ParamName} ← {Truncate(payload, 80)}", "#F44747");
                 openRedirectConfirmed = true;
             }
-            else if (IsNullByteWhitelistBypass(payload, probeHost, fetch.Status, probeDirectBlocked))
+            else if (IsNullByteWhitelistBypass(payload, probeHost, fetch.Status, probeDirectBlocked)
+                     && RedirectAnalysis.LocationPointsToProbe(requestUri, fetch.Location, probeHost))
             {
                 _log($"  FLAG null-byte-whitelist-bypass: {pt.ParamName} ← {Truncate(payload, 80)}", "#F44747");
                 findings.Add(MakeFinding(pt, payload, fetch, baselineFetch, fetch.Location ?? "",
@@ -325,7 +345,8 @@ public sealed class OpenRedirectChecker
                     _log($"  FLAG allowlist-filter-bypass: {pt.ParamName} ← {Truncate(payload, 80)}", "#F44747");
                     foundBypass = true;
                 }
-                else if (IsNullByteWhitelistBypass(payload, probeHost, fetch.Status, probeDirectBlocked))
+                else if (IsNullByteWhitelistBypass(payload, probeHost, fetch.Status, probeDirectBlocked)
+                     && RedirectAnalysis.LocationPointsToProbe(requestUri, fetch.Location, probeHost))
                 {
                     _log($"  FLAG null-byte-whitelist-bypass: {pt.ParamName} ← {Truncate(payload, 80)}", "#F44747");
                     findings.Add(MakeFinding(pt, payload, fetch, baselineFetch, fetch.Location ?? "",
@@ -458,6 +479,8 @@ public sealed class OpenRedirectChecker
         bool directProbeBlocked)
     {
         if (!directProbeBlocked) return false;
+        // A redirect to some other host proves nothing when the site redirects every request there; the target must be the probe host.
+        if (!RedirectAnalysis.LocationPointsToProbe(requestUri, fetch.Location, probeHost)) return false;
         if (!RedirectAnalysis.IsRedirectStatus(fetch.Status)) return false;
         if (!payload.StartsWith("http://", StringComparison.OrdinalIgnoreCase) &&
             !payload.StartsWith("https://", StringComparison.OrdinalIgnoreCase))
@@ -484,6 +507,13 @@ public sealed class OpenRedirectChecker
         bool filterEvidence = false)
     {
         var probeSignals = ToSignals(fetch);
+        // Proof is a redirect to the probe host (or a script scheme). Any other off-site Location is the site's own
+        // behavior (canonical host, SSO hop) that merely carries the query along, not an attacker-chosen target.
+        var refreshTarget = RedirectAnalysis.TryExtractRefreshTarget(fetch.RefreshHeader, fetch.ResponseBody);
+        if (!RedirectAnalysis.LocationPointsToProbe(requestUri, fetch.Location, probeHost)
+            && !RedirectAnalysis.LocationPointsToProbe(requestUri, refreshTarget, probeHost)
+            && !RedirectAnalysis.IsDangerousRedirectScheme(fetch.Location))
+            return false;
         if (!RedirectAnalysis.ShouldFlagOpenRedirect(requestUri, probeHost, probeSignals, baselineSignals))
             return false;
 

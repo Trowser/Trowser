@@ -798,6 +798,17 @@ public static class RedirectParamDiscovery
         return list;
     }
 
+    /// <summary>Payloads that only matter when a plain off-site URL was filtered (encoding tricks, dangerous schemes, null-byte truncation).</summary>
+    public static bool IsBypassOnlyPayload(string payload) =>
+        payload.StartsWith("javascript:", StringComparison.OrdinalIgnoreCase)
+        || payload.StartsWith("data:", StringComparison.OrdinalIgnoreCase)
+        || payload.Contains("%00", StringComparison.Ordinal)
+        || payload.StartsWith("//\\", StringComparison.Ordinal)
+        || payload.StartsWith("///", StringComparison.Ordinal)
+        || payload.StartsWith("/%09/", StringComparison.Ordinal)
+        || payload.StartsWith("https:/", StringComparison.OrdinalIgnoreCase) && !payload.StartsWith("https://", StringComparison.OrdinalIgnoreCase)
+        || payload.Contains("%2f..%2f", StringComparison.OrdinalIgnoreCase);
+
     /// <summary>Payloads to probe after a basic open redirect works — tests SSRF via redirect param.</summary>
     public static IEnumerable<string> SsrfEscalationPayloads() =>
     [

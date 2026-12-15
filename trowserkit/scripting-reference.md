@@ -79,7 +79,7 @@ The **Quicktests ▾** dropdown in the Script Console toolbar provides ready-mad
 | Name | Description |
 |------|-------------|
 | `2 AttackSurfaceFromNetwork` | Attack surface map from captured network traffic (browse the app first) |
-| `3 AutoScan` | Attack-surface discovery + targeted scanners (SQLi, IDOR, CSRF, path-traversal, mass-assignment). Browse first. |
+| `3 Active Scan` | ~3 min active scan of the best endpoints in traffic (SQLi, XSS, command/template injection, traversal, SSRF, IDOR, CSRF, …) within a request budget; confirmed vulnerabilities FAIL, leads WARN. No writes unless `AllowWrites`. Browse first. |
 | `3 CacheProbe` | Cache identify → miss-forcing header → error store → clean GET (map then live-key pollution). **Security → Specialized** |
 | `BackAndForward` | Navigate Back 10 times, Forward 10 times, verify the page is unchanged |
 | `BiggestFiles` | List the 10 largest files from captured network traffic |
@@ -320,7 +320,7 @@ Child namespaces are not imported. Spell them out: `Trowser.Security.Nuclei`, `T
 | `Network` | `NetworkLog` | Network traffic log with query methods |
 
 All automation methods are available as top-level calls (no object prefix needed):
-`Navigate`, `GoBack`, `GoForward`, `Click`, `Type`, `Select`, `Hover`, `PressKey`, `Scroll`, `GetText`, `GetAttribute`, `GetProperty`, `IsChecked`, `Exists`, `Count`, `Extract`, `GetWebMcpTools`, `CallWebMcpTool`, `WaitForElement`, `WaitForRequest`, `WaitForNavigation`, `WaitForFinalNavigation`, `WaitForIdle`, `Sleep`, `ExecuteJs`, `GetRandomTestData`, `Fetch`, `FetchBatchAsync`, `Screenshot`, `Log`, `GetCookies`, `GetCookie`, `SetCookie`, `DeleteCookie`, `ClearCookies`, `GetAllStorage`, `GetStorageItem`, `SetStorageItem`, `DeleteStorageItem`, `ClearStorage`, `SetNetworkThrottle`, `ClearNetworkThrottle`, `MockResponse`, `RemoveMock`, `ClearMocks`, `GetMockRules`, `AddInterceptRule`, `RemoveInterceptRule`, `ClearInterceptRules`, `GetInterceptRules`, `GetPendingRequests`, `ResolvePendingRequest`, `RunInterrupterTest`, `ClearAll`, `ClearSession`, `PrintStorageSecurityReport`, `AssertStorageSecurity`, `CheckHttpMethods`, `PrintHttpMethodsReport`, `AssertHttpMethodsClean`, `CheckAttackSurface`, `PrintAttackSurfaceReport`, `TryDecodeSamlFromNetwork`, `PrintSamlFromNetworkReport`, `AssertSamlSecurity`, `RunAutoScan`, `PrintAutoScanReport`, `AssertAutoScanClean`, `RunSecretsHarvest`, `PrintSecretsHarvestReport`, `AssertSecretsClean`, `SecretsHarvestTriage`, `GetSecretsHarvestMemory`, `ClearSecretsHarvestMemory`, `RunFirewallTest`, `PrintFirewallTestReport`, `AssertFirewallTestClean`, `RunJwtAnalysis`, `PrintJwtAnalysisReport`, `AssertJwtAnalysisClean`, `RunJwtForgingSweep`, `RunJwtHeaderAbuse`, `PrintJwtForgingReport`, `RunOidcAnalysis`, `PrintOidcAnalysisReport`, `AssertOidcAnalysisClean`, `RunGraphqlAnalysis`, `PrintGraphqlAnalysisReport`, `AssertGraphqlAnalysisClean`, `RunJavaScriptStaticAudit`, `PrintJavaScriptStaticAuditReport`, `AssertJavaScriptStaticAuditClean`, `RunHttpSmugglingScan`, `PrintHttpSmugglingReport`, `AssertHttpSmugglingClean`, `RunWafBypassScan`, `PrintWafBypassReport`, `AssertWafBypassEffective`.
+`Navigate`, `GoBack`, `GoForward`, `Click`, `Type`, `Select`, `Hover`, `PressKey`, `Scroll`, `GetText`, `GetAttribute`, `GetProperty`, `IsChecked`, `Exists`, `Count`, `Extract`, `GetWebMcpTools`, `CallWebMcpTool`, `WaitForElement`, `WaitForRequest`, `WaitForNavigation`, `WaitForFinalNavigation`, `WaitForIdle`, `Sleep`, `ExecuteJs`, `GetRandomTestData`, `Fetch`, `FetchBatchAsync`, `Screenshot`, `Log`, `GetCookies`, `GetCookie`, `SetCookie`, `DeleteCookie`, `ClearCookies`, `GetAllStorage`, `GetStorageItem`, `SetStorageItem`, `DeleteStorageItem`, `ClearStorage`, `SetNetworkThrottle`, `ClearNetworkThrottle`, `MockResponse`, `RemoveMock`, `ClearMocks`, `GetMockRules`, `AddInterceptRule`, `RemoveInterceptRule`, `ClearInterceptRules`, `GetInterceptRules`, `GetPendingRequests`, `ResolvePendingRequest`, `RunInterrupterTest`, `ClearAll`, `ClearSession`, `PrintStorageSecurityReport`, `AssertStorageSecurity`, `CheckHttpMethods`, `PrintHttpMethodsReport`, `AssertHttpMethodsClean`, `CheckAttackSurface`, `PrintAttackSurfaceReport`, `TryDecodeSamlFromNetwork`, `PrintSamlFromNetworkReport`, `AssertSamlSecurity`, `RunActiveScan`, `PrintActiveScan`, `PrintActiveScanResult`, `AssertActiveScan`, `RunAutoScan`, `PrintAutoScanReport`, `AssertAutoScanClean`, `RunSecretsHarvest`, `PrintSecretsHarvestReport`, `AssertSecretsClean`, `SecretsHarvestTriage`, `GetSecretsHarvestMemory`, `ClearSecretsHarvestMemory`, `RunFirewallTest`, `PrintFirewallTestReport`, `AssertFirewallTestClean`, `RunJwtAnalysis`, `PrintJwtAnalysisReport`, `AssertJwtAnalysisClean`, `RunJwtForgingSweep`, `RunJwtHeaderAbuse`, `PrintJwtForgingReport`, `RunOidcAnalysis`, `PrintOidcAnalysisReport`, `AssertOidcAnalysisClean`, `RunGraphqlAnalysis`, `PrintGraphqlAnalysisReport`, `AssertGraphqlAnalysisClean`, `RunJavaScriptStaticAudit`, `PrintJavaScriptStaticAuditReport`, `AssertJavaScriptStaticAuditClean`, `RunHttpSmugglingScan`, `PrintHttpSmugglingReport`, `AssertHttpSmugglingClean`, `RunWafBypassScan`, `PrintWafBypassReport`, `AssertWafBypassEffective`.
 
 Locator factory methods (also top-level): `ByRole`, `ByLabel`, `ByText`, `ByPlaceholder`, `ByTestId`, `ByFrame`.
 
@@ -1533,7 +1533,35 @@ Replay and capture helpers (`SamlCapture` on the active tab, REST-only replay wi
 
 ---
 
+## Active scan (Quicktest "3 Active Scan")
+
+A bounded first-pass active scan: ranks the endpoints in the network log, tests the best ones within a time and request budget, and splits findings into confirmed vulnerabilities (verdict `fail`) and leads (`lead`). A probe gate paces requests and backs off on `429`/`Retry-After`, slow servers, repeated timeouts or 502/503/504, and WAF blocks. No writes and no guessed URLs unless asked.
+
+| Method | Parameters | Returns |
+|--------|------------|---------|
+| `RunActiveScan` | `ActiveScanOptions? options = null` | `Task<AutoScanResult>` |
+| `PrintActiveScan` | `ActiveScanOptions? options = null, bool includeDetails = true` | `Task<AutoScanResult>` |
+| `PrintActiveScanResult` | `AutoScanResult result, bool includeDetails = true` | `void` |
+| `AssertActiveScan` | `AutoScanResult result, bool logResults = true` | `void` — FAIL per confirmed finding, WARN per lead, PASS when neither |
+
+**ActiveScanOptions:** `Depth` (`quick` ~1.5 min / `standard` ~3 min, default / `thorough` ~15 min; estimates, a run can end a little late), `MaxSeconds`, `MaxRequests` (default 400 / 1000 / 4000), `MaxEndpoints` (default 12, thorough 30), `Scope` and `SkipPaths` (path globs), `AllowWrites` (stored XSS/SSTI, mass assignment, BFLA admin, prototype pollution, JSON CSRF replays), `OnlyChecks` / `SkipChecks` (names in `ActiveScanDefaults.CheckNames`), `MinConfidence` (`confirmed` default, `likely`, `tentative`), `KnownPublicIds` (path globs; IDOR findings there are dropped), `Retest` (only the open findings of the last scan of this host: same checks and endpoints), `CallbackDomain` (SSRF out-of-band domain), `TargetUrl` / `TargetMethod`, `Host`. `0` means the depth default. `--safe-probes-only` forces `AllowWrites` off.
+
+Results are remembered per host (finding ids only, in %LocalAppData%\Trowser\ActiveScan): `result.Since` lists new, fixed and accepted ids, and `await AcceptActiveScanFinding(id, note)` makes later runs report that finding as info. Login-bypass checks send at most 3 attempts per login URL.
+
+**Extra result fields:** `FailCount`, `LeadCount`, `EndpointPlan` (each endpoint with `Score`, `Reasons`, `Selected`, `SkipReason`), `Gate` (requests, timeouts, rate-limit and WAF counts, p95 latency, gentle mode, skipped endpoints). Each `AutoScanFinding` also has `Verdict`, `Confidence`, `Tier`, `Id` (stable across runs), `Why`, `Fix`, `Next`, `Repro`.
+
+```csharp
+var result = await PrintActiveScan(new ActiveScanOptions { Scope = { "/api/*" }, MaxRequests = 500 });
+AssertActiveScan(result, logResults: false);
+foreach (var f in result.Findings.Where(f => f.Verdict == "fail"))
+    Log($"{f.Id} {f.Title} — fix: {f.Fix}");
+```
+
+---
+
 ## Auto-scan pipeline (attack surface → targeted scanners)
+
+The lower-level API behind the active scan, with every scanner switch exposed (`RunAutoScanWithOptions(AutoScanOptions)`). It does not apply the active-scan budget, endpoint plan or probe gate unless you set `MaxEndpoints`, `Gate`, `IncludePaths`/`ExcludePaths`. Findings get the same `Verdict`/`Confidence`/`Id` fields.
 
 Discovers endpoints from **captured network traffic** (same as `CheckAttackSurface`), then automatically runs the **relevant** security scanners against them: **SQLi**, **IDOR**, **CSRF**, **path-traversal**, and **mass-assignment**. Each scanner only targets endpoints that match its requirements (e.g. SQLi needs query/body params, IDOR needs path params, mass-assignment needs JSON POST/PUT/PATCH). Browse the target application first to populate the network log.
 

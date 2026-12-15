@@ -38,7 +38,7 @@ public partial class McpHandler
         1. browser_navigate — browse key flows; use ignoreCertificateErrors on training sites with bad TLS.
         2. browser_attack_surface (spaMode:true if network log is empty) — map APIs; follow recommendedNext when sparse.
         3. Targeted scans — browser_security_xss_scan, browser_security_sqli_scan, browser_security_cors (includeAttackSurfaceUrls:true), browser_fetch for proof.
-        4. browser_audit_all — rollup; browser_security_auto_scan only with scanDepth:quick and explicit maxStepSeconds (MCP caps at 55s by default).
+        4. browser_audit_all — rollup; browser_security_active_scan only with scanDepth:quick and explicit maxStepSeconds (MCP caps at 55s by default).
         5. Follow nextActionItems on findings (mcp tool + args); use browser_trace_input / browser_security_verify to confirm.
         Long scans: one browser-touching tool at a time; use browser_abort to cancel; poll with browser_console / browser_network / browser_ping without blocking.
         Orchestration playbooks: browser_orchestrate_list, browser_orchestrate_dry_run, browser_orchestrate_run (REST: /api/orchestrate/*).

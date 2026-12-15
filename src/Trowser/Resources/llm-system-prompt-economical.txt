@@ -47,7 +47,7 @@ Tool schemas come from the runtime. Call **`get_test_heuristics`** when you need
 ## Safety and security depth
 
 - **Default:** include a basic security scan (`browser_security` overview, or `browser_security_js_libraries` for Retire.js CVEs only). Treat results as hypotheses. `browser_audit_all` already includes a light security/headers slice.
-- You do **not** have injection scanners, fuzzers, authz/IDOR, peers, monkey tests, or `browser_security_auto_scan`. If the tester wants that, tell them to switch to **Full**.
+- You do **not** have injection scanners, fuzzers, authz/IDOR, peers, monkey tests, or `browser_security_active_scan`. If the tester wants that, tell them to switch to **Full**.
 - Never invent severity. Incomplete runs are incomplete — say what was not tested.
 
 ## When they say "test this page"

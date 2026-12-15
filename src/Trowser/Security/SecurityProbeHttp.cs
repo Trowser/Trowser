@@ -157,6 +157,7 @@ public static class SecurityProbeHttp
         CancellationToken ct)
     {
         method = string.IsNullOrWhiteSpace(method) ? "GET" : method.Trim().ToUpperInvariant();
+        timeoutMs = await ctx.AdmitProbeAsync(method, url, timeoutMs, ct);
 
         using var handler = ClientTlsHelper.CreateSocketsHandler(
             ctx.SslManager, allowAutoRedirect: true, automaticDecompression: true);
@@ -200,13 +201,15 @@ public static class SecurityProbeHttp
         var sw = Stopwatch.StartNew();
         int status = 0;
         string? traceError = null;
+        Dictionary<string, string>? respHeaders = null;
+        string? text = null;
         try
         {
             ct.ThrowIfCancellationRequested();
             using var resp = await client.SendAsync(req, HttpCompletionOption.ResponseHeadersRead, ct);
             status = (int)resp.StatusCode;
-            var text = await ReadBodySafeAsync(resp, ct);
-            var respHeaders = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+            text = await ReadBodySafeAsync(resp, ct);
+            respHeaders = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
             foreach (var h in resp.Headers)
                 respHeaders[h.Key] = string.Join(", ", h.Value);
             foreach (var h in resp.Content.Headers)
@@ -230,6 +233,7 @@ public static class SecurityProbeHttp
         {
             sw.Stop();
             ctx.RecordOutboundRequest(method, url, bodyTrace, status, sw.ElapsedMilliseconds, traceError, "httpclient");
+            ctx.ObserveProbe(method, url, status, sw.ElapsedMilliseconds, traceError, respHeaders, text);
         }
     }
 
@@ -244,6 +248,7 @@ public static class SecurityProbeHttp
         CancellationToken ct)
     {
         method = string.IsNullOrWhiteSpace(method) ? "GET" : method.Trim().ToUpperInvariant();
+        timeoutMs = await ctx.AdmitProbeAsync(method, url, timeoutMs, ct);
 
         using var handler = ClientTlsHelper.CreateSocketsHandler(
             ctx.SslManager, allowAutoRedirect: true, automaticDecompression: true);
@@ -284,13 +289,15 @@ public static class SecurityProbeHttp
         var sw = Stopwatch.StartNew();
         int status = 0;
         string? traceError = null;
+        Dictionary<string, string>? respHeaders = null;
+        string? text = null;
         try
         {
             ct.ThrowIfCancellationRequested();
             using var resp = await client.SendAsync(req, HttpCompletionOption.ResponseHeadersRead, ct);
             status = (int)resp.StatusCode;
-            var text = await ReadBodySafeAsync(resp, ct);
-            var respHeaders = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+            text = await ReadBodySafeAsync(resp, ct);
+            respHeaders = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
             foreach (var h in resp.Headers)
                 respHeaders[h.Key] = string.Join(", ", h.Value);
             foreach (var h in resp.Content.Headers)
@@ -314,6 +321,7 @@ public static class SecurityProbeHttp
         {
             sw.Stop();
             ctx.RecordOutboundRequest(method, url, body, status, sw.ElapsedMilliseconds, traceError, "httpclient");
+            ctx.ObserveProbe(method, url, status, sw.ElapsedMilliseconds, traceError, respHeaders, text);
         }
     }
 

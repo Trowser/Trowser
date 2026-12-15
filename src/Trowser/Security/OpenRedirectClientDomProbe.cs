@@ -129,7 +129,20 @@ internal static class OpenRedirectClientDomProbe
         list.Add(name);
     }
 
-    private static bool IsDomOpenRedirectConfirmed(InputTraceResult trace, string payload)
+    private static bool IsDomOpenRedirectConfirmed(InputTraceResult trace, string payload) =>
+        LandedOnProbeHost(trace) && HasRedirectSignal(trace, payload);
+
+    /// <summary>
+    /// A client-side redirect is real only when the page ended up on the probe host. A page that stays on its own site
+    /// (canonical host, SSO hop, or just keeping our canary in the query string) was not steered by the payload.
+    /// </summary>
+    internal static bool LandedOnProbeHost(InputTraceResult trace)
+    {
+        if (!Uri.TryCreate(trace.DocumentUrl ?? "", UriKind.Absolute, out var doc)) return false;
+        return RedirectAnalysis.HostMatchesProbe(doc.Host, RedirectAnalysis.DefaultProbeHost);
+    }
+
+    private static bool HasRedirectSignal(InputTraceResult trace, string payload)
     {
         if (XssBypassProbes.IsConfirmedXss(trace))
             return true;

@@ -26,6 +26,8 @@ public sealed class SqliLoginSweep
         public int TimeoutMs { get; set; } = 15000;
         public bool IncludeScaffold { get; set; } = true;
         public bool IncludeBrowserCookies { get; set; } = true;
+        /// <summary>Attack attempts per login URL (split between form and JSON bodies, one field pair). 0 = the full matrix. Active scan uses 3 so a test account is not locked out.</summary>
+        public int MaxAttemptsPerUrl { get; set; }
         public List<string>? LoginUrls { get; set; }
     }
 
@@ -80,13 +82,15 @@ public sealed class SqliLoginSweep
                     shape, options, ct);
                 if (baseline.Status is 0 or 404 or 405) continue;
 
-                foreach (var usernameField in LoginInjectionHelpers.UsernameFields)
+                var capped = options.MaxAttemptsPerUrl > 0;
+                var perShape = capped ? (shape == "form" ? (options.MaxAttemptsPerUrl + 1) / 2 : options.MaxAttemptsPerUrl / 2) : int.MaxValue;
+                foreach (var usernameField in capped ? LoginInjectionHelpers.UsernameFields.Take(1) : LoginInjectionHelpers.UsernameFields)
                 {
                     if (fired) break;
-                    foreach (var passwordField in LoginInjectionHelpers.PasswordFields.Take(2))
+                    foreach (var passwordField in LoginInjectionHelpers.PasswordFields.Take(capped ? 1 : 2))
                     {
                         if (fired) break;
-                        foreach (var payload in LoginInjectionHelpers.SqliBypassPayloads)
+                        foreach (var payload in LoginInjectionHelpers.SqliBypassPayloads.Take(perShape))
                         {
                             ct.ThrowIfCancellationRequested();
                             payloadsSent++;

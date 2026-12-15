@@ -1664,7 +1664,8 @@ public partial class TrowserApiServer
                 await HandlePostSecurityResponseFieldDiff(request, response);
                 break;
 
-            case "/api/security/auto-scan" when method == "POST":
+            case "/api/security/active-scan" when method == "POST":
+            case "/api/security/auto-scan" when method == "POST": // deprecated alias
                 await HandlePostSecurityAutoScan(request, response);
                 break;
 

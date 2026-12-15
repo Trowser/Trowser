@@ -16,8 +16,8 @@ Condensed reference for all Trowser endpoints.
 | API key | Auto-generated per session; use `--api-key <key>` for stable key |
 | Session | `--session <name>` isolates browser data (cookies, storage, cache) per named session under `%LocalAppData%\Trowser\Sessions\<name>\`. Default: `default`. Use different names to run multiple instances with independent sessions from the same exe. |
 | Ephemeral | `--ephemeral` uses a temporary session folder deleted on exit (for throwaway test sessions) |
-| Safe mode | `--safe` blocks JS execution, scripting, mocking, cookie/storage manipulation, `POST /api/fetch` (+ batch), `POST /api/upload`, `POST /api/fuzz`, `POST /api/storage` (write; same as `/storage/set`), `POST /api/intercept/replay`, `POST /api/load-test`, CSRF/methods/path-traversal/ssrf-scan/**open-redirect-scan** probes, `POST /api/security/verify` (+ batch), `POST /api/security/sqli-scan`, `POST /api/security/js-audit`, `POST /api/security/nuclei-scan`, `POST /api/security/jwt-analyze`, `POST /api/security/jwt-forge`, `POST /api/security/brute-force`, `POST /api/security/idor-scan`, `POST /api/security/mass-assignment-scan`, `POST /api/security/auto-scan`, `POST /api/security/swaggering`, `POST /api/security/secrets-harvest`, `POST /api/security/smuggling`, `POST /api/security/host-header`, `POST /api/security/waf-bypass`, `POST /api/security/chain-patterns` **add/remove only**, `POST /api/websocket/send`, `POST /api/websocket/close`, `POST /api/security/websocket-audit`, `POST /api/security/websocket-authz`, `POST /api/security/cswsh-test`, Law code operations (`POST /api/laws/validate|add|replace|delete|author|proposals/accept`), etc. **Allowed in safe mode:** `POST /api/security/chain-analyze`, `GET /api/security/chain-findings`, `GET /api/security/chain-patterns`, `POST /api/security/chain-patterns` with `action=list`, `GET /api/orchestrate/playbooks`, `POST /api/orchestrate/dry-run/*`, `POST /api/vpx/render`. Orchestration playbooks (`POST /api/orchestrate/*`) respect the `safetyMode` in the request body — `SecurityPreflight` enforces host-based restrictions and caps mode to `safe` when `--safe-probes-only` is active. |
-| Security probes | `--safe-probes-only` forces **non-destructive** IDOR (GET/HEAD/OPTIONS only, no PUT/PATCH/DELETE) and skips **mass-assignment** in `POST /api/security/auto-scan` — overrides explicit JSON if those probes would mutate data. `--dangerous-ok` restores **legacy omission defaults** so omitted `includeMutatingProbes` / `includeIdorMutatingProbes` can enable mutating IDOR (still unsafe on shared environments). |
+| Safe mode | `--safe` blocks JS execution, scripting, mocking, cookie/storage manipulation, `POST /api/fetch` (+ batch), `POST /api/upload`, `POST /api/fuzz`, `POST /api/storage` (write; same as `/storage/set`), `POST /api/intercept/replay`, `POST /api/load-test`, CSRF/methods/path-traversal/ssrf-scan/**open-redirect-scan** probes, `POST /api/security/verify` (+ batch), `POST /api/security/sqli-scan`, `POST /api/security/js-audit`, `POST /api/security/nuclei-scan`, `POST /api/security/jwt-analyze`, `POST /api/security/jwt-forge`, `POST /api/security/brute-force`, `POST /api/security/idor-scan`, `POST /api/security/mass-assignment-scan`, `POST /api/security/active-scan`, `POST /api/security/swaggering`, `POST /api/security/secrets-harvest`, `POST /api/security/smuggling`, `POST /api/security/host-header`, `POST /api/security/waf-bypass`, `POST /api/security/chain-patterns` **add/remove only**, `POST /api/websocket/send`, `POST /api/websocket/close`, `POST /api/security/websocket-audit`, `POST /api/security/websocket-authz`, `POST /api/security/cswsh-test`, Law code operations (`POST /api/laws/validate|add|replace|delete|author|proposals/accept`), etc. **Allowed in safe mode:** `POST /api/security/chain-analyze`, `GET /api/security/chain-findings`, `GET /api/security/chain-patterns`, `POST /api/security/chain-patterns` with `action=list`, `GET /api/orchestrate/playbooks`, `POST /api/orchestrate/dry-run/*`, `POST /api/vpx/render`. Orchestration playbooks (`POST /api/orchestrate/*`) respect the `safetyMode` in the request body — `SecurityPreflight` enforces host-based restrictions and caps mode to `safe` when `--safe-probes-only` is active. |
+| Security probes | `--safe-probes-only` forces **non-destructive** IDOR (GET/HEAD/OPTIONS only, no PUT/PATCH/DELETE) and skips **mass-assignment** in `POST /api/security/active-scan` — overrides explicit JSON if those probes would mutate data. `--dangerous-ok` restores **legacy omission defaults** so omitted `includeMutatingProbes` / `includeIdorMutatingProbes` can enable mutating IDOR (still unsafe on shared environments). |
 | Scope | `--scope <patterns>` restricts navigation to matching URL patterns |
 | Proxy | `--proxy <url>` routes traffic through HTTP proxy (e.g. OWASP ZAP) |
 
@@ -403,7 +403,7 @@ Dialog routes (`GET /api/dialog`, `POST /api/dialog/handle`, `POST /api/dialog/d
 ### POST /api/abort
 Force-cancel the stuck operation and return server to idle. Bypasses the gate (works even when busy). Returns `aborted` (the cancelled operation), `message`, and optionally `gateForceReset: true` when the handler did not release the gate within 5s — the server clears `busy` and swaps in a fresh gate so new calls can proceed (the UI thread may still be stuck; use **`POST /api/force-navigate`**). Does not break a **frozen page** (infinite loop); use force-navigate or MCP **`browser_force_navigate`** for CDP recovery.
 
-**Cancellation guarantees:** Abort sets `OperationCancellation` on the active gated request. Scanners that check the token **between probes** (SQLi, XSS, open-redirect, SSRF, auto-scan pipeline steps, attack-surface enrichment, API inventory auth-delta probes) stop at the next checkpoint and release the busy gate when the gated handler finishes. In-flight single HTTP fetches are **not** hard-killed mid-socket. **`POST /api/audit-all`** returns **`partial: true`** with modules completed before cancel (later modules show `skipped: true`); it does not return HTTP 499 mid-body. **`POST /api/security/auto-scan`** and budgeted scanners return **`partial: true`** / **`budgetExhausted: true`** with findings collected so far.
+**Cancellation guarantees:** Abort sets `OperationCancellation` on the active gated request. Scanners that check the token **between probes** (SQLi, XSS, open-redirect, SSRF, auto-scan pipeline steps, attack-surface enrichment, API inventory auth-delta probes) stop at the next checkpoint and release the busy gate when the gated handler finishes. In-flight single HTTP fetches are **not** hard-killed mid-socket. **`POST /api/audit-all`** returns **`partial: true`** with modules completed before cancel (later modules show `skipped: true`); it does not return HTTP 499 mid-body. **`POST /api/security/active-scan`** and budgeted scanners return **`partial: true`** / **`budgetExhausted: true`** with findings collected so far.
 
 ### POST /api/force-navigate
 Recover a **frozen** page: CDP **`Runtime.terminateExecution`** + **`Page.navigate`** (optional `terminateScripts`, default `true`). Body: `{ "url": "about:blank", "terminateScripts": true }`. **Bypasses the gate**; cancels stuck gated op after success. Response may include `gateForceReset: true` (same semantics as **`POST /api/abort`**). Same navigation-scope rules as `/api/navigate` except `about:` always allowed.
@@ -2114,7 +2114,7 @@ Cache **identification + key-mapping indication**. Unique `?trowser_cb=` busters
 
 Always includes the **current page path**. Extra PortSwigger-style variants (`/wcd.css`, `?.css`, `%00.css`). Tentative matches (missing cache headers) are confirmed with a second anonymous GET.
 
-**Safety gate:** Requires `"safetyMode": "active"`. **Requires logged-in session.** Wired into `auto-scan` as `includeCacheDeception` (default `true`) when session cookies exist.
+**Safety gate:** Requires `"safetyMode": "active"`. **Requires logged-in session.** Wired into `auto-scan` as `includeCacheDeception` (default: `thorough` only) when session cookies exist.
 
 | Field | Default | Description |
 |-------|---------|-------------|
@@ -2886,7 +2886,7 @@ SSTI scan with **unified findings**. Discovers injectable parameters from the ne
 
 **Response:** `message`, `candidatesProbed`, `elapsedMs`, `hasFindings`, `findings[]` (category `ssti-stored`, severity, postUrl, readUrl, fieldName, syntax, detail, evidence, source).
 
-**MCP:** `browser_security_ssti_stored_scan`. In auto-scan: **`includeSstiStored: true`** (default); skipped when **`includeSsti: false`**.
+**MCP:** `browser_security_ssti_stored_scan`. In auto-scan: **`includeSstiStored`** (default: only with `allowWrites`); skipped when **`includeSsti: false`**.
 
 ### POST /api/security/prototype-pollution-scan
 **Server-side prototype pollution**: POST JSON with **`__proto__`** and **`constructor.prototype`** pollution keys, then **GET** verify paths (`/`, `/api/me`, …) for canary **emergence** (absent on pre-pollution GET, present after). Hard-rejects 400/403/422 on pollution POST. Inspired by OWASP WSTG-INPV-22 and PortSwigger non-DoS PP research.
@@ -2904,7 +2904,7 @@ SSTI scan with **unified findings**. Discovers injectable parameters from the ne
 
 **Response:** `message`, `candidatesProbed`, `elapsedMs`, `hasFindings`, `findings[]` (category `prototype-pollution`, severity, postUrl, verifyUrl, canary, detail, source).
 
-**MCP:** `browser_security_prototype_pollution_scan`. In auto-scan: **`includePrototypePollution: true`** (default).
+**MCP:** `browser_security_prototype_pollution_scan`. In auto-scan: **`includePrototypePollution`** (default: only with `allowWrites`).
 
 ### POST /api/security/csti-scan
 **Client-side template injection (CSTI)** scan: navigates the browser with template payloads in URL **query** or **hash** parameters and checks the **rendered DOM** for arithmetic evaluation (**49** from `{{7*7}}`). Complements server-side SSTI — detects AngularJS/Vue/Handlebars client-side compilation sinks.
@@ -2962,7 +2962,7 @@ SSTI scan with **unified findings**. Discovers injectable parameters from the ne
 | `includePhpStub` | `true` | PHP unserialize string probe |
 | `includeBrowserCookies` | `true` | Send session cookies |
 
-**MCP:** `browser_security_deserialization_scan`. On by default in auto-scan (`includeDeserializationScan: true`).
+**MCP:** `browser_security_deserialization_scan`. In auto-scan at `thorough` (`includeDeserializationScan`).
 
 ### POST /api/security/file-upload-scan
 **File upload validation**: baseline PDF → **200 KB oversize** → **`.exe`** wrong-type → **JPEG/PHP polyglot**; SPA shell fingerprint dedup; optional **upload XXE** (multipart `file` + raw `application/xml`). Categories: **`file-upload-oversize`**, **`file-upload-wrong-type`**, **`file-upload-polyglot`**, **`xxe-upload`**.
@@ -2979,7 +2979,7 @@ SSTI scan with **unified findings**. Discovers injectable parameters from the ne
 | `urls` | — | Optional explicit upload URLs |
 | `includeBrowserCookies` | `true` | Send session cookies |
 
-**MCP:** `browser_security_file_upload_scan`. On by default in auto-scan (`includeFileUploadScan: true`).
+**MCP:** `browser_security_file_upload_scan`. In auto-scan at `thorough` with `allowWrites` (`includeFileUploadScan`).
 
 ### POST /api/security/nextjs-rsc-scan
 **Next.js RSC / Flight deserialization** probe (CVE-2025-66478 class): fingerprint App Router → enumerate action hashes → Flight canary payloads. Sleep timing uses baseline POST delta only (**replay-confirmed**); no absolute slow-response timing without baseline. Category: **`nextjs-rsc-rce`**.
@@ -3764,8 +3764,18 @@ Requires **`identities`**: array of at least two captured identity names. **Allo
 
 **MCP:** `browser_authz_role_matrix`.
 
-### POST /api/security/auto-scan
-Automated scan pipeline: derives endpoints from captured traffic, then **`includeApiEnrichment` (default `true`)** merges OpenAPI/JS bundle hints like `attack-surface`, then runs **SQLi**, **SSTI** (micro-scanner + polyglot + stored), **CSTI**, **NoSQL**, **LDAP**, **sqli-login-sweep**, **prototype pollution**, **cmd-canary**, **IDOR**, **CSRF**, **path-traversal**, **SSRF**, **open-redirect**, **mass-assignment**, and optional **parser-probe / deserialization / file-upload / Next.js RSC**. When attack-surface endpoint count is below **`sparseInjectionThreshold`**, also runs **ALWAYS_PROBED** scaffold templates for **SQLi** and **SSTI**. Emits a **preflight warning** when the network log is navigation-only (no XHR/fetch or form POST interaction captured). Selects scanner-appropriate endpoints (e.g. SQLi for endpoints with query/body params; SSRF for URL-like params; **open-redirect for redirect-like params or 302 response patterns**; IDOR for path params **or inferred** REST collection URLs such as `/api/items` → `/api/items/{id}`). Returns a **prioritized findings list** sorted by severity.
+### POST /api/security/active-scan
+Active scan (engine of Quicktest **3 Active Scan**): derives endpoints from captured traffic (plus OpenAPI/JS hints with **`includeApiEnrichment`**, default `true`), **ranks** them (logins, searches, id paths and auth first; static, health and telemetry last), tests the best **`maxEndpoints`** within a time (**`maxStepSeconds`**) and request (**`maxRequests`**) budget, and judges each finding as **`fail`** (confirmed vulnerability), **`lead`** (not proven, check by hand) or **`info`**. Checks: SQLi (+ login sweep), SSTI (micro + polyglot), CSTI, NoSQL, LDAP, cmd-canary, XSS (reflected, DOM), IDOR, CSRF, path-traversal, SSRF, open-redirect, cache-map, JWT acceptance, and auto parser-probe / Next.js RSC. Emits a **preflight warning** when the network log is navigation-only.
+
+**Renamed.** Formerly `POST /api/security/auto-scan` / `browser_security_auto_scan`; both old names still work as deprecated aliases. **Ordering:** a light pass of SQLi, XSS and XSS-DOM over the top 2 (`quick`) or 3 (`standard`) endpoints runs first so the cheap broad checks cannot starve them. A reflected XSS that the browser actually executes (alert dialog or proof global, GET only, at most 3 attempts per scan) is judged `fail`. With **`host`**, findings from other hosts are dropped. A scan on a target that fails repeatedly stops probing that parameter rather than retrying every payload.
+
+**Active-scan defaults (behavior change).** Unless **`activeScanDefaults: false`**: no writes (stored XSS/SSTI, mass assignment, BFLA admin, prototype pollution, JSON CSRF replays and mutating IDOR are off; IDOR is read-only) unless **`allowWrites: true`**; no guessed paths (generic and REST scaffolds) except at `thorough`; deserialization, file-upload and cache-deception only at `thorough`; per-request timeout 10 s, adaptive from observed latency (never below 8 s) except at `thorough`. Explicit `include*` flags still win. `activeScanDefaults: false` restores the earlier wide scan (all scanners, no endpoint cap or request budget unless `maxRequests`/`maxEndpoints` are passed).
+
+**Order and budget.** With active-scan defaults the cheaper broad checks (IDOR, CSRF, traversal, SSRF, open redirect, SSTI, NoSQL, LDAP, cache, JWT) run first and SQLi/XSS/command injection get the rest of the budget, so one slow class cannot starve the others. The time budget is an estimate, not a hard stop: the check in flight finishes its current request, so a run can end a little late. When the budget runs out, `scannersSkipped[]` lists every check that did not run as `<name> (budget)` and the one that was running as `<name> (cut short by budget)`; a check missing from both `scannersRun` and `scannersSkipped` was not enabled.
+
+**Probe gate.** Every probe request (browser fetch, server-side HttpClient) passes one gate per run: it counts requests against `maxRequests` (the run stops with `partial: true` when used up), honours `429`/`Retry-After` with exponential back-off and jitter, switches to gentle pacing when the server gets much slower, stops probing an endpoint after three timeouts or 502/503/504 in a row (not on 500) or after repeated WAF blocks (`403`/`406` with a WAF marker), and reports this under `gate`.
+
+**Verdicts.** One policy table judges each scanner result. Examples: SQLi is `confirmed` only when two independent techniques hit the same parameter; path traversal needs file contents (e.g. `root:x:0:0`); XSS is confirmed only in an executable context (script, event handler, markup, unquoted attribute); IDOR, SSRF without a callback, and CSRF stay leads. `fail` needs an exploitable tier, severity ≥ medium and confidence ≥ **`minConfidence`**.
 
 **IDOR safety:** **`includeIdorMutatingProbes`** defaults to **`false`** (no PUT/PATCH/DELETE for IDOR). Use **`safeDefaults: true`** to force read-only IDOR verbs and **skip mass-assignment**, or **`--safe-probes-only`** at startup (overrides JSON for those probes).
 
@@ -3774,51 +3784,66 @@ Automated scan pipeline: derives endpoints from captured traffic, then **`includ
 | Field | Default | Description |
 |-------|---------|-------------|
 | `safetyMode` | — | **Required.** `"active"`. (`confirmBackend: true` accepted as legacy alias) |
-| `scanDepth` | `"standard"` | Scan breadth: **`quick`** (skip polyglot, tighter caps), **`standard`** (balanced — polyglot capped at 24 probes), **`thorough`** (full polyglot scaffold + higher limits). Aliases: `fast`/`light`, `normal`/`balanced`, `deep`/`full`. |
+| `scanDepth` | `"standard"` | **`quick`** (~1.5 min, fewer checks), **`standard`** (~3 min), **`thorough`** (~15 min: niche checks, guessed REST paths, full timeouts). Aliases: `fast`/`light`, `normal`/`balanced`, `deep`/`full`. MCP defaults to `quick`. |
 | `payloadProfile` | `"small"` | Payload corpus: **`small`** (built-in curated catalogs — default) or **`big`** (merge SecLists / PayloadsAllTheThings subsets from `corpora/` or `%TROWSER_CORPORA%`, still hard-capped). Orthogonal to `scanDepth` / `safetyMode`. |
-| `maxStepSeconds` | depth default | Hard wall-clock budget. Defaults: **quick=120**, **standard=300**, **thorough=900**. On expiry the scan returns **partial results** (`budgetExhausted: true`) instead of hanging the busy gate. Set explicitly to override; playbook budgets still win when tighter. |
+| `maxStepSeconds` | depth default | Wall-clock budget, an estimate rather than a hard stop (the check in flight finishes its current request). Defaults: **quick=90**, **standard=180**, **thorough=900** (with `activeScanDefaults: false`: 120/300/900). MCP caps at 75 unless set. On expiry the scan returns **partial results** (`budgetExhausted: true`). |
+| `maxRequests` | depth default | Probe request budget: **400** / **1000** / **4000**. `0` = no cap. |
+| `maxEndpoints` | `12` | Endpoints to test, best first (thorough **30**). The rest are listed in `endpointPlan` with `skipReason`. |
+| `scope` | — | Path globs to test only (e.g. `["/api/*"]`); alias `includePaths` |
+| `skipPaths` | — | Path globs never to test; alias `excludePaths` |
+| `knownPublicIds` | — | Path globs of resources that are public by design; IDOR findings there are dropped |
+| `retest` | false | Re-test only the open findings remembered from the last active scan of this host (same checks and endpoints). When the browser is on another host, the remembered GET pages are reloaded first to rebuild the endpoint list, then the original page is restored. Response `since` lists `newIds`, `fixedFindings`, `acceptedIds` |
+| `callbackDomain` | — | Out-of-band domain you control for SSRF callback probes |
+| `allowWrites` | `false` | Allow checks that write data (see defaults above). Ignored with `safeDefaults` / `--safe-probes-only`. |
+| `checks` | depth set | Run only these checks: `sqli`, `sqli-login`, `xss`, `xss-dom`, `xss-stored`, `cmd`, `ssti`, `ssti-stored`, `path-traversal`, `ssrf`, `open-redirect`, `idor`, `csrf`, `nosql`, `ldap`, `cache`, `passive`, `csti`, `parser-probe`, `nextjs-rsc`, `jwt`, `mass-assignment`, `bfla`, `prototype-pollution`, `cache-deception`, `deserialization`, `file-upload`, `rest-scaffold`, `path-filter-bypass`, `auth-bypass-pivot`, `auth-enforcement`, `host-header`, `crlf`. Unknown name → 400. |
+| `skipChecks` | — | Leave out these checks |
+| `minConfidence` | `"confirmed"` | Lowest confidence that gets verdict `fail`: `confirmed`, `likely`, `tentative` |
+| `activeScanDefaults` | `true` | `false` = earlier wide scan (see above) |
 | `host` | *(all)* | Filter endpoints to a specific host (hostname, `host:port`, or origin/URL — same rules as attack-surface) |
 | `maxEndpointsPerScanner` | `5` | Max endpoints each scanner tests |
-| `timeoutMs` | `15000` | Per-request timeout |
+| `timeoutMs` | `10000` | Per-request timeout (`15000` with `activeScanDefaults: false`) |
 | `includeSqli` | `true` | Run SQL injection scanner |
 | `includeIdor` | `true` | Run IDOR scanner |
 | `includeCsrf` | `true` | Run CSRF scanner |
 | `includePathTraversal` | `true` | Run path traversal scanner |
 | `includeSsrf` | `true` | Run SSRF scanner on URL-like parameters |
 | `includeOpenRedirect` | `true` | Run open redirect scanner on redirect/url/next parameters |
-| `includeCacheMap` | `true` | Run cache-map indication (identify + busted key mapping; not live-key pollution) |
-| `includeCacheDeception` | `true` | Run cache deception when session cookies exist |
+| `includeCacheMap` | `true` | Run cache-map indication (identify + busted key mapping; not live-key pollution). Off in `quick`. |
+| `includeCacheDeception` | thorough | Run cache deception when session cookies exist |
 | `includeSsti` | `true` | Run SSTI micro-scanner (`{{7*7}}`, `${7*7}`, template errors) on traffic-derived params |
 | `includeSstiPolyglot` | `true` | Run fast GET polyglot SSTI probe (before full SSTI; **skipped when `scanDepth=quick`**; **capped at 24 probes** when `standard`) |
-| `includeSstiStored` | `true` | Run stored SSTI profile POST+GET probe (requires `includeSsti`) |
+| `includeSstiStored` | `allowWrites` | Run stored SSTI profile POST+GET probe (requires `includeSsti`; writes) |
 | `includeCsti` | auto | Run CSTI DOM scan (`{{7*7}}` in URL query/hash). Omit = auto when AngularJS/Vue/Handlebars detected; `true` = force; `false` = skip |
 | `includeParserProbe` | auto | Run parser-probe when JSON POST endpoints exist (`true`/`false` to force) |
-| `includeDeserializationScan` | `true` | Run deserialization-scan (node-serialize + YAML DoS) |
-| `includeFileUploadScan` | `true` | Run file-upload-scan (+ upload XXE) |
+| `includeDeserializationScan` | thorough | Run deserialization-scan (node-serialize + YAML DoS) |
+| `includeFileUploadScan` | thorough + `allowWrites` | Run file-upload-scan (+ upload XXE; writes) |
 | `includeNextJsRscScan` | auto | Run nextjs-rsc-scan when Next.js detected |
 | `includeCmdCanary` | `true` | Run cmd-canary on injectable params (error/SSTI/OOB/timing tiers) |
 | `includeNosql` | `true` | Run NoSQL operator injection scan on login/search endpoints |
-| `includeLdap` | `true` | Run LDAP filter injection scan on login endpoints |
+| `includeLdap` | `true` | Run LDAP filter injection scan on login endpoints. Off in `quick`. |
 | `includeSqliLoginSweep` | `true` | Run SQLi login bypass sweep on common login paths |
-| `includePrototypePollution` | `true` | Run server-side prototype pollution POST+GET verify |
+| `includePrototypePollution` | `allowWrites` | Run server-side prototype pollution POST+GET verify (writes; not in `quick`) |
 | `sparseInjectionThreshold` | `3` | When attack-surface endpoints &lt; this, also probe ALWAYS_PROBED SQLi/SSTI URL templates |
 | `includeApiEnrichment` | `true` | Merge OpenAPI/JS hints before scanning |
-| `includeMassAssignment` | `true` | Run mass assignment scanner |
+| `includeMassAssignment` | `allowWrites` | Run mass assignment scanner (writes; not in `quick`) |
 | `includeMassAssignmentPatch` | `false` | Run PATCH/PUT self-promote probe (destructive) |
 | `includeMassAssignmentRegister` | `false` | Run registration mass-assignment scaffold (destructive; requires `confirmDestructive` at REST) |
-| `includeBflaAdminProbe` | `true` | Run BFLA admin POST/PUT probe |
+| `includeBflaAdminProbe` | `allowWrites` | Run BFLA admin POST/PUT probe (writes; not in `quick`) |
 | `includeIdorMutatingProbes` | `false`* | IDOR: also **PUT**/**PATCH**/**DELETE** (*`true` if started with **`--dangerous-ok`** and property omitted) |
-| `idorReadOnlyProbes` | `false` | IDOR: only GET/HEAD/OPTIONS |
+| `idorReadOnlyProbes` | `true` | IDOR: only GET/HEAD/OPTIONS (`false` with `allowWrites`) |
 | `safeDefaults` | `false` | Read-only IDOR + skip mass-assignment |
 | `minPriority` | `"low"` | Minimum endpoint priority to scan: `low`, `medium`, `high`, `critical` |
 | `findingsMode` | `"append"` | **`append`** merges into chain-findings feed; **`replace`** clears prior auto-scan findings |
 | `includeJwtAcceptanceSweep` | auto | JWT alg:none sweep when attack-surface marks endpoints authenticated; omit = auto-detect; `true`/`false` to force |
-| `includeRestScaffold` | `false` | Force REST scaffold probe |
-| `includeAuthBypassPivot` | `false` | Run auth-bypass-pivot after weak-auth signals |
+| `includeRestScaffold` | thorough | REST scaffold probe on guessed paths |
+| `includeAuthEnforcement` | all depths | Replay authenticated GETs without credentials; same private-looking data back = lead |
+| `includeHostHeader` | standard, thorough | Host / X-Forwarded-Host injection on up to 3 pages (3 probes each) |
+| `includeCrlf` | standard, thorough | Encoded CR LF plus marker header in up to 6 query parameters; marker in response headers = confirmed |
+| `includeAuthBypassPivot` | thorough | Run auth-bypass-pivot after weak-auth signals |
 
-**Response:** `warnings[]`, **`scanDepth`** (applied profile: `quick` | `standard` | `thorough`), **`payloadProfile`** (applied: `small` | `big`), **`corporaAvailable`** (true when external corpora are present — if `false` while `payloadProfile=big`, the run silently fell back to built-in `small` catalogs), **`maxStepSeconds`** (applied budget), **`budgetExhausted`** / **`partial`** (true when the step budget cut the run short — findings already collected are still returned), `endpointsDiscovered`, `endpointsScanned`, `scannersRun[]`, `scannersSkipped[]`, `findingsCount`, `findings[]` (scanner, severity, endpoint, method, title, detail, optional `occurrences` when deduped, optional `nextActions[]` verify-workflow stubs), `attackSurfaceSummary`, `errors[]`, `elapsedMs`.
+**Response:** `warnings[]`, **`scanDepth`** (applied profile: `quick` | `standard` | `thorough`), **`payloadProfile`** (applied: `small` | `big`), **`corporaAvailable`** (true when external corpora are present — if `false` while `payloadProfile=big`, the run silently fell back to built-in `small` catalogs), **`maxStepSeconds`** (applied budget), **`budgetExhausted`** / **`partial`** (true when the step budget cut the run short — findings already collected are still returned), `endpointsDiscovered`, `endpointsScanned` (legacy name: probe targets, i.e. endpoint × parameter × payload attempts, so it can exceed `endpointsDiscovered`), **`endpointsTested`** (distinct endpoints that received at least one request, never more than discovered), `scannersRun[]`, `scannersSkipped[]`, `findingsCount`, **`verdict`** (one line: FAIL / WARN / PASS with counts, or **NOT TESTED** when no endpoint was reached — never a clean PASS for an empty run), **`failCount`**, **`leadCount`**, `findings[]` (**`id`** — stable fingerprint of scanner, class, method, endpoint template and parameter; scanner, severity, **`verdict`** `fail`/`lead`/`info`, **`confidence`**, **`tier`**, endpoint, method, title, detail, evidence, **`why`**, **`fix`**, **`next`** (how to check by hand), **`repro`** (curl, GET only), optional `occurrences` when deduped, optional `nextActions[]`), **`endpointPlan[]`** (`endpoint`, `methods`, `score`, `reasons[]`, `selected`, `skipReason`), **`gate`** (`requests`, `maxRequests`, `budgetExhausted`, `refused`, `timeouts`, `rateLimited`, `wafBlocks`, `backoffMs`, `p95LatencyMs`, `adaptiveTimeoutMs`, `gentleMode`, `gentleReason`, `skippedEndpoints`), `skippedEndpoints[]` (scanner `plan` = left out by the endpoint plan, `probe-gate` = stopped by the gate), `attackSurfaceSummary`, `errors[]`, `elapsedMs`.
 
-**MCP:** `browser_security_auto_scan`.
+**MCP:** `browser_security_active_scan`.
 
 ### POST /api/security/secrets-harvest
 Unified **secret/credential harvesting** across all browser sources in one call: **JS bundles** (hardcoded credentials, API keys, internal URLs via `js-audit`), **cookies & storage** (JWT tokens, auth tokens, PII via `jwt-analyze` + `storage` audit), **network responses** (leaked credentials, bearer tokens, password hashes in response bodies), **network request URLs** (JWTs in the query string or fragment — category `jwt-in-url`), **network request headers** (Bearer tokens, API keys in `Authorization`, `X-Api-Key`, `X-Auth-Token` headers — category `api-key-in-request`), **visible page text** (debug output, exposed secrets), and **source maps** (exposed `.map` files, debug mode indicators). Returns **deduplicated**, **severity-prioritized** findings. Includes **false positive suppression** for known library patterns (e.g. lodash FP alias mappings).
@@ -4219,7 +4244,7 @@ Run chain discovery on all available findings. **Read-only — allowed in safe m
 
 ### GET /api/security/chain-findings
 
-Returns all available findings normalized into chainable format. **Gate-free**.
+Returns all available findings normalized into chainable format. **Gate-free**. Optional **`host`** query parameter keeps only findings on that host (findings without an absolute URL are kept).
 
 | Query param | Description |
 |-------------|-------------|
@@ -5948,7 +5973,7 @@ SSO/MFA handoff — human completes login in GUI, Trowser auto-captures on cooki
 
 **Transport notes:** `POST /mcp` is the JSON-RPC endpoint. `GET` / `DELETE` return **405** (no standalone SSE stream / no session delete — Streamable HTTP 2025-03-26). Empty `POST` bodies return **202** (client probe tolerance). JSON-RPC requests with a body (including `tools/call`) wait on the same operation gate as REST (up to 60s) and return a JSON-RPC result or busy error — never an empty **202**. Parallel MCP calls from clients like Cursor are serialized; on gate timeout the response is JSON-RPC `-32000` with `blockedBy`. LLM Settings → Copy embeds the key for reliability; env-var auth is optional (see README).
 
-**External MCP Mode** (default **Core**): controls which tools appear on `tools/list` / are callable for external clients. **Core** = interact + quality audits + `browser_security_auto_scan` (token-efficient). **Security** = complete MCP surface (core plus specialist scanners, intercept/mock, identities, peers, and `browser_take_screenshot`). Copied LLM Settings configs use `?mode=core`. Per-request override: query `?mode=core|security` (`full` is an alias of security; legacy `economical`, `eco`, `agent`, `chat` → core) or header `X-Trowser-Mcp-Mode`. Built-in AI Assistant Interaction Mode (Chat / Economical / Full) remains separate: Economical is everyday live testing (interact + quality + `browser_security` + screenshot); it is **not** the same allow-list as Core. GitHub Copilot and OpenAI-style Chat APIs cap tools at 128: Full mode sends Core first (including `browser_journal_add` / `_get` / `_export`, console, network, fetch) then fills remaining slots with specialist scanners. `browser_take_screenshot` is listed in built-in Economical/Full and external security, not Chat or `?mode=core` — prefer `format: "jpeg"` for LLM use. **Safe mode** still blocks mutating tools on `/mcp`. Tool JSON payloads are **compact** (not pretty-printed) to save tokens. `GET /api/info` reports `externalMcpMode`.
+**External MCP Mode** (default **Core**): controls which tools appear on `tools/list` / are callable for external clients. **Core** = interact + quality audits + `browser_security_active_scan` (token-efficient). **Security** = complete MCP surface (core plus specialist scanners, intercept/mock, identities, peers, and `browser_take_screenshot`). Copied LLM Settings configs use `?mode=core`. Per-request override: query `?mode=core|security` (`full` is an alias of security; legacy `economical`, `eco`, `agent`, `chat` → core) or header `X-Trowser-Mcp-Mode`. Built-in AI Assistant Interaction Mode (Chat / Economical / Full) remains separate: Economical is everyday live testing (interact + quality + `browser_security` + screenshot); it is **not** the same allow-list as Core. GitHub Copilot and OpenAI-style Chat APIs cap tools at 128: Full mode sends Core first (including `browser_journal_add` / `_get` / `_export`, console, network, fetch) then fills remaining slots with specialist scanners. `browser_take_screenshot` is listed in built-in Economical/Full and external security, not Chat or `?mode=core` — prefer `format: "jpeg"` for LLM use. **Safe mode** still blocks mutating tools on `/mcp`. Tool JSON payloads are **compact** (not pretty-printed) to save tokens. `GET /api/info` reports `externalMcpMode`.
 
 **Locator naming:** prefer **`byText`** for visible-text locators on both REST and MCP (aligned with REST). On MCP click/hover/etc., plain `text` remains an alias for `byText`. On **`browser_type`**, `text` / `value` are **typed content** (aliases); use `byText` if you need a visible-text locator.
 
@@ -6036,7 +6061,7 @@ SSO/MFA handoff — human completes login in GUI, Trowser auto-captures on cooki
 | `browser_security_prototype_pollution_scan` | Server-side prototype pollution POST+GET canary verify (requires `safetyMode: "active"`; blocked in safe mode) |
 | `browser_security_csti_scan` | Client-side template injection DOM scan (requires `safetyMode: "active"`; blocked in safe mode) |
 | `browser_security_cmd_canary` | Command injection / RCE canaries on injectable params (requires `safetyMode: "active"`; blocked in safe mode) |
-| `browser_security_auto_scan` | Automated injection pipeline: SQLi, SSTI (+ polyglot/stored/scaffold), NoSQL, LDAP, prototype pollution, IDOR, CSRF, SSRF, … (requires `safetyMode: "active"`; blocked in safe mode) |
+| `browser_security_active_scan` | Automated injection pipeline: SQLi, SSTI (+ polyglot/stored/scaffold), NoSQL, LDAP, prototype pollution, IDOR, CSRF, SSRF, … (requires `safetyMode: "active"`; blocked in safe mode) |
 | `browser_security_js_audit` | Fetch `script[src]` assets, heuristic creds/internal-url/debug scan (requires `safetyMode: "active"`; blocked in safe mode) |
 | `browser_security_parser_probe` | Parser differential: Content-Type/body-shape matrix on JSON endpoints (requires `safetyMode: "active"`) |
 | `browser_security_deserialization_scan` | Deserialization: node-serialize timing, YAML DoS, Java/PHP stubs (requires `safetyMode: "active"`) |

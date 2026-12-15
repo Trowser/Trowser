@@ -94,7 +94,7 @@ public static class ChainAnalysisService
                 chains = Array.Empty<object>(),
                 partialChains = Array.Empty<object>(),
                 message = emptyMessage ??
-                          "No security findings available to analyze. Enable shadow mode, run auto-scan (POST /api/security/auto-scan), and/or add manual findings (POST /api/security/chain-findings)."
+                          "No security findings available to analyze. Enable shadow mode, run auto-scan (POST /api/security/active-scan), and/or add manual findings (POST /api/security/chain-findings)."
             };
         }
 

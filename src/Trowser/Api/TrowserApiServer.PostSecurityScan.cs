@@ -1934,6 +1934,44 @@ internal async Task<object> BuildSecurityAutoScanAsync(JsonBody body)
         };
 
         var safetyWarnings = new List<string>();
+
+        // Active-scan defaults (budget, endpoint plan, probe gate, no writes, no guessed paths). Explicit include*
+        // flags still win; activeScanDefaults=false restores the earlier wide scan.
+        var activeDefaults = body.GetBool("activeScanDefaults", true);
+        var allowWrites = body.GetBool("allowWrites", false) && !cliSafeProbes && !safeDefaults;
+        if (activeDefaults)
+        {
+            var explicitTimeout = body.HasProperty("timeoutMs") ? options.TimeoutMs : (int?)null;
+            Security.ActiveScan.ActiveScanDefaults.ApplyCheckSet(options, allowWrites, body.HasProperty);
+            if (!body.HasProperty("includeJwtAcceptanceSweep"))
+                options.IncludeJwtAcceptanceSweep = includeJwtSweep;
+            Security.ActiveScan.ActiveScanDefaults.ApplyBudget(options,
+                options.MaxStepSeconds, body.GetInt("maxRequests", 0), body.GetInt("maxEndpoints", 0));
+            if (explicitTimeout is { } t) options.TimeoutMs = t;
+            if (body.HasProperty("maxRequests") && body.GetInt("maxRequests", 0) <= 0)
+                options.Gate!.MaxRequests = 0;
+        }
+        else
+        {
+            if (body.GetInt("maxRequests", 0) > 0)
+                options.Gate = new Security.ActiveScan.ProbeGateOptions { MaxRequests = body.GetInt("maxRequests", 0) };
+            options.MaxEndpoints = body.GetInt("maxEndpoints", 0);
+        }
+        options.IncludePaths = body.GetStringArray("scope") ?? body.GetStringArray("includePaths") ?? [];
+        options.ExcludePaths = body.GetStringArray("skipPaths") ?? body.GetStringArray("excludePaths") ?? [];
+        options.KnownPublicIds = body.GetStringArray("knownPublicIds") ?? [];
+        options.Retest = body.GetBool("retest", false);
+        options.CallbackDomain = body.GetString("callbackDomain");
+        options.MinConfidence = Security.SecurityConfidence.Normalize(body.GetString("minConfidence") ?? Security.SecurityConfidence.Confirmed);
+        try
+        {
+            Security.ActiveScan.ActiveScanDefaults.ApplyCheckLists(options, body.GetStringArray("checks"), body.GetStringArray("skipChecks"));
+        }
+        catch (ArgumentException ex)
+        {
+            throw new ApiCommandException(400, ex.Message);
+        }
+
         if (cliSafeProbes)
             safetyWarnings.Add(
                 "Instance started with --safe-probes-only: IDOR mutating probes disabled, IDOR limited to GET/HEAD/OPTIONS, mass-assignment scanner skipped (CLI overrides JSON).");
@@ -2036,13 +2074,29 @@ internal async Task<object> BuildSecurityAutoScanAsync(JsonBody body)
                 timestamp = result.Timestamp,
                 endpointsDiscovered = result.EndpointsDiscovered,
                 endpointsScanned = result.EndpointsScanned,
+                endpointsTested = result.Gate?.EndpointsTested,
                 scannersRun = result.ScannersRun,
                 scannersSkipped = result.ScannersSkipped,
                 findingsCount = result.Findings.Count,
+                verdict = Security.ActiveScan.ActiveScanReport.Verdict(result),
+                failCount = result.FailCount,
+                leadCount = result.LeadCount,
+                since = result.Since == null ? null : new
+                {
+                    previousRuns = result.Since.PreviousRuns,
+                    previousRunAt = result.Since.PreviousRunAt,
+                    newIds = result.Since.NewIds,
+                    acceptedIds = result.Since.AcceptedIds,
+                    fixedFindings = result.Since.Fixed.Select(e => new { e.Id, e.Scanner, e.Endpoint, e.Title }).ToList()
+                },
                 findings = result.Findings.Select(f => new
                 {
+                    id = string.IsNullOrEmpty(f.Id) ? null : f.Id,
                     f.Scanner,
                     f.Severity,
+                    verdict = string.IsNullOrEmpty(f.Verdict) ? null : f.Verdict,
+                    confidence = string.IsNullOrEmpty(f.Confidence) ? null : f.Confidence,
+                    tier = string.IsNullOrEmpty(f.Tier) ? null : f.Tier,
                     url = f.Endpoint,
                     description = f.Detail,
                     f.Endpoint,
@@ -2050,9 +2104,38 @@ internal async Task<object> BuildSecurityAutoScanAsync(JsonBody body)
                     f.Title,
                     evidence = string.IsNullOrEmpty(f.Evidence) ? null : f.Evidence,
                     detail = f.Detail,
+                    why = f.Why,
+                    fix = f.Fix,
+                    next = f.Next,
+                    repro = f.Repro,
                     occurrences = f.Occurrences > 1 ? f.Occurrences : (int?)null,
                     nextActions = f.NextActions.Count > 0 ? f.NextActions : null
                 }).ToList(),
+                endpointPlan = result.EndpointPlan.Count == 0 ? null : result.EndpointPlan.Select(e => new
+                {
+                    endpoint = e.Endpoint,
+                    methods = e.Methods,
+                    score = e.Score,
+                    reasons = e.Reasons,
+                    selected = e.Selected,
+                    skipReason = e.SkipReason
+                }).ToList(),
+                gate = result.Gate == null ? null : new
+                {
+                    requests = result.Gate.Requests,
+                    maxRequests = result.Gate.MaxRequests,
+                    budgetExhausted = result.Gate.BudgetExhausted,
+                    refused = result.Gate.Refused,
+                    timeouts = result.Gate.Timeouts,
+                    rateLimited = result.Gate.RateLimited,
+                    wafBlocks = result.Gate.WafBlocks,
+                    backoffMs = result.Gate.BackoffMs,
+                    p95LatencyMs = result.Gate.P95LatencyMs,
+                    adaptiveTimeoutMs = result.Gate.AdaptiveTimeoutMs,
+                    gentleMode = result.Gate.GentleMode,
+                    gentleReason = result.Gate.GentleReason,
+                    skippedEndpoints = result.Gate.SkippedEndpoints.Count > 0 ? result.Gate.SkippedEndpoints : null
+                },
                 skippedEndpoints = result.SkippedEndpoints.Select(s => new
                 {
                     s.Endpoint,

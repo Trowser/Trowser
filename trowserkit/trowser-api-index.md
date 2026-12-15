@@ -3,7 +3,7 @@
 Quick-scan table of contents for all Trowser REST endpoints and MCP tools.
 No arguments — just method, path, and one-line purpose.
 
-> **Auto-generated** from `TrowserApiServer*.cs` and `McpHandler.ToolDefinitions.cs` on 2026-12-14.
+> **Auto-generated** from `TrowserApiServer*.cs` and `McpHandler.ToolDefinitions.cs` on 2026-12-15.
 > Do not edit by hand — run `scripts/generate-api-index.ps1` after API changes.
 > Full details: [trowser-api-reference.md](trowser-api-reference.md) · Doc map: [DOCUMENTATION.md](../DOCUMENTATION.md)
 
@@ -273,11 +273,12 @@ No arguments — just method, path, and one-line purpose.
 |--------|----------|---------|
 | POST | `/api/security` | Security overview (Quicktests → 1 Security Scan): judged fail/warn/info findings for secrets, JS libraries, headers (CSP… |
 | POST | `/api/security/account-enumeration-scan` | REST user-list leak (network-discovered `/api/users` paths + scaffold), login valid/invalid differential (status/length/… |
+| POST | `/api/security/active-scan` | Active scan: ranks endpoints from traffic and runs injection/access-control checks on the best ones within a time and request budget (probe gate with back-off). |
 | POST | `/api/security/api-inventory` | Dedicated API inventory pass (same enrichment as attack-surface + classification). |
 | POST | `/api/security/attack-surface` | Auto-generate an attack surface map from **captured network traffic** (endpoints, methods, parameters, auth, response patterns). |
 | POST | `/api/security/auth-bypass-pivot` | Captures a token (explicit, session JWT analyze, cookie session, or SQLi login bypass) and retests endpoints that reject… |
 | POST | `/api/security/auth-control-identifier` | Identify which cookies, headers, and token fields **actually gate** a captured request. |
-| POST | `/api/security/auto-scan` | Automated scan pipeline: runs attack-surface then targeted scanners (SQLi, IDOR, CSRF, path-traversal, SSRF, open-redire… |
+| POST | `/api/security/auto-scan` | POST /api/security/auto-scan — security auto scan |
 | POST | `/api/security/bfla-probe` | **Broken Function Level Authorization** probe: sends **POST/PUT** to admin paths using the **current session** cookies. |
 | POST | `/api/security/body-size-limit-scan` | escalating tiers 1 KB → 64 KB → 256 KB → 1 MB (one request per tier) on **POST/PUT/PATCH** endpoints only (GET/HEAD are… |
 | POST | `/api/security/brute-force` | Sends **N sequential** failed login attempts (wrong password) to measure **lockout / rate-limit** signals, or **password… |
@@ -745,10 +746,10 @@ No arguments — just method, path, and one-line purpose.
 | `browser_scroll` | POST /api/scroll | Scroll the page (direction) or bring a targeted element into view (scrollIntoView). |
 | `browser_security` | POST /api/security | Security overview of the current site (same engine as Quicktests → 1 Security Scan). Returns judged findings: |
 | `browser_security_account_enumeration_scan` | POST /api/security/account-enumeration-scan | Account enumeration — REST user-list leak, login valid/invalid differential, registration duplicate email. |
+| `browser_security_active_scan` | POST /api/security/active-scan | Active scan (engine of Quicktest '3 Active Scan'): rank the endpoints seen in traffic, test the best ones (maxEndpoints)… |
 | `browser_security_api_inventory` | POST /api/security/api-inventory | OpenAPI/spec vs observed API inventory: tags paths as documented, shadow, or zombie-candidate; |
 | `browser_security_auth_bypass_pivot` | POST /api/security/auth-bypass-pivot | Captures a token (session, JWT analyze, or optional SQLi login bypass) and retests protected endpoints. |
 | `browser_security_auth_control_identifier` | POST /api/security/auth-control-identifier | Identify which cookies, headers, and token fields actually gate a request: baseline replay, then omit and one-character-… |
-| `browser_security_auto_scan` | POST /api/security/auto-scan | Attack-surface-to-scan pipeline: discover endpoints from traffic (+ optional OpenAPI enrichment), then run targeted scan… |
 | `browser_security_bfla_probe` | POST /api/security/bfla-probe | Broken Function Level Authorization probe: sends POST/PUT to admin paths using the current session cookies. |
 | `browser_security_body_size_limit_scan` | POST /api/security/body-size-limit-scan | Body-size limit probe: escalating tiers 1 KB → 64 KB → 256 KB → 1 MB (one request per tier) on POST endpoints. |
 | `browser_security_brute_force` | POST /api/security/brute-force | Sends N sequential failed login attempts with wrongPassword to measure lockout/rate-limit signals (status, body snippets… |

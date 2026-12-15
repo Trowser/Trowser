@@ -83,6 +83,7 @@ internal static class SafeModePolicy
         "security_account_enumeration_scan",
         "security_auth_bypass_pivot",
         "security_auth_control_identifier",
+        "security_active_scan",
         "security_auto_scan",
         "security_bfla_probe",
         "security_body_size_limit_scan",

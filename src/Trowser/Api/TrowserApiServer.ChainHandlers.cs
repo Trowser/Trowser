@@ -143,6 +143,11 @@ public partial class TrowserApiServer
         if (!string.IsNullOrEmpty(category))
             findings = findings.Where(f => f.Category.Contains(category, StringComparison.OrdinalIgnoreCase)).ToList();
 
+        var host = ApiQuery(request)["host"];
+        if (!string.IsNullOrWhiteSpace(host))
+            findings = findings.Where(f => !Uri.TryCreate(f.Endpoint, UriKind.Absolute, out var u)
+                                           || SecurityHostScope.MatchesHostFilter(u.Host, host)).ToList();
+
         await WriteSuccess(response, new
         {
             findings = findings.Select(f => new

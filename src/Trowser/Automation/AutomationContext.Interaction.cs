@@ -898,6 +898,9 @@ public partial class AutomationContext
                             || method.Equals("TRACE", StringComparison.OrdinalIgnoreCase)
                             || method.Equals("CONNECT", StringComparison.OrdinalIgnoreCase);
         var transport = useServerSide ? "server-side" : "browser";
+        var gated = markSynthetic && CurrentProbeGate != null;
+        if (gated)
+            timeoutMs = await AdmitProbeAsync(method, url, timeoutMs);
         try
         {
             if (useServerSide)
@@ -928,7 +931,37 @@ public partial class AutomationContext
         {
             sw.Stop();
             CurrentRequestTrace?.Record(method, url, body, ParseFetchStatus(result), sw.ElapsedMilliseconds, error, transport);
+            if (gated)
+                ObserveFetchJson(method, url, result, sw.ElapsedMilliseconds, error);
         }
+    }
+
+    /// <summary>Report a <see cref="Fetch"/> result JSON (status, headers, body) to the active probe gate.</summary>
+    private void ObserveFetchJson(string method, string url, string resultJson, long elapsedMs, string? error)
+    {
+        var status = ParseFetchStatus(resultJson);
+        Dictionary<string, string>? headers = null;
+        string? body = null;
+        if (status is 403 or 406 or 429 && !string.IsNullOrEmpty(resultJson))
+        {
+            try
+            {
+                using var doc = JsonDocument.Parse(resultJson);
+                if (doc.RootElement.TryGetProperty("headers", out var h) && h.ValueKind == JsonValueKind.Object)
+                {
+                    headers = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+                    foreach (var p in h.EnumerateObject())
+                        headers[p.Name] = p.Value.ValueKind == JsonValueKind.String ? p.Value.GetString() ?? "" : p.Value.ToString();
+                }
+                if (doc.RootElement.TryGetProperty("body", out var b) && b.ValueKind == JsonValueKind.String)
+                    body = b.GetString();
+            }
+            catch (JsonException)
+            {
+                // Not JSON — status alone still counts.
+            }
+        }
+        ObserveProbe(method, url, status, elapsedMs, error ?? (status == 0 ? "no response (status 0)" : null), headers, body);
     }
 
     private static string SerializeServerSideFetchJson(

@@ -159,6 +159,15 @@ public class AutoScanPipeline
         /// <summary>JWT alg:none + missing-auth sweep on authenticated attack-surface endpoints.</summary>
         public bool IncludeJwtAcceptanceSweep { get; set; }
 
+        /// <summary>Replay authenticated GETs without credentials (Active Scan check <c>auth-enforcement</c>).</summary>
+        public bool IncludeAuthEnforcement { get; set; }
+
+        /// <summary>Host / X-Forwarded-Host injection on a few pages (Active Scan check <c>host-header</c>).</summary>
+        public bool IncludeHostHeader { get; set; }
+
+        /// <summary>CRLF injection into query parameters (Active Scan check <c>crlf</c>).</summary>
+        public bool IncludeCrlf { get; set; }
+
         /// <summary>Probe common REST scaffold paths for unauthenticated leaks.</summary>
         public bool IncludeRestScaffold { get; set; }
 
@@ -204,6 +213,11 @@ public class AutoScanPipeline
         /// </summary>
         public int MaxStepSeconds { get; set; }
 
+        /// <summary>Internal: temporary endpoint cap while the early light injection pass runs (0 = none).</summary>
+        internal int InjectionEndpointCap { get; set; }
+
+        internal int XssBrowserProofsTried { get; set; }
+
         /// <summary>
         /// Passive recall over captured network responses (SQL error signatures / stored XSS).
         /// Disabled by <see cref="DisableAllScanners"/> so focused playbook steps do not mis-label
@@ -211,6 +225,38 @@ public class AutoScanPipeline
         /// </summary>
         public bool IncludePassiveNetworkRecall { get; set; } = true;
 
+        /// <summary>
+        /// Request budget and back-off for this run (see <see cref="ActiveScan.ProbeGate"/>). Null (default) = no gate;
+        /// the active-scan defaults (<see cref="ActiveScan.ActiveScanDefaults"/>) set one.
+        /// </summary>
+        public ActiveScan.ProbeGateOptions? Gate { get; set; }
+
+        /// <summary>
+        /// Cap on endpoints across all scanners after value ranking and near-duplicate removal. 0 (default) = no plan;
+        /// each scanner picks its own top <see cref="MaxEndpointsPerScanner"/>.
+        /// </summary>
+        public int MaxEndpoints { get; set; }
+
+        /// <summary>Only scan endpoints whose path matches one of these globs (e.g. "/api/*"). Empty = all.</summary>
+        public List<string> IncludePaths { get; set; } = [];
+
+        /// <summary>Never scan endpoints whose path matches one of these globs (e.g. "/admin/*", "/logout").</summary>
+        public List<string> ExcludePaths { get; set; } = [];
+
+        /// <summary>Lowest confidence that FAILs (verdict <c>fail</c>): confirmed (default), likely or tentative.</summary>
+        public string MinConfidence { get; set; } = SecurityConfidence.Confirmed;
+
+        /// <summary>Path globs of resources that are public by design (e.g. "/api/products/*"). IDOR findings there are moved to suppressed.</summary>
+        public List<string> KnownPublicIds { get; set; } = [];
+
+        /// <summary>Re-test only what the last active scan of this host found (open fail/lead findings): same checks, same endpoints.</summary>
+        public bool Retest { get; set; }
+
+        /// <summary>Out-of-band domain you control for SSRF callback probes (default: Trowser's built-in detector domain).</summary>
+        public string? CallbackDomain { get; set; }
+
+        internal ActiveScan.ProbeGate? ActiveGate { get; set; }
+        internal string? CurrentScanner { get; set; }
         /// <summary>Disable every optional scanner (playbooks enable only what they need).</summary>
         public void DisableAllScanners()
         {
@@ -245,7 +291,9 @@ public class AutoScanPipeline
             IncludeCsrfCorrelations = false;
             IncludeChainAnalysis = false;
             IncludeJwtAcceptanceSweep = false;
-            IncludeRestScaffold = false;
+            IncludeAuthEnforcement = false;
+            IncludeHostHeader = false;
+            IncludeCrlf = false;
             AllowAutoRestScaffoldOnSparseSurface = false;
             IncludePathFilterBypass = false;
             IncludeAuthBypassPivot = false;
@@ -312,6 +360,30 @@ public class AutoScanPipeline
 
         /// <summary>Suggested follow-ups (verify-workflow stubs, retest hints) for LLM/script consumers.</summary>
         public List<string> NextActions { get; set; } = [];
+
+        /// <summary>How sure the scan is: confirmed, likely or tentative (set by <see cref="ActiveScan.ActiveScanPolicy"/>).</summary>
+        public string Confidence { get; set; } = "";
+
+        /// <summary>exploitable, hygiene or informational (set by <see cref="ActiveScan.ActiveScanPolicy"/>).</summary>
+        public string Tier { get; set; } = "";
+
+        /// <summary>fail (confirmed, exploitable, medium or worse), lead (worth a manual look) or info.</summary>
+        public string Verdict { get; set; } = "";
+
+        /// <summary>Stable fingerprint: same issue on the same endpoint and parameter gets the same id across runs.</summary>
+        public string Id { get; set; } = "";
+
+        /// <summary>One sentence on why the scan judged it this way.</summary>
+        public string? Why { get; set; }
+
+        /// <summary>How to fix it.</summary>
+        public string? Fix { get; set; }
+
+        /// <summary>What a tester should do next (manual confirm step or deeper quicktest).</summary>
+        public string? Next { get; set; }
+
+        /// <summary>Copy-paste request that reproduces the probe (curl), when the endpoint is a concrete URL.</summary>
+        public string? Repro { get; set; }
     }
 
     public sealed class SkippedEndpointInfo
@@ -353,6 +425,21 @@ public class AutoScanPipeline
 
         /// <summary>True when generic LFI path scaffold ran because injectable surface was sparse.</summary>
         public bool SparseInjectionScaffold { get; set; }
+
+        /// <summary>Ranked endpoint plan (selected and left out, with reasons) when <see cref="AutoScanOptions.MaxEndpoints"/> or a path scope is set.</summary>
+        public List<ActiveScan.ActiveScanPlanEntry> EndpointPlan { get; set; } = [];
+
+        /// <summary>Request budget and back-off counters when the run had a probe gate.</summary>
+        public ActiveScan.ProbeGate.Stats? Gate { get; set; }
+
+        /// <summary>New / fixed / accepted findings compared with the previous active scan of this host.</summary>
+        public ActiveScan.ActiveScanSince? Since { get; set; }
+
+        /// <summary>Findings with verdict fail (confirmed, exploitable, medium or worse).</summary>
+        public int FailCount => Findings.Count(f => f.Verdict == ActiveScan.ActiveScanPolicy.VerdictFail);
+
+        /// <summary>Findings with verdict lead (worth a manual look).</summary>
+        public int LeadCount => Findings.Count(f => f.Verdict == ActiveScan.ActiveScanPolicy.VerdictLead);
 
         public bool IsClean => Findings.Count == 0;
         public int FindingsCount => Findings.Count;
@@ -399,7 +486,8 @@ public class AutoScanPipeline
                 foreach (var f in Findings)
                 {
                     sb.AppendLine();
-                    sb.AppendLine($"[{f.Severity.ToUpper()}] [{f.Scanner}] {f.Title}");
+                    sb.AppendLine($"[{f.Severity.ToUpper()}] [{f.Scanner}] {f.Title}"
+                                  + (string.IsNullOrEmpty(f.Confidence) ? "" : $" ({f.Confidence}, {f.Verdict})"));
                     sb.AppendLine($"  Endpoint: {f.Endpoint}");
                     if (!string.IsNullOrEmpty(f.Method))
                         sb.AppendLine($"  Method: {f.Method}");
@@ -450,10 +538,17 @@ public class AutoScanPipeline
         "debug", "trace"
     };
 
-    private static bool IsNoiseEndpoint(AttackSurfaceEndpoint ep)
+    // Short names must match a whole path segment ("/ws", not "/newsnippet2"); the rest are specific enough to match anywhere.
+    private static readonly HashSet<string> NoiseSegments = new(StringComparer.OrdinalIgnoreCase)
+        { "socket.io", "sockjs-node", "sockjs", "ws", "websocket" };
+
+    internal static bool IsNoiseEndpoint(AttackSurfaceEndpoint ep)
     {
         var path = ep.UrlTemplate.ToLowerInvariant();
-        if (NoisePaths.Any(n => path.Contains(n)))
+        var segments = path.Split('/', '?', '#');
+        if (segments.Any(NoiseSegments.Contains))
+            return true;
+        if (NoisePaths.Any(n => !NoiseSegments.Contains(n) && path.Contains(n)))
             return true;
         if (path.Contains("/socket.io/"))
             return true;
@@ -473,6 +568,72 @@ public class AutoScanPipeline
         AutoScanOptions options,
         CancellationToken ct = default,
         ChainPatternCatalog? chainCatalog = null)
+    {
+        // Standalone active scans remember findings per host (new / fixed since last run, accepted risks, retest).
+        if (options.Gate == null || options.Budget != null)
+            return await RunCoreAsync(ctx, options, ct, chainCatalog);
+
+        var host = options.Host;
+        if (string.IsNullOrWhiteSpace(host)
+            && Uri.TryCreate(await ctx.GetCurrentUrl(), UriKind.Absolute, out var cur))
+            host = cur.Authority;
+        if (string.IsNullOrWhiteSpace(host))
+            return await RunCoreAsync(ctx, options, ct, chainCatalog);
+
+        if (options.Retest)
+        {
+            var plan = ActiveScan.ActiveScanMemory.Default.RetestPlan(host);
+            if (plan == null)
+            {
+                var none = new AutoScanResult { ScanDepth = AutoScanDepthProfile.Normalize(options.ScanDepth) };
+                none.AgentNotes.Add($"Retest: no open findings remembered for {host}. Run a normal active scan first.");
+                return none;
+            }
+            var known = plan.Value.Checks;
+            if (known.Count > 0) ActiveScan.ActiveScanDefaults.ApplyCheckLists(options, known, null);
+            options.IncludePaths = plan.Value.Paths;
+
+            // The scan reads endpoints from the live network log, so reload the remembered pages when the tab is elsewhere.
+            var originalUrl = await ctx.GetCurrentUrl();
+            var onHost = Uri.TryCreate(originalUrl, UriKind.Absolute, out var here) && SecurityHostScope.Matches(here.Authority, host);
+            var seeded = false;
+            if (!onHost)
+            {
+                foreach (var url in ActiveScan.ActiveScanMemory.Default.RetestUrls(host))
+                {
+                    try { await ctx.Navigate(url); seeded = true; }
+                    catch (Exception ex) when (ex is not OperationCanceledException) { /* navigation refused or failed: try the next one */ }
+                }
+            }
+            AutoScanResult retested;
+            try { retested = await RunCoreAsync(ctx, options, ct, chainCatalog); }
+            finally
+            {
+                if (seeded && !string.IsNullOrEmpty(originalUrl) && originalUrl != "about:blank")
+                {
+                    try { await ctx.Navigate(originalUrl); } catch (Exception) { /* best effort */ }
+                }
+            }
+            if (!onHost)
+                retested.AgentNotes.Add(seeded
+                    ? $"Retest: the browser was not on {host}, so the remembered pages were reloaded to rebuild the endpoint list."
+                    : $"Retest: the browser was not on {host} and the remembered pages could not be reloaded (POST-only or blocked endpoints). Browse {host} and retest.");
+            retested.Since = ActiveScan.ActiveScanMemory.Default.Record(
+                host, retested, options.IncludePaths, targeted: !string.IsNullOrEmpty(options.TargetUrl));
+            return retested;
+        }
+
+        var result = await RunCoreAsync(ctx, options, ct, chainCatalog);
+        result.Since = ActiveScan.ActiveScanMemory.Default.Record(
+            host, result, options.IncludePaths, targeted: !string.IsNullOrEmpty(options.TargetUrl));
+        return result;
+    }
+
+    private static async Task<AutoScanResult> RunCoreAsync(
+        AutomationContext ctx,
+        AutoScanOptions options,
+        CancellationToken ct,
+        ChainPatternCatalog? chainCatalog)
     {
         var sw = Stopwatch.StartNew();
         var stepSw = Stopwatch.StartNew();
@@ -513,29 +674,48 @@ public class AutoScanPipeline
             effectiveCt = timeoutCts.Token;
         }
 
+        // The request cap belongs to standalone runs; playbooks meter time through their own budget.
+        if (options.Gate != null && options.Budget != null)
+            options.Gate.MaxRequests = 0;
+        options.ActiveGate = options.Gate != null ? new ActiveScan.ProbeGate(options.Gate) : null;
+        using var gateScope = options.ActiveGate != null ? ctx.BeginProbeGate(options.ActiveGate) : null;
+
         try
         {
             return await RunAsyncCore(ctx, options, result, sw, stepSw, scanBudgetStopped, effectiveCt, chainCatalog, baselineUrl);
         }
-        catch (OperationCanceledException) when (!ct.IsCancellationRequested)
+        catch (OperationCanceledException ex) when (!ct.IsCancellationRequested)
         {
             result.BudgetExhausted = true;
             result.Partial = true;
             result.ElapsedMs = (int)sw.ElapsedMilliseconds;
+            NoteUnrunScanners(options, result);
             // Dedup/arbitrate first so the error count matches findingsCount (no silent drop).
             if (options.SummarizeFindings)
                 result.Findings = AutoScanFindingDedup.Summarize(result.Findings, result.SuppressedFindings);
             else
                 result.Findings = AutoScanFindingDedup.ApplyClassArbitration(result.Findings, result.SuppressedFindings);
+            DropKnownPublic(options, result);
+            ActiveScan.ActiveScanPolicy.Apply(result.Findings, result.SuppressedFindings, options.MinConfidence);
             result.Errors.Add(
-                timeoutSeconds > 0
-                    ? $"Scan cancelled after ~{timeoutSeconds}s step/playbook budget — returning partial results ({result.ScannersRun.Count} scanner(s), {result.Findings.Count} finding(s))."
+                ex is ActiveScan.ProbeBudgetExhaustedException budget
+                    ? $"Request budget ({budget.MaxRequests}) used up — returning partial results ({result.ScannersRun.Count} scanner(s), {result.Findings.Count} finding(s)). Raise maxRequests for more coverage."
+                    : timeoutSeconds > 0
+                    ? $"Time budget (~{timeoutSeconds}s) reached — stopped early with partial results ({result.ScannersRun.Count} scanner(s), {result.Findings.Count} finding(s)); scannersSkipped lists the checks that did not run or were cut short."
                     : $"Scan cancelled by budget — returning partial results ({result.ScannersRun.Count} scanner(s), {result.Findings.Count} finding(s)).");
             return result;
         }
         finally
         {
             timeoutCts?.Dispose();
+            if (options.ActiveGate != null)
+            {
+                result.Gate = options.ActiveGate.Snapshot();
+                if (result.Gate.GentleMode)
+                    result.AgentNotes.Add($"Slowed down: {result.Gate.GentleReason}.");
+                foreach (var (endpoint, why) in result.Gate.SkippedEndpoints)
+                    result.SkippedEndpoints.Add(new SkippedEndpointInfo { Endpoint = endpoint, Scanner = "probe-gate", Reason = why });
+            }
             // Bound restore so budget expiry cannot hang waiting on navigation.
             try
             {
@@ -690,6 +870,26 @@ public class AutoScanPipeline
             });
         }
 
+        if (string.IsNullOrWhiteSpace(options.TargetUrl)
+            && (options.MaxEndpoints > 0 || options.IncludePaths.Count > 0 || options.ExcludePaths.Count > 0))
+        {
+            var plan = ActiveScan.ActiveScanEndpointPlan.Build(endpoints, options.MaxEndpoints, options.IncludePaths, options.ExcludePaths);
+            result.EndpointPlan = plan.Entries;
+            foreach (var e in plan.Entries.Where(e => !e.Selected))
+                result.SkippedEndpoints.Add(new SkippedEndpointInfo { Endpoint = e.Endpoint, Scanner = "plan", Reason = e.SkipReason ?? "not selected" });
+            // Endpoints dropped before ranking still belong in the plan, so nothing is left out silently.
+            var known = plan.Entries.Select(e => e.Endpoint).ToHashSet(StringComparer.OrdinalIgnoreCase);
+            foreach (var ep in surface.Endpoints.Where(e => !endpoints.Contains(e)))
+            {
+                var entry = ActiveScan.ActiveScanEndpointPlan.Score(ep);
+                if (!known.Add(entry.Endpoint)) continue;
+                entry.SkipReason = IsNoiseEndpoint(ep) ? "websocket/long-polling/HMR endpoint (noise)"
+                    : $"below minimum priority ({ep.TestPriority})";
+                plan.Entries.Add(entry);
+            }
+            endpoints = plan.Selected;
+        }
+
         if (endpoints.Count == 0)
         {
             result.Errors.Add($"No scannable endpoints found (discovered {surface.Endpoints.Count}, " +
@@ -718,8 +918,33 @@ public class AutoScanPipeline
         }
 
         // Injection-first when the surface has injectable params — avoids CSRF/cache starving SQLi/XSS on short budgets.
-        scanBudgetStopped = await RunInjectionPriorityScannersAsync(
-            ctx, endpoints, options, result, stepSw, scanBudgetStopped, baselineUrl, ct);
+        // Active scan is the exception: its promise is breadth, and SQLi/XSS on a busy target can eat the
+        // whole budget, so the cheaper broad checks run first and injection gets the rest.
+        // Active scan: a light pass (quick 2, standard 3 endpoints) gives SQLi/XSS a guaranteed slice before the cheap checks.
+        var injectionLast = options.ActiveGate != null;
+        var lightCap = !injectionLast ? 0
+            : options.DepthProfile?.Name == AutoScanDepthProfile.Quick ? 2
+            : options.DepthProfile?.Name == AutoScanDepthProfile.Standard ? 3 : 0;
+        if (!injectionLast)
+            scanBudgetStopped = await RunInjectionPriorityScannersAsync(
+                ctx, endpoints, options, result, stepSw, scanBudgetStopped, baselineUrl, ct);
+        else if (lightCap > 0)
+        {
+            options.InjectionEndpointCap = lightCap;
+            // Each scanner gets a slice of the step budget so none of them can eat the others' share.
+            var total = options.MaxStepSeconds;
+            var slices = total <= 0 ? null : new Dictionary<string, int>
+            {
+                ["cmd-canary"] = Math.Max(4, total / 14), ["sqli"] = Math.Max(6, total / 8),
+                ["xss"] = Math.Max(6, total / 8), ["xss-dom"] = Math.Max(4, total / 14)
+            };
+            try
+            {
+                scanBudgetStopped = await RunInjectionPriorityScannersAsync(
+                    ctx, endpoints, options, result, stepSw, scanBudgetStopped, baselineUrl, ct, includeStored: false, slices);
+            }
+            finally { options.InjectionEndpointCap = 0; }
+        }
 
         // Access-control and auth probes next — often skipped when budget expired after slow ancillary scans.
         if (options.IncludeIdor && TryContinueScan(options, result, stepSw, ref scanBudgetStopped, "idor", ct))
@@ -800,7 +1025,7 @@ public class AutoScanPipeline
             result.ScannersSkipped.Add("csti (no client framework)");
 
         if (options.IncludeCacheMap && TryContinueScan(options, result, stepSw, ref scanBudgetStopped, "cache-map", ct))
-            await RunCacheMapScan(ctx, options, result, ct);
+            await RunCacheMapScan(ctx, endpoints, options, result, ct);
         else if (!options.IncludeCacheMap) result.ScannersSkipped.Add("cache-map");
 
         if (options.IncludeCacheDeception && TryContinueScan(options, result, stepSw, ref scanBudgetStopped, "cache-deception", ct))
@@ -839,6 +1064,18 @@ public class AutoScanPipeline
             await RunJwtAcceptanceSweep(ctx, options, result, ct);
         else if (!options.IncludeJwtAcceptanceSweep) result.ScannersSkipped.Add("jwt-acceptance-sweep");
 
+        if (options.IncludeAuthEnforcement && TryContinueScan(options, result, stepSw, ref scanBudgetStopped, "auth-enforcement", ct))
+            await ActiveScan.ActiveScanExtraChecks.RunAuthEnforcement(ctx, options, result, ct);
+        else if (!options.IncludeAuthEnforcement) result.ScannersSkipped.Add("auth-enforcement");
+
+        if (options.IncludeHostHeader && TryContinueScan(options, result, stepSw, ref scanBudgetStopped, "host-header", ct))
+            await ActiveScan.ActiveScanExtraChecks.RunHostHeader(ctx, options, result, ct);
+        else if (!options.IncludeHostHeader) result.ScannersSkipped.Add("host-header");
+
+        if (options.IncludeCrlf && TryContinueScan(options, result, stepSw, ref scanBudgetStopped, "crlf", ct))
+            await ActiveScan.ActiveScanExtraChecks.RunCrlf(ctx, options, result, ct);
+        else if (!options.IncludeCrlf) result.ScannersSkipped.Add("crlf");
+
         if (options.IncludePathFilterBypass && TryContinueScan(options, result, stepSw, ref scanBudgetStopped, "path-filter-bypass", ct))
             await RunPathFilterBypassScan(ctx, options, result, ct);
         else if (!options.IncludePathFilterBypass) result.ScannersSkipped.Add("path-filter-bypass");
@@ -847,9 +1084,18 @@ public class AutoScanPipeline
             await RunAuthBypassPivotScan(ctx, options, result, ct);
         else if (!options.IncludeAuthBypassPivot) result.ScannersSkipped.Add("auth-bypass-pivot");
 
+        if (injectionLast && lightCap == 0)
+            scanBudgetStopped = await RunInjectionPriorityScannersAsync(
+                ctx, endpoints, options, result, stepSw, scanBudgetStopped, baselineUrl, ct);
+        else if (injectionLast)
+            scanBudgetStopped = await RunStoredXssAsync(options, ctx, result, stepSw, scanBudgetStopped, ct);
+
         if (options.CustomProbes is { Count: > 0 }
             && TryContinueScan(options, result, stepSw, ref scanBudgetStopped, "custom-probes", ct))
             await RunCustomProbes(ctx, options.CustomProbes, options, result, ct);
+
+        if (result.BudgetExhausted)
+            NoteUnrunScanners(options, result, currentWasInterrupted: options.ActiveGate?.BudgetExhausted == true);
 
         result.Findings = result.Findings
             .OrderByDescending(f => SeverityRank(f.Severity))
@@ -860,6 +1106,8 @@ public class AutoScanPipeline
             result.Findings = AutoScanFindingDedup.Summarize(result.Findings, result.SuppressedFindings);
         else
             result.Findings = AutoScanFindingDedup.ApplyClassArbitration(result.Findings, result.SuppressedFindings);
+        DropKnownPublic(options, result);
+        ActiveScan.ActiveScanPolicy.Apply(result.Findings, result.SuppressedFindings, options.MinConfidence);
 
         if (options.FindingsMode.Equals("replace", StringComparison.OrdinalIgnoreCase))
             ctx.SetAutoScanFindingsForChain(result.Findings);
@@ -906,35 +1154,78 @@ public class AutoScanPipeline
         Stopwatch stepSw,
         bool scanBudgetStopped,
         string? baselineUrl,
-        CancellationToken ct)
+        CancellationToken ct,
+        bool includeStored = true,
+        Dictionary<string, int>? slices = null)
     {
+        int Slice(string name) => slices != null && slices.TryGetValue(name, out var s) ? s : 0;
         if (options.IncludeCmdCanary && TryContinueScan(options, result, stepSw, ref scanBudgetStopped, "cmd-canary", ct))
-            await RunCmdCanaryScan(ctx, endpoints, options, result, ct);
+            await RunSlicedAsync("cmd-canary", Slice("cmd-canary"), result, ct, c => RunCmdCanaryScan(ctx, endpoints, options, result, c));
         else if (!options.IncludeCmdCanary) result.ScannersSkipped.Add("cmd-canary");
 
         if (options.IncludeSqli && TryContinueScan(options, result, stepSw, ref scanBudgetStopped, "sqli", ct))
-            await RunSqliScan(ctx, endpoints, options, result, ct);
+            await RunSlicedAsync("sqli", Slice("sqli"), result, ct, c => RunSqliScan(ctx, endpoints, options, result, c));
         else if (!options.IncludeSqli) result.ScannersSkipped.Add("sqli");
 
         if (options.IncludeXss && TryContinueScan(options, result, stepSw, ref scanBudgetStopped, "xss", ct))
-            await RunXssScan(ctx, endpoints, options, result, ct);
+            await RunSlicedAsync("xss", Slice("xss"), result, ct, c => RunXssScan(ctx, endpoints, options, result, c));
         else if (!options.IncludeXss) result.ScannersSkipped.Add("xss");
 
         if (options.IncludeXssDom && TryContinueScan(options, result, stepSw, ref scanBudgetStopped, "xss-dom", ct))
         {
             await RestoreBrowserUrlAsync(ctx, baselineUrl);
-            await RunXssDomScan(ctx, options, result, ct);
+            await RunSlicedAsync("xss-dom", Slice("xss-dom"), result, ct, c => RunXssDomScan(ctx, options, result, c));
         }
         else if (!options.IncludeXssDom) result.ScannersSkipped.Add("xss-dom");
 
+        if (includeStored)
+            scanBudgetStopped = await RunStoredXssAsync(options, ctx, result, stepSw, scanBudgetStopped, ct);
+
+        return scanBudgetStopped;
+    }
+
+    /// <summary>
+    /// Runs one scanner with its own time slice. When the slice (not the scan budget) ends it, the scanner keeps the
+    /// findings it has, is listed as cut short, and the scan moves on.
+    /// </summary>
+    private static async Task RunSlicedAsync(
+        string scanner, int sliceSeconds, AutoScanResult result, CancellationToken ct, Func<CancellationToken, Task> run)
+    {
+        if (sliceSeconds <= 0)
+        {
+            await run(ct);
+            return;
+        }
+
+        var partialBefore = result.Partial;
+        var errorsBefore = result.Errors.Count;
+        using var sliceCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        sliceCts.CancelAfter(TimeSpan.FromSeconds(sliceSeconds));
+        try
+        {
+            await run(sliceCts.Token);
+        }
+        catch (OperationCanceledException) when (!ct.IsCancellationRequested && sliceCts.IsCancellationRequested)
+        {
+            result.Partial = partialBefore;
+            for (var i = result.Errors.Count - 1; i >= errorsBefore; i--)
+                if (result.Errors[i].Contains("canceled", StringComparison.OrdinalIgnoreCase)) result.Errors.RemoveAt(i);
+            result.ScannersSkipped.RemoveAll(s => s == $"{scanner} (error)");
+            result.ScannersSkipped.Add($"{scanner} (cut short by its time slice)");
+        }
+    }
+
+    private static async Task<bool> RunStoredXssAsync(
+        AutoScanOptions options, AutomationContext ctx, AutoScanResult result, Stopwatch stepSw,
+        bool scanBudgetStopped, CancellationToken ct)
+    {
         if (options.IncludeXssStored && options.ConfirmBackend
             && TryContinueScan(options, result, stepSw, ref scanBudgetStopped, "xss-stored", ct))
             await RunXssStoredScan(ctx, options, result, ct);
         else if (!options.IncludeXssStored)
             result.ScannersSkipped.Add("xss-stored");
-        else
+        else if (!options.ConfirmBackend)
             result.ScannersSkipped.Add("xss-stored (requires active mode)");
-
         return scanBudgetStopped;
     }
 
@@ -965,11 +1256,91 @@ public class AutoScanPipeline
             return false;
         }
 
+        options.CurrentScanner = scanner;
         return true;
+    }
+
+    /// <summary>Some scanners (CSRF, cache) read the whole network log; keep only findings on the scanned host.</summary>
+    internal static void DropOtherHosts(AutoScanOptions options, AutoScanResult result)
+    {
+        if (string.IsNullOrWhiteSpace(options.Host) || !options.ExcludeThirdParty) return;
+        bool Foreign(string? url) =>
+            Uri.TryCreate(url, UriKind.Absolute, out var u) && !SecurityHostScope.Matches(u.Host, options.Host);
+        result.Findings.RemoveAll(f => Foreign(f.Endpoint));
+        result.Correlations.RemoveAll(c => Foreign(c.Url));
+    }
+
+    private static void DropKnownPublic(AutoScanOptions options, AutoScanResult result)
+    {
+        DropOtherHosts(options, result);
+        if (options.KnownPublicIds.Count == 0) return;
+        var drop = result.Findings.Where(f => f.Scanner == "idor"
+            && options.KnownPublicIds.Any(g => SecurityPathExclusion.MatchesGlob(SecurityPathExclusion.ExtractPathAndQuery(f.Endpoint), g))).ToList();
+        foreach (var f in drop) { result.Findings.Remove(f); result.SuppressedFindings.Add(f); }
+    }
+
+    /// <summary>
+    /// After a budget stop, makes the coverage honest: the scanner that was running is marked as cut short
+    /// (not as an error), and every enabled scanner that never got a turn is listed as skipped for budget.
+    /// </summary>
+    internal static void NoteUnrunScanners(AutoScanOptions options, AutoScanResult result, bool currentWasInterrupted = true)
+    {
+        var current = currentWasInterrupted ? options.CurrentScanner : null;
+        if (!string.IsNullOrEmpty(current))
+        {
+            result.ScannersSkipped.RemoveAll(s => s == $"{current} (error)");
+            if (!result.ScannersSkipped.Contains($"{current} (cut short by budget)"))
+                result.ScannersSkipped.Add($"{current} (cut short by budget)");
+        }
+        result.Errors.RemoveAll(e =>
+            e.EndsWith("The operation was canceled.", StringComparison.Ordinal)
+            || e.EndsWith("A task was canceled.", StringComparison.Ordinal)
+            || e.Contains("used up — returning partial results.", StringComparison.Ordinal));
+
+        static bool Mentioned(List<string> list, string name) =>
+            list.Any(s => s == name || s.StartsWith(name + " ", StringComparison.Ordinal));
+
+        foreach (var name in PlannedScanners(options))
+        {
+            if (!Mentioned(result.ScannersRun, name) && !Mentioned(result.ScannersSkipped, name))
+                result.ScannersSkipped.Add($"{name} (budget)");
+        }
+    }
+
+    private static IEnumerable<string> PlannedScanners(AutoScanOptions o)
+    {
+        (bool On, string Name)[] all =
+        [
+            (o.IncludeIdor, "idor"), (o.IncludeMassAssignment, "mass-assignment"),
+            (o.IncludeMassAssignmentPatch, "mass-assignment-patch"), (o.IncludeMassAssignmentRegister, "mass-assignment-register"),
+            (o.IncludeBflaAdminProbe, "bfla-admin"), (o.IncludeNosql, "nosql"), (o.IncludeLdap, "ldap"),
+            (o.IncludeSqliLoginSweep, "sqli-login-sweep"), (o.IncludeCsrf, "csrf"), (o.IncludePathTraversal, "path-traversal"),
+            (o.IncludeSsrf, "ssrf"), (o.IncludeOpenRedirect, "open-redirect"), (o.IncludeSsti, "ssti"),
+            (o.IncludePrototypePollution, "prototype-pollution"), (o.IncludeCacheMap, "cache-map"),
+            (o.IncludeCacheDeception, "cache-deception"), (o.IncludeDeserializationScan, "deserialization-scan"),
+            (o.IncludeFileUploadScan, "file-upload-scan"), (o.IncludeRestScaffold, "rest-scaffold"),
+            (o.IncludeJwtAcceptanceSweep, "jwt-acceptance-sweep"), (o.IncludeAuthEnforcement, "auth-enforcement"),
+            (o.IncludeHostHeader, "host-header"), (o.IncludeCrlf, "crlf"), (o.IncludePathFilterBypass, "path-filter-bypass"),
+            (o.IncludeAuthBypassPivot, "auth-bypass-pivot"), (o.IncludeCmdCanary, "cmd-canary"), (o.IncludeSqli, "sqli"),
+            (o.IncludeXss, "xss"), (o.IncludeXssDom, "xss-dom"), (o.IncludeXssStored && o.ConfirmBackend, "xss-stored")
+        ];
+        return all.Where(s => s.On).Select(s => s.Name);
     }
 
     private static bool IsScanBudgetExhausted(AutoScanOptions options, AutoScanResult result, Stopwatch stepSw)
     {
+        if (options.ActiveGate?.BudgetExhausted == true)
+        {
+            if (!result.BudgetExhausted)
+            {
+                result.BudgetExhausted = true;
+                result.Partial = true;
+                result.Errors.Add(
+                    $"Request budget ({options.ActiveGate.Options.MaxRequests}) used up — remaining scanners skipped. Raise maxRequests for more coverage.");
+            }
+            return true;
+        }
+
         if (options.MaxStepSeconds > 0 && stepSw.Elapsed.TotalSeconds >= options.MaxStepSeconds)
         {
             if (options.Budget?.Adaptive == true &&
@@ -1022,6 +1393,7 @@ public class AutoScanPipeline
                 maxEndpoints: 10,
                 maxUnprotected: 20,
                 includeGet: false,
+                hostFilter: string.IsNullOrWhiteSpace(options.Host) ? null : options.Host,
                 includeJsonApiProbing: options.IncludeJsonApiProbing);
             result.ScannersRun.Add("csrf");
 
@@ -1383,6 +1755,7 @@ public class AutoScanPipeline
                 MaxCandidates = MaxEp(options),
                 TimeoutMs = options.TimeoutMs,
                 IncludeCallbackProbes = true,
+                CallbackDomain = string.IsNullOrWhiteSpace(options.CallbackDomain) ? null : options.CallbackDomain,
                 // Auto-scan defaults to likely — tentative connection-error noise overwhelms confirmed SSRF.
                 MinConfidence = "likely"
             };
@@ -1480,12 +1853,21 @@ public class AutoScanPipeline
     }
 
     private static async Task RunCacheMapScan(
-        AutomationContext ctx, AutoScanOptions options, AutoScanResult result, CancellationToken ct)
+        AutomationContext ctx, List<AttackSurfaceEndpoint> endpoints, AutoScanOptions options, AutoScanResult result, CancellationToken ct)
     {
+        // Without explicit URLs the scanner reads the whole session log, which can include other hosts.
+        var urls = endpoints.Where(e => e.Methods.Contains("GET")).Select(e => e.Url).Distinct(StringComparer.OrdinalIgnoreCase)
+            .Take(Math.Min(options.MaxEndpointsPerScanner, 2)).ToList();
+        if (urls.Count == 0)
+        {
+            result.ScannersSkipped.Add("cache-map (no candidates)");
+            return;
+        }
         try
         {
             var mapOptions = new CacheMapOptions
             {
+                Urls = urls,
                 MaxTargets = Math.Min(options.MaxEndpointsPerScanner, 2),
                 TimeoutMs = options.TimeoutMs,
                 IncludeBrowserCookies = true,
@@ -1851,6 +2233,9 @@ public class AutoScanPipeline
                             confirmedInventoriedParams.Add(probe.ParamName);
 
                         var xssClass = ClassifyXssFindingLabel(probe.Method, ep);
+                        var proven = xssClass != "stored" && options.ActiveGate != null
+                            && await TryProveXssInBrowserAsync(ctx, options, probe.UrlTemplate, probe.Method, probe.Headers,
+                                probe.BodyTemplate, row.Payload, ct);
                         result.Findings.Add(new AutoScanFinding
                         {
                             Scanner = xssClass == "stored" ? "xss-stored" : "xss",
@@ -1858,7 +2243,8 @@ public class AutoScanPipeline
                             Endpoint = endpointKey,
                             Method = probe.Method,
                             Title = $"{(xssClass == "stored" ? "Stored" : "Reflected")} XSS via '{probe.ParamName}' ({row.Context})",
-                            Detail = $"Payload: {row.Payload}. HTTP {row.Status}. {row.Reason}",
+                            Detail = $"Payload: {row.Payload}. HTTP {row.Status}. {row.Reason}"
+                                + (proven ? $" {ActiveScan.ActiveScanPolicy.BrowserProofMarker}" : ""),
                             Evidence = row.Surrounding,
                             NextActions =
                             [
@@ -1881,6 +2267,50 @@ public class AutoScanPipeline
         }
 
         result.EndpointsScanned += scanned;
+    }
+
+    /// <summary>
+    /// Loads the reflecting GET URL in the browser and reports whether the payload ran (alert dialog or proof global).
+    /// Capped per scan; restores the previous page afterwards.
+    /// </summary>
+    private static async Task<bool> TryProveXssInBrowserAsync(
+        AutomationContext ctx, AutoScanOptions options, string urlTemplate, string method,
+        Dictionary<string, string>? headers, string? bodyTemplate, string payload, CancellationToken ct)
+    {
+        const int MaxBrowserProofs = 3;
+        if (options.XssBrowserProofsTried >= MaxBrowserProofs) return false;
+        if (!method.Equals("GET", StringComparison.OrdinalIgnoreCase) || !string.IsNullOrEmpty(bodyTemplate)
+            || headers is { Count: > 0 })
+            return false;
+
+        options.XssBrowserProofsTried++;
+        string? previousUrl = null;
+        try
+        {
+            previousUrl = await ctx.GetCurrentUrl();
+            await SecurityScanHygiene.PrepareActiveScanAsync(ctx);
+            await ctx.DismissDialog();
+            await ctx.Navigate(RequestMarkerSubstitute.ReplaceAllInUrl(urlTemplate, payload));
+            for (var i = 0; i < 4 && !ct.IsCancellationRequested; i++)
+            {
+                await Task.Delay(250, ct);
+                if (await ctx.GetDialog() != null) return true;
+                var proof = await ctx.ExecuteJs("String(window.__xss_proof === 1)");
+                if (proof.Contains("true", StringComparison.OrdinalIgnoreCase)) return true;
+            }
+            return false;
+        }
+        catch (OperationCanceledException) { throw; }
+        catch { return false; }
+        finally
+        {
+            await SecurityScanHygiene.TryClearBlockingDialogAsync(ctx);
+            try
+            {
+                if (!string.IsNullOrEmpty(previousUrl)) await ctx.Navigate(previousUrl);
+            }
+            catch { /* best effort */ }
+        }
     }
 
     private static async Task<int> RunXssScaffoldScanAsync(
@@ -1970,6 +2400,15 @@ public class AutoScanPipeline
                     Evidence = f.Evidence
                 });
             }
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+            // Budget or time slice: let the caller report it as cut short rather than as an error.
+            throw;
+        }
+        catch (OperationCanceledException)
+        {
+            result.ScannersSkipped.Add("xss-dom (timed out)");
         }
         catch (Exception ex)
         {
@@ -2064,7 +2503,8 @@ public class AutoScanPipeline
 
                     foreach (var row in sstiResult.Rows)
                     {
-                        var kind = row.ReflectedArithmetic ? "arithmetic reflection (49/56)"
+                        var kind = row.RandomConfirmed ? "random-expression confirmed"
+                            : row.ReflectedArithmetic ? "arithmetic reflection (49/56)"
                             : row.TemplateError ? $"template error ({row.Indicator})"
                             : "suspicious";
                         var dedupKey = $"{AttackSurfaceMapper.FormatDisplayUrl(ep)}|{probe.ParamName}|{row.Payload}";
@@ -2119,7 +2559,8 @@ public class AutoScanPipeline
 
                 foreach (var row in sstiResult.Rows)
                 {
-                    var kind = row.ReflectedArithmetic ? "arithmetic reflection (49/56)"
+                    var kind = row.RandomConfirmed ? "random-expression confirmed"
+                            : row.ReflectedArithmetic ? "arithmetic reflection (49/56)"
                         : row.TemplateError ? $"template error ({row.Indicator})"
                         : "suspicious";
                     var dedupKey = $"{targetId}|{tpl.ParamName}|{row.Payload}|scaffold";
@@ -2150,7 +2591,9 @@ public class AutoScanPipeline
         options.DepthProfile ?? AutoScanDepthProfile.Resolve(options);
 
     private static int MaxEp(AutoScanOptions options) =>
-        Depth(options).EffectiveMaxEndpointsPerScanner;
+        options.InjectionEndpointCap > 0
+            ? Math.Min(options.InjectionEndpointCap, Depth(options).EffectiveMaxEndpointsPerScanner)
+            : Depth(options).EffectiveMaxEndpointsPerScanner;
 
     /// <summary>
     /// Keep login + primary search endpoints in the top-N even when testPriority ranks them low.
@@ -2415,7 +2858,8 @@ public class AutoScanPipeline
                             scanned++;
                             foreach (var row in sstiResult.Rows)
                             {
-                                var kind = row.ReflectedArithmetic ? "arithmetic reflection (49/56)"
+                                var kind = row.RandomConfirmed ? "random-expression confirmed"
+                            : row.ReflectedArithmetic ? "arithmetic reflection (49/56)"
                                     : row.TemplateError ? $"template error ({row.Indicator})"
                                     : "suspicious";
                                 var sstiDedup = $"{targetId}|{entry.ParamName}|{row.Payload}";
@@ -3032,7 +3476,8 @@ public class AutoScanPipeline
             {
                 MaxLoginUrls = MaxEp(options) + 4,
                 TimeoutMs = options.TimeoutMs,
-                IncludeScaffold = options.AllowGenericScaffold
+                IncludeScaffold = options.AllowGenericScaffold,
+                MaxAttemptsPerUrl = options.ActiveGate != null ? 3 : 0
             }, ct);
 
             foreach (var f in sweepResult.Findings)
@@ -4083,6 +4528,13 @@ public class AutoScanPipeline
                 && !row.DataRowCountDiverged
                 && !row.Types.Contains("union-leak-suspected", StringComparer.OrdinalIgnoreCase))
                 return ("low", "Payload reflection explains the length delta — ");
+            // Two NULL-arity payloads that merely render differently are not proof: no DB error, no leaked data,
+            // no row-count change means the page may just be echoing or branching on the input.
+            if (row.SqlHits.Count == 0
+                && !row.DataRowCountDiverged
+                && !row.Types.Contains("error-based", StringComparer.OrdinalIgnoreCase)
+                && !row.Types.Contains("union-leak-suspected", StringComparer.OrdinalIgnoreCase))
+                return ("medium", "Suspected ");
             return ("critical", "");
         }
 
@@ -4114,6 +4566,10 @@ public class AutoScanPipeline
             $"strippedHash baseline={sqli.BaselineStrippedHash} probe={row.ProbeStrippedHash}";
         var excerpt = ResponseBodySecurityHeuristics.BuildShortSecurityBodyDiffExcerpt(
             sqli.BaselineEvidenceSample, row.ProbeEvidenceSample);
+        // The excerpt compares a truncated sample; never call the bodies identical when the full hashes differ.
+        if (excerpt.Contains("identical after framework-noise strip", StringComparison.Ordinal)
+            && !string.Equals(sqli.BaselineStrippedHash, row.ProbeStrippedHash, StringComparison.Ordinal))
+            excerpt = "(the retained excerpts match; the difference lies beyond them)";
         return hashPart + "; excerpt: " + excerpt;
     }
 

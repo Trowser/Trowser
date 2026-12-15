@@ -10,7 +10,7 @@ namespace Trowser.Api;
 [JsonConverter(typeof(ExternalMcpModeJsonConverter))]
 public enum ExternalMcpMode
 {
-    /// <summary>Interact, observe, quality audits, and basic security scan (<c>browser_security_auto_scan</c>).</summary>
+    /// <summary>Interact, observe, quality audits, and basic security scan (<c>browser_security_active_scan</c>).</summary>
     Core,
     /// <summary>Complete MCP surface: core plus specialist scanners, intercept/mock, identities, and peers.</summary>
     Security

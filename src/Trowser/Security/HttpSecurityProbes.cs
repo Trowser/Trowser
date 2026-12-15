@@ -1131,9 +1131,12 @@ public static class HttpSecurityProbes
         bool followRedirects,
         CancellationToken ct)
     {
+        timeoutMs = await ctx.AdmitProbeAsync(method, url, timeoutMs, ct).ConfigureAwait(false);
         var sw = Stopwatch.StartNew();
         string? error = null;
         var status = 0;
+        Dictionary<string, string>? observedHeaders = null;
+        string? observedBody = null;
         try
         {
             using var handler = new HttpClientHandler
@@ -1154,6 +1157,13 @@ public static class HttpSecurityProbes
             using var resp = await client.SendAsync(msg, ct).ConfigureAwait(false);
             var text = await resp.Content.ReadAsStringAsync(ct).ConfigureAwait(false);
             status = (int)resp.StatusCode;
+            if (status is 403 or 406 or 429)
+            {
+                observedBody = text;
+                observedHeaders = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+                foreach (var h in resp.Headers.Concat(resp.Content.Headers))
+                    observedHeaders[h.Key] = string.Join(", ", h.Value);
+            }
             var ok = resp.IsSuccessStatusCode;
             string? location = null;
             if (resp.Headers.Location != null)
@@ -1182,6 +1192,7 @@ public static class HttpSecurityProbes
         {
             sw.Stop();
             ctx.RecordOutboundRequest(method, url, body, status, sw.ElapsedMilliseconds, error, "httpclient");
+            ctx.ObserveProbe(method, url, status, sw.ElapsedMilliseconds, error, observedHeaders, observedBody);
         }
     }
 

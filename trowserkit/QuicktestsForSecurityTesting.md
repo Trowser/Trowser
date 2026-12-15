@@ -6,7 +6,7 @@ How to use Trowser's security quicktests for hands-on security testing. The quic
 
 **Where to find them:** Script Console toolbar → **Quicktests** dropdown → **Security**.
 
-The default pass sits directly under **Security**: **1 Security Scan**, **2 Attack Surface From Network**, **2 JavaScript Vulnerabilities**, **2 Secrets Harvest**, **3 Auto Scan**, and **4 Total Logout Test**.
+The default pass sits directly under **Security**: **1 Security Scan**, **2 Attack Surface From Network**, **2 JavaScript Vulnerabilities**, **2 Secrets Harvest**, **3 Active Scan**, and **4 Total Logout Test**.
 
 Conditional checks live under **Security → Specialized**: client-surface triage, DOM flows, IndexedDB, JWT, cache, firewall, GraphQL, HTTP smuggling, Nuclei, OAuth/OIDC, SAML, Swaggering, WAF bypass, XS-Leaks, XSSI, and BOLA across sessions. **Costly Operations** is under **Performance** (same engine as `POST /api/security/costly-operations`).
 
@@ -51,7 +51,7 @@ Browse the application thoroughly — visit 5–10 key pages, submit a few forms
 
 ## Phase 2 — Automated Scans
 
-These quicktests run low-impact analyses on the current page and session. **1 Security Scan** defaults to **safe** mode (GET/HEAD/OPTIONS/TRACE only — path probes, CORS checks, cache re-fetch, TLS handshake). **3 Auto Scan** needs **`safetyMode: active`**. Log in and browse a few flows first when you want cache checks, login-cookie judgment, same-origin secrets from traffic, and Shadow **sitewide** rows.
+These quicktests run low-impact analyses on the current page and session. **1 Security Scan** defaults to **safe** mode (GET/HEAD/OPTIONS/TRACE only — path probes, CORS checks, cache re-fetch, TLS handshake). **3 Active Scan** needs **`safetyMode: active`**. Log in and browse a few flows first when you want cache checks, login-cookie judgment, same-origin secrets from traffic, and Shadow **sitewide** rows.
 
 **REST/MCP (no Script Console):** **`POST /api/security`** / **`browser_security`** — same **security overview** engine as quicktest **1 Security Scan**. **`POST /api/security/js-libraries`** / **`browser_security_js_libraries`** — Retire.js only (**2 JavaScript Vulnerabilities**). See [Security overview methodology](SecurityTestingWithTrowser.md#security-overview-methodology-post-apisecurity) and [Phase 2 — Automated Scans](SecurityTestingWithTrowser.md#phase-2--automated-scans) for `audit-all` vs overview vs individual `/api/security/*` routes.
 
@@ -243,21 +243,31 @@ These quicktests send real requests to the server. They test for actual vulnerab
 
 **Toggles:** Edit `depth` and `safetyMode` at the top of the script (`passive` for spec-only, `safe` for GET-only).
 
-### Quicktest: 3 AutoScan
+### Quicktest: 3 Active Scan
 
-**What it does:** Discovers endpoints from captured network traffic, then automatically runs five targeted scanners:
+**What it does:** A first-pass active scan of the endpoints you visited, in about three minutes. It ranks the requests in the network log (logins, searches and record lookups first, static files and telemetry last), tests the best 12, and stays inside a request budget (1000 by default). Checks: SQL injection (incl. login bypass), reflected and DOM XSS, command and template injection, path traversal, SSRF, open redirect, IDOR (read-only), CSRF, NoSQL and LDAP injection, cache keys, CSTI and JWT acceptance, plus an auth-enforcement replay (authenticated GETs repeated without credentials), and, in standard and thorough, Host-header injection and CRLF injection. SSTI is confirmed with a second random-number expression.
 
-| Scanner | What it tests | Endpoint selection |
-|---------|--------------|-------------------|
-| SQL Injection | Error-based, union-based, blind boolean/timing SQLi | Endpoints with query/body parameters |
-| IDOR | Access control on path parameters (e.g. `/api/user/{id}`) | Endpoints with path segments |
-| CSRF | Missing/invalid anti-CSRF tokens on state-changing requests | POST/PUT/PATCH/DELETE endpoints |
-| Path Traversal | `../../etc/passwd` style payloads in query parameters | GET endpoints with path-like params |
-| Mass Assignment | Injecting privileged fields (`role`, `isAdmin`) into JSON bodies | JSON POST/PUT/PATCH endpoints |
+**Verdicts:**
 
-**Prerequisites:** Browse the application thoroughly first. The scanner only tests endpoints it has seen in the network log.
+| Verdict | Meaning |
+|---------|---------|
+| **FAIL** | Confirmed vulnerability: proven by the response (e.g. SQLi by two independent techniques, file contents from path traversal, XSS reflected in an executable context). Comes with why, fix, a check-by-hand step and, for GET, a curl repro. |
+| **WARN** | Lead: something looked wrong but is not proven (single-technique SQLi, quoted-attribute reflection, IDOR, SSRF without a callback). Check it by hand. |
+| info | Context only; never fails. |
 
-**What to look for:** Any finding rated MEDIUM or above. The assertion fails on MEDIUM+ severity by default.
+Each finding has a stable `Id` (same issue on the same endpoint template gives the same id across runs).
+
+**Politeness:** a probe gate paces every request. It honours `429`/`Retry-After` with back-off, slows down when the server gets much slower, stops probing an endpoint after three timeouts or 502/503/504 in a row, or after repeated WAF blocks, and shortens timeouts from observed latency (never below 8 s). The report lists what was left out and why.
+
+**Writes:** off by default (no stored XSS/SSTI, mass assignment, admin-function, prototype-pollution or JSON CSRF replay probes). Set `AllowWrites = true` at the top of the script on a test system. No guessed URLs either, except in `thorough`.
+
+**Options** (top of the script): `Depth` (quick ~1.5 min / standard ~3 min / thorough ~15 min; budgets are estimates, a run can end a little late), `MaxSeconds`, `MaxRequests`, `MaxEndpoints`, `Scope` / `SkipPaths` (path globs), `AllowWrites`, `OnlyChecks` / `SkipChecks`, `MinConfidence`, `KnownPublicIds` (path globs whose IDOR hits are public by design), `Retest` (re-run only what the last scan found, to confirm a fix), `CallbackDomain` (your out-of-band domain for SSRF). Findings are remembered per host: the report says what is new, fixed or accepted since the last run, and `await AcceptActiveScanFinding("as-…", "reason")` quiets a known risk. Login-bypass checks send at most 3 attempts per login URL.
+
+**Prerequisites:** Log in and use the flows you care about first (search, open records, submit forms). It only tests what is in the network log; with sparse traffic it says so instead of guessing.
+
+**What to look for:** FAIL rows under *Fix first*; then the *Leads*. *Coverage* shows the endpoints tested and left out, and *Go deeper* how to widen the scan.
+
+REST/MCP: `POST /api/security/active-scan` / `browser_security_active_scan` run the same engine with the same defaults (see the API reference).
 
 ### Quicktest: 3 CacheProbe
 
@@ -427,7 +437,7 @@ See also **[SecurityTestingWithTrowser.md — Report Compilation](SecurityTestin
 | — | Third Party Audit | Compliance | Automated Scans | `POST /api/third-party` | Navigate to target page |
 | 3 | Dom Flows | Security | Automated Scans | `POST /api/security/dom-flows` | Navigate; interact with the page |
 | 2 | Client Surface | Specialized | Automated Scans | `POST /api/security/client-surface` | Browse first; Shadow runtime helps |
-| 3 | Auto Scan | Security | Active Testing | `POST /api/security/auto-scan` (`safetyMode: active`) | Browse the app first |
+| 3 | Active Scan | Security | Active Testing | `POST /api/security/active-scan` (`safetyMode: active`) | Browse the app first |
 | 4 | Total Logout Test | Security | Active Testing | `logout-invalidation-probe` (when URL known) | Authenticated-only URL |
 | 2 | Jwt Testing | Specialized | Automated Scans + Active Testing | `POST /api/security/jwt-analyze` (`safetyMode: active`); optional `jwt-acceptance-sweep`/`jwt-header-abuse` | Log in first if needed |
 | 2 | Indexed Db Dump | Specialized | Automated Scans | (scripting / storage helpers) | Log in first if needed |

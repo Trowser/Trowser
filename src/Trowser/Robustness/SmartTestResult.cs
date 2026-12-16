@@ -18,8 +18,8 @@ public class SmartTestOptions
     public int MaxActionsPerPage { get; init; } = 100;
 
     /// <summary>
-    /// When set, temporarily applies this navigation scope for the run only (restored afterward).
-    /// Overrides auto-scope from the current page and Settings for this run only.
+    /// Run-only crawl scope when global navigation scope is unrestricted (<c>*.*</c>).
+    /// Ignored when Settings already define a restricted scope. Does not change global navigation scope.
     /// </summary>
     public string? Scope { get; init; }
 

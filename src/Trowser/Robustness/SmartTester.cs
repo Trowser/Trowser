@@ -13,13 +13,16 @@ namespace Trowser.Robustness;
 /// buttons, links, checkboxes, inputs, selects. When clicking a link causes
 /// navigation within scope, it tests the new page too.
 ///
-/// When no scope is configured, derives a temporary scope from the current page URL
-/// (same registrable domain) for the duration of the run.
+/// When global navigation scope is unrestricted (<c>*.*</c>), uses a run-local crawl scope from the
+/// start page (same registrable domain) without changing Settings. Restricted Settings scope is unchanged.
 /// </summary>
 public class SmartTester
 {
     private readonly AutomationContext _ctx;
     private readonly Action<string, string> _log;
+
+    /// <summary>Run-only crawl limit when global scope is <c>*.*</c>; null when Settings already restrict navigation.</summary>
+    private NavigationGuard? _runScope;
 
     private readonly List<SmartTestIssue> _issues = new();
     private readonly List<SmartTestPageSummary> _pageSummaries = new();
@@ -72,35 +75,11 @@ public class SmartTester
         _checkLaws = options.CheckLaws && LawOracle != null;
         var startTime = DateTime.UtcNow;
 
-        NavigationGuard? previousGuard = null;
-        var appliedTempScope = false;
-        if (!string.IsNullOrWhiteSpace(options.Scope))
-        {
-            previousGuard = _ctx.NavigationGuard;
-            _ctx.NavigationGuard = new NavigationGuard(options.Scope.Trim());
-            appliedTempScope = true;
-        }
-
-        try
-        {
-        if (_ctx.NavigationGuard == null || !_ctx.NavigationGuard.IsRestricted)
-        {
-            var pageUrl = await _ctx.GetCurrentUrl();
-            if (!NavigationGuard.TryBuildTemporaryScopeFromPageUrl(pageUrl, out var autoScope))
-            {
-                throw new InvalidOperationException(
-                    "Monkey Trowser could not derive a navigation scope from the current page. " +
-                    "Navigate to an http(s) page, pass \"scope\" in the request body, set scope in Settings, " +
-                    "use POST /api/settings/scope, or --scope on the command line.");
-            }
-
-            previousGuard = _ctx.NavigationGuard;
-            _ctx.NavigationGuard = new NavigationGuard(autoScope);
-            appliedTempScope = true;
-            _log($"Temporary navigation scope (from current page): {autoScope}", "#569CD6");
-        }
-
         _startUrl = await _ctx.GetCurrentUrl();
+        _runScope = SmartMonkeyRunScope.Create(_ctx.NavigationGuard, options.Scope, _startUrl, out var crawlScopeLog);
+        if (_runScope != null)
+            _log($"Monkey Trowser crawl scope (run-only): {crawlScopeLog}", "#569CD6");
+
         _visitedPages.Add(NormalizeUrl(_startUrl));
 
         _log($"Monkey Trowser starting on: {Truncate(_startUrl, 80)}", "#569CD6");
@@ -130,12 +109,6 @@ public class SmartTester
             PageSummaries = _pageSummaries.ToList(),
             Options = options
         };
-        }
-        finally
-        {
-            if (appliedTempScope)
-                _ctx.NavigationGuard = previousGuard;
-        }
     }
 
     #region Page Testing
@@ -190,6 +163,22 @@ public class SmartTester
             var isNavLink = IsNavigationLink(el);
             var href = GetProp(el, "href");
 
+            if (isNavLink
+                && SmartMonkeyRunScope.TryResolveHttpUrl(pageUrl, href, out var linkTarget)
+                && !IsInMonkeyScope(linkTarget))
+            {
+                _issues.Add(new SmartTestIssue
+                {
+                    Page = pageUrl,
+                    Element = label,
+                    Action = "click (skipped)",
+                    Issue = $"Link outside Monkey Trowser crawl scope: {Truncate(linkTarget, 120)}",
+                    IssueType = "navigation"
+                });
+                _log($"    Skip (out of crawl scope): {label}", "#CCA700");
+                continue;
+            }
+
             _log($"    Click: {label}", "#DCDCAA");
 
             var urlBefore = await SafeGetUrl() ?? pageUrl;
@@ -209,8 +198,21 @@ public class SmartTester
                 {
                     _log($"    → Navigated to: {Truncate(urlAfter, 70)}", "#569CD6");
 
-                    if (options.FollowLinks && _visitedPages.Count < _maxPages &&
-                        !_visitedPages.Contains(NormalizeUrl(urlAfter)))
+                    var inCrawlScope = IsInMonkeyScope(urlAfter);
+                    if (!inCrawlScope)
+                    {
+                        _issues.Add(new SmartTestIssue
+                        {
+                            Page = pageUrl,
+                            Element = label,
+                            Action = "click",
+                            Issue = $"Navigated outside Monkey Trowser crawl scope: {Truncate(urlAfter, 120)}",
+                            IssueType = "navigation"
+                        });
+                        _log($"    ✗ Outside crawl scope, returning", "#CCA700");
+                    }
+                    else if (options.FollowLinks && _visitedPages.Count < _maxPages &&
+                             !_visitedPages.Contains(NormalizeUrl(urlAfter)))
                     {
                         _visitedPages.Add(NormalizeUrl(urlAfter));
                         await TestPage(urlAfter, options);
@@ -604,6 +606,9 @@ public class SmartTester
     #endregion
 
     #region Utilities
+
+    private bool IsInMonkeyScope(string url) =>
+        _runScope == null || _runScope.IsAllowed(url);
 
     private async Task<string?> SafeGetUrl()
     {

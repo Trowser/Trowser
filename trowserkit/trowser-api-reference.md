@@ -5304,14 +5304,14 @@ Random monkey testing (gremlins.js). Blocks navigation during test.
 | `seed` | *(random)* | For reproducibility |
 
 ### POST /api/monkey-trowser
-**Monkey Trowser** — systematic robustness: clicks every element, fuzzes forms, crawls links. Navigation scope: set in app / CLI, pass **`scope`** for this call only, or leave unset to **auto-scope from the current page** (same registrable domain for the run).
+**Monkey Trowser** — systematic robustness: clicks every element, fuzzes forms, crawls links. When global navigation scope is **`*.*`**, the run uses a **run-only crawl scope** from the current page (same registrable domain); Settings are not changed. Off-scope links are skipped or recovered and reported. When Settings already restrict navigation, Monkey Trowser does not add a tighter scope. Optional **`scope`** in this body applies only when global scope is `*.*`.
 
 **Safety gate:** Requires `"safetyMode": "active"` — this test systematically interacts with elements and fills forms, which may trigger real server-side actions.
 
 | Field | Default | Description |
 |-------|---------|-------------|
 | `safetyMode` | *(required)* | `"active"` — acknowledge server-side risk. (`confirmBackend: true` accepted as legacy alias) |
-| `scope` | *(none)* | Optional. Navigation scope for **this run only** (restores previous guard afterward). Same format as Settings / `--scope`. |
+| `scope` | *(none)* | Optional **run-only crawl scope** when global navigation is `*.*`. Same pattern format as Settings. Ignored when Settings already restrict navigation. Does not change global scope. |
 | `followLinks` | true | Crawl links within scope |
 | `fuzzForms` | true | Fuzz inputs with edge-case data |
 | `maxPages` | 10 | Max pages to visit |

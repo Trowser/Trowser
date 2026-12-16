@@ -2975,14 +2975,14 @@ public partial class McpHandler
 
         Tool("browser_monkey_trowser",
             "Monkey Trowser: systematic robustness — click interactives, fuzz forms, crawl in-scope links with attribution. " +
-            "Uses Settings/--scope/scope body when set; otherwise temporary scope from the current page registrable domain. safetyMode: active.",
+            "When global navigation is *.*, uses run-only crawl scope from the current page (Settings unchanged). Restricted Settings scope is not tightened. Optional scope applies only when global is *.*. safetyMode: active.",
             Schema(
                 ("safetyMode", SStr("Safety mode: passive | safe | active (required) | aggressive. Default: safe")),
                 ("followLinks", SBool("Follow links to other pages within scope (default true)")),
                 ("fuzzForms", SBool("Fuzz form inputs with edge-case data (default true)")),
                 ("maxPages", SInt("Maximum pages to visit when crawling (default 10)")),
                 ("maxActionsPerPage", SInt("Maximum element interactions per page (default 100)")),
-                ("scope", SStr("Optional. Navigation scope for this run only (e.g. https://*.example.com). Same format as Settings; overrides auto-scope from current page.")),
+                ("scope", SStr("Optional run-only crawl scope when global navigation is *.* (e.g. https://*.example.com). Ignored when Settings already restrict navigation.")),
                 ("safetyMode", SStr("Safety mode: passive | safe | active (required) | aggressive. Default: safe"))
             )),
 

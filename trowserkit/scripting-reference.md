@@ -2616,7 +2616,7 @@ await RunMonkeyTest(seed: 54321);
 
 ## Monkey Trowser (Smart Robustness)
 
-Monkey Trowser: systematically clicks every interactive element, fuzzes forms with edge-case data, and crawls within navigation scope. When scope is unset (`*.*`), a temporary scope is derived from the current page (same registrable domain). Out-of-scope navigation is reported and fails the run. Console script errors and HTTP 4xx/5xx (5xx called out in reports) are attributed to the triggering action.
+Monkey Trowser: systematically clicks every interactive element, fuzzes forms with edge-case data, and crawls within scope. When global navigation scope is unrestricted (`*.*`), Monkey Trowser uses a **run-only crawl scope** from the current page (same registrable domain) without changing Settings; off-scope links are skipped or recovered and reported (`navigation`). When Settings already define a restricted scope, that boundary is intentional and Monkey Trowser does not add a tighter crawl scope. Optional `SmartTestOptions.Scope` applies only when global scope is `*.*`. Console script errors and HTTP 4xx/5xx (5xx called out in reports) are attributed to the triggering action.
 
 After **RunSmartMonkey** / **AssertSmartMonkey** / **RunMonkeyTest** / **AssertRobust**, all loaded Laws are evaluated and the run **fails on any Law failure** (same as `AssertLaws(allLoaded: true)`). **SmartTester** also checks Laws after every action it takes, so a Law broken in step 37 and healed by step 200 is still reported (issue type `law`; turn off with `CheckLaws = false` in the options). The gremlins-based `RunMonkeyTest` runs inside the page and has no per-step hook, so it checks Laws only at the end.
 

@@ -1089,7 +1089,7 @@ public partial class MainWindow
     {
         if (_automationContext == null || !_isWebViewReady) return;
 
-        await OpenHtmlInTabAsync(html, "trowser://ai-session");
+        await OpenHtmlInTabAsync(html, "trowser://ai-session", reuseExistingTab: false);
     }
 
     private void ChatToggleButton_Click(object sender, RoutedEventArgs e)

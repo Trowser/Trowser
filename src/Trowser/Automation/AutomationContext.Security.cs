@@ -1429,7 +1429,10 @@ public partial class AutomationContext
                 _logColored($"  {row.Title}", color);
                 _logColored($"    {row.Reason}", "#CCCCCC");
                 if (!string.IsNullOrWhiteSpace(row.FollowUp))
-                    _logColored($"    next: {row.FollowUp}", "#569CD6");
+                {
+                    var next = Security.ClientSurfaceQuicktestFollowUp.ForGui(row.FollowUp) ?? row.FollowUp;
+                    _logColored($"    next: {next}", "#569CD6");
+                }
             }
         }
         return result;

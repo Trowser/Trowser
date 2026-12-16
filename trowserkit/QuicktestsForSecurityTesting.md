@@ -180,7 +180,7 @@ Public-by-design keys (Google `AIza`, Stripe `pk_live`, Mapbox `pk.`, PostHog, S
 
 **Prerequisites:** Browse the app first, ideally with Shadow runtime on, so the sensor has seen real sinks and listeners. The script may reload the page once to install the sensor.
 
-**What to look for:** **Pursue** rows are the ones to run next (the `next:` line names the tool). **Dismiss** means skip that class on this page. **Manual** rows (authorization in the UI, business logic) are never cleared by this quicktest. An empty runtime log leaves sink-based classes as leads — that is not a clean bill of health.
+**What to look for:** **Pursue** rows are the ones to run next (the `next:` line names a **quicktest** or Trowser Twelve playbook — not REST routes). **Dismiss** means skip that class on this page. **Manual** rows (authorization in the UI, business logic) are never cleared by this quicktest. An empty runtime log leaves sink-based classes as leads — that is not a clean bill of health.
 
 **What you do next:** Run the follow-up named on each pursue or lead row (DOM XSS audit, postMessage, gadget chains, CSTI, storage audit, XS-Leaks). Ignore dismiss rows until you open a different route.
 

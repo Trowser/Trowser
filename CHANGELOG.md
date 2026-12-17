@@ -188,5 +188,10 @@ Canary watch for strings that shouldn't be available
 Request Fuzz Editor
 Contributors: Rikard Edgren
 
+1.4.5 2026-12-17
+Quicktest Layout Audit
+Clean-up of security quicktests
+Improved Laws, Security Scan, Active Scan and Secrets Harvest
+
 
 All releases also include minor bug fixes and enhancements.

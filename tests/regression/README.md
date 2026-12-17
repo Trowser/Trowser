@@ -15,7 +15,7 @@ No Docker, no live internet dependency for the core suite, no unit-test framewor
 .\tests\regression\run-regression.ps1 -Filter "*headers*"
 
 # Explicit exe
-.\tests\regression\run-regression.ps1 -Exe "src\Trowser\bin\Release\net8.0-windows\win-x64\Trowser.exe"
+.\tests\regression\run-regression.ps1 -Exe "src\Trowser\bin\Release\net10.0-windows\win-x64\Trowser.exe"
 
 # Fast loop against an already-running instance (API must be on)
 .\tests\regression\run-regression.ps1 -Fast -Key "your-api-key" -Port 6923
@@ -109,7 +109,7 @@ Fixture host: `https://trowser-regression.test` (never contacts a real network w
 Re-run calibration (optional):
 
 ```powershell
-$exe = "src\Trowser\bin\Release\net8.0-windows\win-x64\Trowser.exe"
+$exe = "src\Trowser\bin\Release\net10.0-windows\win-x64\Trowser.exe"
 $tmp = "$env:TEMP\trowser-cal.csx"
 (Get-Content tests\regression\_prelude.csx -Raw) + "`n" + (Get-Content tests\regression\_calibration\calibrate-mocks.csx -Raw) |
   Set-Content $tmp -Encoding UTF8

@@ -11,8 +11,8 @@ $root = (Resolve-Path "$PSScriptRoot\..").Path
 
 if ([string]::IsNullOrWhiteSpace($Exe)) {
     $candidates = @(
-        (Join-Path $root 'src\Trowser\bin\Release\net8.0-windows\win-x64\Trowser.exe'),
-        (Join-Path $root 'src\Trowser\bin\Debug\net8.0-windows\win-x64\Trowser.exe'),
+        (Join-Path $root 'src\Trowser\bin\Release\net10.0-windows\win-x64\Trowser.exe'),
+        (Join-Path $root 'src\Trowser\bin\Debug\net10.0-windows\win-x64\Trowser.exe'),
         (Join-Path $root 'dist\Trowser.exe')
     )
     $Exe = $candidates | Where-Object { Test-Path -LiteralPath $_ } | Select-Object -First 1

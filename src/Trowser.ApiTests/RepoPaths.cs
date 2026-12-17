@@ -25,8 +25,8 @@ internal static class RepoPaths
         var root = Root();
         var candidates = new[]
         {
-            Path.Combine(root, "src", "Trowser", "bin", "Release", "net8.0-windows", "win-x64", "Trowser.exe"),
-            Path.Combine(root, "src", "Trowser", "bin", "Debug", "net8.0-windows", "win-x64", "Trowser.exe"),
+            Path.Combine(root, "src", "Trowser", "bin", "Release", "net10.0-windows", "win-x64", "Trowser.exe"),
+            Path.Combine(root, "src", "Trowser", "bin", "Debug", "net10.0-windows", "win-x64", "Trowser.exe"),
             Path.Combine(root, "dist", "Trowser.exe")
         };
         foreach (var c in candidates)

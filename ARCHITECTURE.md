@@ -4,7 +4,7 @@ How the code is laid out, how a request travels through it, and step-by-step rec
 
 ## The shape of it
 
-Trowser is one WPF application (`src/Trowser/`, .NET 8, `win-x64`) hosting WebView2 tabs. A single automation engine, `AutomationContext`, drives those tabs. Everything else is a way of reaching it:
+Trowser is one WPF application (`src/Trowser/`, .NET 10, `win-x64`) hosting WebView2 tabs. A single automation engine, `AutomationContext`, drives those tabs. Everything else is a way of reaching it:
 
 ```text
  GUI (MainWindow)    REST /api/*         MCP POST /mcp        Built-in Chat        C# scripts (.csx)

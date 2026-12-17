@@ -2,7 +2,7 @@
 
 Instructions for coding agents (Cursor, Copilot, Claude, Codex, and others) changing this repository. People are welcome to read it too; [CONTRIBUTING.md](CONTRIBUTING.md) is the human version.
 
-Trowser is a Windows desktop browser for testing web applications: WPF + WebView2 on .NET 8, `win-x64` only. One automation engine is exposed three ways — a localhost REST API, MCP (JSON-RPC on the same port), and C# scripts run by Roslyn. Your job in this repo is to change that product, not to drive it; how to *use* Trowser as a browser is in [trowserkit/trowser.mdc](trowserkit/trowser.mdc).
+Trowser is a Windows desktop browser for testing web applications: WPF + WebView2 on .NET 10, `win-x64` only. One automation engine is exposed three ways — a localhost REST API, MCP (JSON-RPC on the same port), and C# scripts run by Roslyn. Your job in this repo is to change that product, not to drive it; how to *use* Trowser as a browser is in [trowserkit/trowser.mdc](trowserkit/trowser.mdc).
 
 Read [ARCHITECTURE.md](ARCHITECTURE.md) before your first non-trivial change. It maps the code and has step-by-step recipes for the common changes.
 
@@ -24,7 +24,7 @@ All from the repository root, in PowerShell. Windows only.
 
 `test.ps1` builds first unless you pass `-NoBuild`. Warnings are errors in CI, so build with `-warnaserror` locally.
 
-Prerequisites: .NET 8 SDK, PowerShell 7 (`pwsh`) for the doc generators, Python 3 (standard library only) for the OpenAPI sync, WebView2 Runtime for anything that launches `Trowser.exe`.
+Prerequisites: .NET 10 SDK, PowerShell 7 (`pwsh`) for the doc generators, Python 3 (standard library only) for the OpenAPI sync, WebView2 Runtime for anything that launches `Trowser.exe`.
 
 ## Rules that are not optional
 

@@ -11,12 +11,12 @@ Complete reference for writing Trowser test scripts (`.csx` files). Scripts are 
 Release ZIP: `Trowser.exe` in the unzipped folder. From source (relative to the repo root):
 
 ```
-src\Trowser\bin\Release\net8.0-windows\win-x64\Trowser.exe
+src\Trowser\bin\Release\net10.0-windows\win-x64\Trowser.exe
 ```
 
 Fallback (Debug build):
 ```
-src\Trowser\bin\Debug\net8.0-windows\win-x64\Trowser.exe
+src\Trowser\bin\Debug\net10.0-windows\win-x64\Trowser.exe
 ```
 
 ### Syntax

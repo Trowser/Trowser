@@ -1,4 +1,4 @@
-﻿# Run Trowser test layers aligned with CI (Windows + .NET 8 + WebView2 for smoke/full).
+﻿# Run Trowser test layers aligned with CI (Windows + .NET 10 + WebView2 for smoke/full).
 param(
     [ValidateSet('quick', 'smoke', 'full')]
     [string]$Level = 'smoke',
@@ -10,7 +10,7 @@ $root = (Resolve-Path "$PSScriptRoot\..").Path
 $sln = Join-Path $root 'Trowser.sln'
 $unit = Join-Path $root 'src\Trowser.Tests\Trowser.Tests.csproj'
 $api = Join-Path $root 'src\Trowser.ApiTests\Trowser.ApiTests.csproj'
-$exe = if ($env:TROWSER_EXE) { $env:TROWSER_EXE } else { Join-Path $root 'src\Trowser\bin\Release\net8.0-windows\win-x64\Trowser.exe' }
+$exe = if ($env:TROWSER_EXE) { $env:TROWSER_EXE } else { Join-Path $root 'src\Trowser\bin\Release\net10.0-windows\win-x64\Trowser.exe' }
 $regression = Join-Path $root 'tests\regression\run-regression.ps1'
 
 function Require-Exe {

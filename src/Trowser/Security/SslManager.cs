@@ -70,8 +70,9 @@ public class SslManager
         try
         {
             sealedPkcs12 = SslPkcs12Helper.SealForStorage(pkcs12Bytes, password);
-            var metaBag = new X509Certificate2Collection();
-            metaBag.Import(sealedPkcs12, string.Empty,
+            var metaBag = X509CertificateLoader.LoadPkcs12Collection(
+                sealedPkcs12,
+                string.Empty,
                 X509KeyStorageFlags.Exportable | X509KeyStorageFlags.EphemeralKeySet);
             try
             {

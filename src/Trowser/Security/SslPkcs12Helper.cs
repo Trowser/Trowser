@@ -46,7 +46,7 @@ internal static class SslPkcs12Helper
         {
             try
             {
-                bag.Import(pkcs12Bytes, pwd, RuntimeImportFlags);
+                bag = X509CertificateLoader.LoadPkcs12Collection(pkcs12Bytes, pwd, RuntimeImportFlags);
                 if (bag.Cast<X509Certificate2>().Any(static c => c.HasPrivateKey))
                     return true;
                 error = "PKCS#12 loaded but no certificate with a private key was found.";
@@ -144,12 +144,8 @@ internal static class SslPkcs12Helper
         }
     }
 
-    private static X509Certificate2Collection Import(byte[] bytes, string? password, X509KeyStorageFlags flags)
-    {
-        var bag = new X509Certificate2Collection();
-        bag.Import(bytes, password, flags);
-        return bag;
-    }
+    private static X509Certificate2Collection Import(byte[] bytes, string? password, X509KeyStorageFlags flags) =>
+        X509CertificateLoader.LoadPkcs12Collection(bytes, password, flags);
 
     private static bool LooksLikePasswordRequired(CryptographicException ex)
     {

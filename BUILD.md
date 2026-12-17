@@ -1,18 +1,18 @@
 # Building Trowser
 
-Trowser is a Windows desktop app (WPF + WebView2) on **.NET 8**.
+Trowser is a Windows desktop app (WPF + WebView2) on **.NET 10**.
 
 ## Machine
 
-- **Windows 10 or 11, x64.** The project targets `net8.0-windows` and `win-x64`.
-- **.NET 8 SDK** — https://dotnet.microsoft.com/download/dotnet/8.0
-  The Windows installer includes the desktop (WPF) targeting pack. Confirm with `dotnet --list-sdks` (an `8.0.x` entry).
+- **Windows 10 or 11, x64.** The project targets `net10.0-windows` and `win-x64`.
+- **.NET 10 SDK** — https://dotnet.microsoft.com/download/dotnet/10.0
+  The Windows installer includes the desktop (WPF) targeting pack. Confirm with `dotnet --list-sdks` (a `10.0.x` entry, or a newer SDK such as `11.0.x` that supports down-level targeting).
 - **WebView2 Runtime** (Evergreen), to launch the browser after a build. Current Windows 10/11 installs include it. If `Trowser.exe` reports that WebView2 is missing: https://developer.microsoft.com/microsoft-edge/webview2/
 - **Network access on the first build**, so `dotnet` can restore NuGet packages (WebView2, Roslyn scripting, and the other packages in `src/Trowser/Trowser.csproj`).
 - **PowerShell 7** (`pwsh`) — https://aka.ms/powershell. Windows ships Windows PowerShell 5.1, which can run the build and test scripts, but the API index generator (`scripts/generate-api-index.ps1`, also run by `scripts/test.ps1`) needs `pwsh`.
 - **Python 3** (standard library only), only if you add or rename API routes: `scripts/regen-docs.ps1` uses it to sync the OpenAPI file.
 
-Visual Studio 2022 is optional. Open `Trowser.sln` if you want the IDE; the commands below are enough.
+**IDE (optional).** The commands below are enough. For Visual Studio, **.NET 10** needs [Visual Studio 2026](https://visualstudio.microsoft.com/) (18.0+) with the **.NET desktop development** workload. Older Visual Studio versions can still open `Trowser.sln` for browsing, but full `net10.0-windows` tooling targets VS 2026. [Cursor](https://cursor.com/) or another editor plus `dotnet` CLI matches how CI builds.
 
 ## Build and run
 
@@ -25,7 +25,7 @@ dotnet build Trowser.sln
 The solution builds the app and the unit-test project. Start:
 
 ```text
-src\Trowser\bin\Debug\net8.0-windows\win-x64\Trowser.exe
+src\Trowser\bin\Debug\net10.0-windows\win-x64\Trowser.exe
 ```
 
 Release build:
@@ -35,7 +35,7 @@ dotnet build Trowser.sln -c Release
 ```
 
 ```text
-src\Trowser\bin\Release\net8.0-windows\win-x64\Trowser.exe
+src\Trowser\bin\Release\net10.0-windows\win-x64\Trowser.exe
 ```
 
 The project is self-contained for `win-x64`, so the machine you run that exe on does not need a separate .NET runtime install. It does need the WebView2 Runtime.

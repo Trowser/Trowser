@@ -7,7 +7,7 @@ Issue tracking: https://github.com/Trowser/Trowser/issues
 ## Prerequisites
 
 - **Windows 10/11** (x64)
-- **.NET 8 SDK** -- [download here](https://dotnet.microsoft.com/download/dotnet/8.0)
+- **.NET 10 SDK** -- [download here](https://dotnet.microsoft.com/download/dotnet/10.0)
 - **WebView2 Runtime** -- pre-installed on Windows 10/11. If missing, [download here](https://developer.microsoft.com/en-us/microsoft-edge/webview2/) or find/request a version with bundled WebView.
 - **Should run on emulators** (Wine/Crossover)
 

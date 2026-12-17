@@ -23,7 +23,7 @@ $ErrorActionPreference = "Stop"
 $repoRoot = (Resolve-Path (Join-Path $PSScriptRoot "..")).Path
 
 if (-not $ExePath) {
-    $ExePath = Join-Path $repoRoot "src\Trowser\bin\Release\net8.0-windows\win-x64\publish\Trowser.exe"
+    $ExePath = Join-Path $repoRoot "src\Trowser\bin\Release\net10.0-windows\win-x64\publish\Trowser.exe"
 }
 if (-not $CertPath) {
     $CertPath = Join-Path $repoRoot ".cert\trowser.pfx"

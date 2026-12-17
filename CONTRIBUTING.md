@@ -1,6 +1,6 @@
 # Contributing to Trowser
 
-Thanks for looking. Trowser is a Windows desktop app (.NET 8, WPF, WebView2). Issues and pull requests go to [github.com/Trowser/Trowser](https://github.com/Trowser/Trowser).
+Thanks for looking. Trowser is a Windows desktop app (.NET 10, WPF, WebView2). Issues and pull requests go to [github.com/Trowser/Trowser](https://github.com/Trowser/Trowser).
 
 Please read [VISION.md](VISION.md) first. It says what the project is for. [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md) covers how to behave in issues, pull requests, and discussions.
 

@@ -196,7 +196,7 @@ public static class TlsIntrospectionChecker
                 Host = host,
                 Port = port,
                 Protocol = ssl.SslProtocol.ToString(),
-                CipherAlgorithm = ssl.CipherAlgorithm.ToString(),
+                CipherAlgorithm = ssl.NegotiatedCipherSuite.ToString(),
                 Subject = cert?.Subject,
                 ValidFromUtc = validFrom,
                 ValidToUtc = validTo,
@@ -333,7 +333,7 @@ public static class TlsIntrospectionChecker
             {
                 Supported = true,
                 Protocol = ssl.SslProtocol.ToString(),
-                Cipher = ssl.CipherAlgorithm.ToString()
+                Cipher = ssl.NegotiatedCipherSuite.ToString()
             };
         }
         catch (Exception ex)

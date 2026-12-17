@@ -18,13 +18,13 @@ Project site: [trowser.github.io](https://trowser.github.io/) · Issues: [github
 | Point an AI coding agent at the code | [AGENTS.md](AGENTS.md) |
 | Report a vulnerability in Trowser itself | [SECURITY.md](SECURITY.md) |
 
-Trowser runs on Windows 10 or 11 (x64) with the .NET 8 SDK. Current Windows installs include the WebView2 Runtime.
+Trowser runs on Windows 10 or 11 (x64) with the .NET 10 SDK. Current Windows installs include the WebView2 Runtime.
 
 ```powershell
 dotnet build Trowser.sln
 ```
 
-The executable is `src\Trowser\bin\Debug\net8.0-windows\win-x64\Trowser.exe`. Details, tests, and the release build are in [BUILD.md](BUILD.md).
+The executable is `src\Trowser\bin\Debug\net10.0-windows\win-x64\Trowser.exe`. Details, tests, and the release build are in [BUILD.md](BUILD.md).
 
 ## What you are trusting
 

@@ -61,9 +61,9 @@ function Find-TrowserExe {
     if ($Preferred -and (Test-Path $Preferred)) { return (Resolve-Path $Preferred).Path }
 
     $candidates = @(
-        (Join-Path $repoRoot "src\Trowser\bin\Release\net8.0-windows\win-x64\publish\Trowser.exe"),
-        (Join-Path $repoRoot "src\Trowser\bin\Release\net8.0-windows\win-x64\Trowser.exe"),
-        (Join-Path $repoRoot "src\Trowser\bin\Debug\net8.0-windows\win-x64\Trowser.exe"),
+        (Join-Path $repoRoot "src\Trowser\bin\Release\net10.0-windows\win-x64\publish\Trowser.exe"),
+        (Join-Path $repoRoot "src\Trowser\bin\Release\net10.0-windows\win-x64\Trowser.exe"),
+        (Join-Path $repoRoot "src\Trowser\bin\Debug\net10.0-windows\win-x64\Trowser.exe"),
         (Join-Path $repoRoot "dist\Trowser.exe"),
         (Join-Path $repoRoot "_buildcheck\Trowser.exe")
     )

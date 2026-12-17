@@ -92,7 +92,7 @@ public class AboutDialog : Window
 
         stack.Children.Add(new TextBlock
         {
-            Text = "Powered by WebView2 \u00B7 .NET 8",
+            Text = "Powered by WebView2 \u00B7 .NET 10",
             Foreground = FgDim,
             FontSize = 11,
             HorizontalAlignment = HorizontalAlignment.Center,

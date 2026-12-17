@@ -2,7 +2,7 @@
 
 Layered coverage for open-source contributors. GUI is manual; APIs and scripting are automated.
 
-**Platform:** automated browser tests require **Windows**, **.NET 8**, and **WebView2** (preinstalled on most Windows 10/11). Unit/contract tests in `Trowser.Tests` also run on Windows; they target `net8.0-windows` like the app.
+**Platform:** automated browser tests require **Windows**, **.NET 10**, and **WebView2** (preinstalled on most Windows 10/11). Unit/contract tests in `Trowser.Tests` also run on Windows; they target `net10.0-windows` like the app.
 
 ## Quick start (matches push CI)
 

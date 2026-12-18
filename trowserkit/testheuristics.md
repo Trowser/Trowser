@@ -41,6 +41,9 @@ These are especially relevant when an LLM is deciding what to test.
 14. **User mistakes.** Test common typos, misclicks, and misunderstandings -- not just intentional misuse.
 15. **Background complexity.** Use realistic, complex data (not just "test123") to catch real-world issues.
 
+### Tooling
+16. **Custom tools.** There might be a need for a custom tool or script in this specific situation. Can you build it or ask for it?
+
 ---
 
 ## Applying This When Testing with Trowser

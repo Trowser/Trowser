@@ -10,6 +10,7 @@
     <RootNamespace>Trowser</RootNamespace>
     <Version>1.5.0</Version>
     <PublishSingleFile>true</PublishSingleFile>
+    <!-- Roslyn scripting (ScriptEngine, LawLoader) adds metadata refs from assembly.Location; default in-memory single-file leaves Location empty. Expect NETSDK1244 at publish. -->
     <IncludeAllContentForSelfExtract>true</IncludeAllContentForSelfExtract>
     <SelfContained>true</SelfContained>
     <RuntimeIdentifier>win-x64</RuntimeIdentifier>

@@ -193,5 +193,8 @@ Quicktest Layout Audit
 Clean-up of security quicktests
 Improved Laws, Security Scan, Active Scan and Secrets Harvest
 
+1.5.0 IN PROGRESS
+Upgraded to .NET 10
+
 
 All releases also include minor bug fixes and enhancements.

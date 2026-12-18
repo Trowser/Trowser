@@ -1,4 +1,5 @@
 using System.Net;
+using System.Text;
 using System.Text.RegularExpressions;
 
 namespace Trowser;
@@ -19,6 +20,36 @@ internal static class HtmlExportText
             return "";
         var cleaned = C0ControlsExceptNewlineTab.Replace(text, "\uFFFD");
         return WebUtility.HtmlEncode(cleaned);
+    }
+
+    /// <summary>
+    /// Plain chat text for HTML export: blank lines start new <c>&lt;p&gt;</c> blocks;
+    /// single line breaks stay as <c>&lt;br&gt;</c> inside the paragraph.
+    /// </summary>
+    public static string PlainTextToParagraphHtml(string? text)
+    {
+        if (string.IsNullOrEmpty(text))
+            return "";
+
+        var normalized = text.Replace("\r\n", "\n").Replace('\r', '\n');
+        var sb = new StringBuilder();
+        foreach (var chunk in Regex.Split(normalized, @"\n\s*\n"))
+        {
+            if (string.IsNullOrWhiteSpace(chunk))
+                continue;
+
+            var lines = chunk.Split('\n');
+            sb.Append("<p>");
+            for (var i = 0; i < lines.Length; i++)
+            {
+                if (i > 0)
+                    sb.Append("<br>");
+                sb.Append(Encode(lines[i]));
+            }
+            sb.Append("</p>");
+        }
+
+        return sb.ToString();
     }
 
     /// <summary>Last-chance cleanup before NavigateToString (NUL must not reach native code).</summary>

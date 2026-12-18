@@ -26,4 +26,23 @@ public class HtmlExportTextTests
     {
         Assert.Equal("a\nb", HtmlExportText.Encode("a\nb"));
     }
+
+    [Fact]
+    public void plain_text_to_paragraph_html_keeps_single_newlines_as_breaks()
+    {
+        Assert.Equal("<p>line one<br>line two</p>", HtmlExportText.PlainTextToParagraphHtml("line one\nline two"));
+    }
+
+    [Fact]
+    public void plain_text_to_paragraph_html_splits_on_blank_lines()
+    {
+        Assert.Equal("<p>first block</p><p>second block</p>",
+            HtmlExportText.PlainTextToParagraphHtml("first block\n\nsecond block"));
+    }
+
+    [Fact]
+    public void plain_text_to_paragraph_html_normalizes_crlf()
+    {
+        Assert.Equal("<p>a<br>b</p>", HtmlExportText.PlainTextToParagraphHtml("a\r\nb"));
+    }
 }

@@ -80,7 +80,6 @@ internal static class ChatSessionHtml
             ".message-assistant .message-role { color: #5f6368; }\n" +
             ".message-time { font-size: 11px; color: #999; }\n" +
             ".message-content { font-size: 14px; line-height: 1.65; word-wrap: break-word; overflow-wrap: break-word; }\n" +
-            ".message-user .message-content { white-space: pre-wrap; }\n" +
             ".message-content h1 { font-size: 1.45em; font-weight: 650; margin: 0.7em 0 0.35em; color: #1a1a1a; }\n" +
             ".message-content h2 { font-size: 1.25em; font-weight: 650; margin: 0.65em 0 0.3em; color: #1a1a1a; }\n" +
             ".message-content h3, .message-content h4 { font-size: 1.1em; font-weight: 600; margin: 0.55em 0 0.25em; color: #222; }\n" +
@@ -140,7 +139,7 @@ internal static class ChatSessionHtml
         switch (item.Kind)
         {
             case ChatTranscriptKind.User:
-                AppendMessage(body, "user", "You", item.Timestamp, EncodedBreaks(item.Text));
+                AppendMessage(body, "user", "You", item.Timestamp, HtmlExportText.PlainTextToParagraphHtml(item.Text));
                 break;
             case ChatTranscriptKind.Assistant:
                 AppendMessage(body, "assistant", "AI Assistant", item.Timestamp, MarkdownHelper.ToHtml(item.Text));
@@ -245,6 +244,4 @@ internal static class ChatSessionHtml
     internal static string FormatToolName(string toolName) =>
         toolName.Replace("browser_", "").Replace("_", " ");
 
-    private static string EncodedBreaks(string text) =>
-        HtmlExportText.Encode(text).Replace("\n", "<br>");
 }

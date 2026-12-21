@@ -107,6 +107,14 @@ void SetupApi(string urlPattern, int statusCode = 200, string? body = null,
         method: method, headers: headers ?? JsonHeaders(), delayMs: delayMs);
 }
 
+/// <summary>API mock whose body/status depend on the request URL and body (first matching variant wins).</summary>
+void SetupApiVariants(string urlPattern, int statusCode = 200, string? defaultBody = null,
+    List<MockVariant>? variants = null, Dictionary<string, string>? headers = null, string? method = null)
+{
+    MockResponse(urlPattern, statusCode: statusCode, body: defaultBody ?? "{}",
+        method: method, headers: headers ?? JsonHeaders(), variants: variants);
+}
+
 string MinimalHtml(string title, string bodyInner, string? headExtra = null)
 {
     return $@"<!DOCTYPE html>

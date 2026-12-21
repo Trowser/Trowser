@@ -28,7 +28,7 @@ public static class ActiveScanPolicy
     /// <summary>SQLi mechanisms that on their own show the database parsed the input.</summary>
     private static readonly HashSet<string> StrongSqliTypes = new(StringComparer.OrdinalIgnoreCase)
     {
-        "error-based", "union-based", "union-leak-suspected", "blind-boolean-confirmed"
+        "error-based", "union-based", "union-leak-suspected", "blind-boolean-confirmed", "expression-based", "random-boolean", "order-by"
     };
 
     private static readonly HashSet<string> ConfirmingPathIndicators = new(StringComparer.OrdinalIgnoreCase)
@@ -95,6 +95,10 @@ public static class ActiveScanPolicy
         var detail = f.Detail ?? "";
         var scaffold = title.Contains("scaffold", StringComparison.OrdinalIgnoreCase);
 
+        // A finding a second, independent check proved is confirmed whatever the first signal was.
+        if (f.Verified && !scaffold && !title.StartsWith("Suspected", StringComparison.OrdinalIgnoreCase))
+            return (C, X, "Verified: " + Or(f.Verification ?? "", "an independent second check reproduced it."));
+
         switch (f.Scanner)
         {
             case "sqli":
@@ -108,6 +112,8 @@ public static class ActiveScanPolicy
                 if (scaffold)
                     return (L, X, $"SQL signal ({type}) on a guessed endpoint, not one seen in your traffic.");
                 var seen = sqliMechanisms != null && sqliMechanisms.TryGetValue(SqliKey(f), out var set) ? set.Count : 1;
+                if (type.Equals("expression-based", StringComparison.OrdinalIgnoreCase))
+                    return (C, X, "The database evaluated random arithmetic in the parameter, in two rounds with a control.");
                 return seen >= 2
                     ? (C, X, $"{seen} independent SQL injection techniques worked on the same parameter.")
                     : (L, X, $"One SQL injection technique ({type}) worked; no second, different technique confirmed it.");
@@ -165,15 +171,40 @@ public static class ActiveScanPolicy
             case "ssti-polyglot":
             case "ssti-stored":
             case "ssti-confirmed":
-                if (title.Contains("random-expression confirmed", StringComparison.OrdinalIgnoreCase))
+                if (title.Contains("random-expression confirmed", StringComparison.OrdinalIgnoreCase)
+                    || title.Contains("B-ssti-arithmetic", StringComparison.Ordinal))
                     return (C, X, "A second expression with random numbers was evaluated by the server, so it is not a coincidence.");
                 return title.Contains("error", StringComparison.OrdinalIgnoreCase)
                     ? (T, X, "Only a template error came back; the expression was not evaluated.")
-                    : (L, X, "A fixed arithmetic expression came back evaluated; a random second expression would confirm it.");
+                    : (L, X, "A template-syntax response came back, but no random-number expression was evaluated to prove it.");
             case "command-injection":
+                var winOrPs = title.Contains("[fonts]") || title.Contains("16-bit app support")
+                              || title.Contains("Volume Serial Number") || title.Contains("Get-Alias")
+                              || detail.Contains("[fonts]") || detail.Contains("Volume Serial Number");
                 return title.Contains("uid=") || title.Contains("gid=") || detail.Contains("uid=") || detail.Contains("gid=")
-                    ? (C, X, "Command output (uid/gid) came back in the response.")
+                       || winOrPs
+                       || title.Contains("— computed", StringComparison.Ordinal)
+                    ? (C, X, title.Contains("— computed", StringComparison.Ordinal)
+                        ? "The shell computed a random arithmetic expression, so the command ran."
+                        : "Command output (uid/gid, or a Windows file or directory listing) came back in the response.")
                     : (L, X, "The response shows a shell error for the payload, but no command output.");
+            case "rce-deserialization":
+                return (T, X, "Only a timing difference or gadget response was seen; network latency can cause the same.");
+            case "deserialization-dos":
+                return (L, X, "The parser accepted an expansion payload; resource exhaustion was not measured.");
+            case "xxe-upload":
+                return (L, X, "The upload parser reacted to an external entity; no out-of-band callback proves the fetch.");
+            case "nextjs-rsc-rce":
+                return (L, X, "The server action responded the way the vulnerable Next.js version does; version and exploitability need a check.");
+            case "parser-differential":
+            case "content-type-confusion":
+                return (T, H, "The server parses the same body differently by content type; it matters only if a filter sees the other parse.");
+            case "file-upload-oversize":
+            case "file-upload-wrong-type":
+            case "file-upload-polyglot":
+                return (L, H, "The upload endpoint accepted a file it should have refused.");
+            case "file-upload-spa-shell":
+                return (T, I, "The endpoint is an SPA catch-all, not a real upload handler.");
             case "rce-indicator":
                 return (T, X, "Only a timing difference was seen; network latency can cause the same.");
             case "callback-reflection":
@@ -194,7 +225,17 @@ public static class ActiveScanPolicy
                     ? (C, X, "A token with alg:none (no signature) was accepted.")
                     : (L, X, "The endpoint answered without credentials; whether that data is private needs a check.");
             case "auth-enforcement":
-                return (L, X, "The same private-looking data came back with no credentials; whether it is meant to be public needs a check.");
+                return title.Contains("fails open", StringComparison.OrdinalIgnoreCase)
+                    ? (L, X, "An unsigned made-up token was accepted as if it were a valid login.")
+                    : (L, X, "The same private-looking data came back with no credentials; whether it is meant to be public needs a check.");
+            case "jwt-header-abuse":
+                return title.Contains("parser exposure", StringComparison.OrdinalIgnoreCase)
+                    ? (T, H, "A forged token header made the server show JWT parser internals; this does not prove it fetched the key URL.")
+                    : (L, X, "A token with an unsigned body and a forged kid, jku or x5u header was accepted.");
+            case "missing-parameter":
+                return (L, H, "Leaving out a field made the server crash or leak an exception instead of returning a validation error.");
+            case "swaggering":
+                return (L, X, "A request built from the API's own OpenAPI document behaved in a way the spec does not allow.");
             case "host-header":
                 return title.Contains("location", StringComparison.OrdinalIgnoreCase) || title.Contains("body-link", StringComparison.OrdinalIgnoreCase)
                                                                                       || title.Contains("body-url", StringComparison.OrdinalIgnoreCase)
@@ -207,8 +248,30 @@ public static class ActiveScanPolicy
             case "nosql":
             case "bfla":
                 return (L, X, "The response matched the attack pattern; manual confirmation is needed.");
+            case "path-filter-bypass":
+                return (L, X, "A blocked path answered when its spelling changed; whether the content is private needs a check.");
             case "ldap":
                 return (T, X, "The login response changed for an LDAP filter payload.");
+            case "trusted-header-bypass":
+                return (L, X, "A blocked page answered once a spoofed client-IP or forwarding header was added.");
+            case "cookie-prefix-bypass":
+                return (C, X, "A cookie whose name only differs by invisible characters was accepted as the prefixed session cookie.");
+            case "forced-error":
+                return (L, SeverityRank(f.Severity) >= 2 ? X : H, "A malformed request made the server return internal details (stack trace, framework or path).");
+            case "xssi":
+                return (L, H, "An authenticated script or JSON response can be loaded cross-site as a script; whether it holds private data needs a check.");
+            case "cors":
+                return title.Contains("with credentials", StringComparison.OrdinalIgnoreCase)
+                    ? (L, X, "The server allows any origin to read credentialed responses.")
+                    : (T, H, "The CORS policy is permissive, but credentials are not allowed with it.");
+            case "graphql":
+                return (L, H, "The GraphQL endpoint exposes schema or accepts a query shape it should restrict.");
+            case "websocket":
+                return (T, H, "Passive audit of an observed WebSocket connection (origin, auth, TLS, frame contents).");
+            case "sse":
+                return (T, H, "Passive audit of an observed event stream.");
+            case "http-methods":
+                return (T, H, "A read-only method behaves in a risky way (for example TRACE enabled).");
             case "csrf":
                 return (L, H, "A state-changing request has no visible CSRF protection; a SameSite cookie may still block it.");
             case "cache-map":
@@ -285,6 +348,17 @@ public static class ActiveScanPolicy
         "auth-enforcement" => "Require authentication on the server for every private endpoint, not only in the UI.",
         "host-header" => "Ignore the Host and X-Forwarded-Host headers when building links; use a configured base URL.",
         "crlf" => "Strip or reject CR and LF characters before putting input into a header, and use a framework header API.",
+        "trusted-header-bypass" => "Do not trust X-Forwarded-For or similar headers from clients; set them only at your own proxy.",
+        "jwt-header-abuse" => "Ignore kid, jku and x5u from the token header unless they match a fixed allow-list, and always verify the signature.",
+        "missing-parameter" => "Validate required fields and return a 400 with a generic message; catch null values before use.",
+        "swaggering" => "Make the API enforce what its OpenAPI document declares (auth, types, required fields).",
+        "cookie-prefix-bypass" => "Reject cookie names containing whitespace or unusual characters before prefix checks.",
+        "forced-error" => "Return a generic error body and log details server side; turn off debug mode.",
+        "xssi" => "Serve private JSON with an unguessable CSRF token or a non-script content type and an anti-XSSI prefix.",
+        "cors" => "Allow only a fixed list of origins and never combine a reflected origin with credentials.",
+        "graphql" => "Disable introspection and field suggestions in production, and limit batching.",
+        "websocket" or "sse" => "Check Origin and authentication on the handshake and avoid sensitive data in messages.",
+        "http-methods" => "Disable TRACE and methods the application does not use.",
         "cache" => "Mark private responses Cache-Control: no-store and key caches on the full path.",
         "nosql" => "Reject objects and operators ($ne, $gt) where a plain string is expected.",
         "ldap" => "Escape LDAP filter special characters in user input.",
@@ -306,7 +380,7 @@ public static class ActiveScanPolicy
         {
             "sqli" => "Send a true and a false condition (' AND 1=1-- vs ' AND 1=2--) and compare; or run 3 Endpoint Probe on this endpoint.",
             "xss" => "Use TraceInput on the parameter to see whether the payload executes.",
-            "ssti" => "Send {{7*191}} and check for 1337 to rule out a coincidence.",
+            "ssti" => "Send a new random product expression in the engine's syntax and check the computed value comes back.",
             "cmd" => "Retry with a 5 s sleep and then a 0 s sleep and compare response times.",
             "ssrf" => "Set up a callback host (Burp Collaborator, interactsh) and retest for an out-of-band hit.",
             "csrf" => "Check the session cookie's SameSite attribute and send the request from another origin.",
@@ -322,10 +396,14 @@ public static class ActiveScanPolicy
     /// </summary>
     public static string Fingerprint(Finding f)
     {
-        var key = $"{f.Scanner}|{ClassOf(f)}|{(f.Method ?? "").ToUpperInvariant()}|{EndpointTemplate(f.Endpoint)}|{ParamOf(f)}";
+        // SQLi techniques (error-based, union-based, ...) share a scanner and parameter but are separate findings.
+        var technique = ClassOf(f) == "sqli" && TechniqueRx.Match(f.Title ?? "") is { Success: true } t ? t.Groups[1].Value : "";
+        var key = $"{f.Scanner}|{ClassOf(f)}|{technique}|{(f.Method ?? "").ToUpperInvariant()}|{EndpointTemplate(f.Endpoint)}|{ParamOf(f)}";
         var hash = SHA256.HashData(Encoding.UTF8.GetBytes(key.ToLowerInvariant()));
         return "as-" + Convert.ToHexString(hash, 0, 6).ToLowerInvariant();
     }
+
+    private static readonly Regex TechniqueRx = new(@"^SQL injection \(([^)]+)\)", RegexOptions.IgnoreCase | RegexOptions.Compiled, TimeSpan.FromSeconds(1));
 
     internal static string ParamOf(Finding f) =>
         ParamRx.Match(f.Title ?? "") is { Success: true } m ? m.Groups[1].Value

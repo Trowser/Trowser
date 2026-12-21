@@ -8,6 +8,7 @@ namespace Trowser.Security;
 public static class XssPayloadStrategy
 {
     public const string SurvivalCanary = "trowserxss<>\"'=/";
+    internal const string BacktickCanary = "trowserbt`${";
 
     public sealed class CharSurvival
     {
@@ -18,6 +19,8 @@ public static class XssPayloadStrategy
         public bool SurvivedSingleQuote { get; init; }
         public bool SurvivedEquals { get; init; }
         public bool SurvivedSlash { get; init; }
+        /// <summary>Backtick survived (template-literal breakout); probed only for script contexts.</summary>
+        public bool SurvivedBacktick { get; set; }
         public string ReflectionContext { get; init; } = "unknown";
         public bool Encoded { get; init; }
         public string? Surrounding { get; init; }
@@ -61,6 +64,12 @@ public static class XssPayloadStrategy
         "</script><img src=x onerror=alert(1)>"
     ];
 
+    private static readonly string[] TemplateLiteralPayloads =
+    [
+        "${alert(1)}",
+        "`;alert(1);//"
+    ];
+
     private static readonly string[] UrlAttributePayloads =
     [
         "javascript:alert(1)",
@@ -85,7 +94,8 @@ public static class XssPayloadStrategy
         var subHeaders = RequestMarkerSubstitute.ReplaceAllInHeaders(headers, SurvivalCanary) ?? headers;
         var json = await ctx.Fetch(subUrl, method, subHeaders, subBody, timeoutMs);
         ct.ThrowIfCancellationRequested();
-        var (_, text, _) = HttpSecurityProbes.ParseFetchJson(json);
+        var parsed = HttpSecurityProbes.ParseFetchJsonFull(json);
+        var text = parsed.Body;
         if (string.IsNullOrEmpty(text)) return null;
 
         var matched = SurvivalCanary;
@@ -117,10 +127,22 @@ public static class XssPayloadStrategy
         }
 
         var analysis = XssReflectionAnalyzer.AnalyzeReflection(
-            text, SurvivalCanary, matched, encoded, contentType: null);
+            text, SurvivalCanary, matched, encoded, contentType: parsed.ContentType);
+
+        var survivedBacktick = false;
+        if (analysis.Context is "script" or "script-block" or "javascript-string" or "javascript-template")
+        {
+            var btUrl = RequestMarkerSubstitute.ReplaceAllInUrl(urlTemplate, BacktickCanary);
+            var btBody = SubstituteBody(bodyTemplate, BacktickCanary);
+            var btHeaders = RequestMarkerSubstitute.ReplaceAllInHeaders(headers, BacktickCanary) ?? headers;
+            var btJson = await ctx.Fetch(btUrl, method, btHeaders, btBody, timeoutMs);
+            ct.ThrowIfCancellationRequested();
+            survivedBacktick = HttpSecurityProbes.ParseFetchJsonFull(btJson).Body?.Contains(BacktickCanary, StringComparison.Ordinal) == true;
+        }
 
         return new CharSurvival
         {
+            SurvivedBacktick = survivedBacktick,
             SurvivedAngleOpen = ContainsUnencoded(text, "<"),
             SurvivedAngleClose = ContainsUnencoded(text, ">"),
             SurvivedDoubleQuote = text.Contains('"'),
@@ -162,9 +184,21 @@ public static class XssPayloadStrategy
                     AddRange(HtmlTextPayloads);
                 break;
             case "script":
+            case "script-block":
+            case "script-data-block":
+            case "javascript-string":
+            case "javascript-template":
+                if (survival?.SurvivedBacktick == true)
+                    AddRange(TemplateLiteralPayloads);
                 AddRange(ScriptBreakoutPayloads);
                 if (d == SecurityScanDepth.Deep)
                     AddRange(AttributeBreakoutPayloads);
+                break;
+            case "html-comment":
+            case var t when t.StartsWith("rcdata-", StringComparison.Ordinal) || t.StartsWith("rawtext-", StringComparison.Ordinal):
+                var closer = XssReflectionAnalyzer.TextContextCloser(context)!;
+                AddRange([closer + (closer == "-->" ? "" : ">") + "<img src=x onerror=alert(1)>",
+                          closer + (closer == "-->" ? "" : ">") + "<svg onload=alert(1)>"]);
                 break;
             case "url-attribute":
                 AddRange(UrlAttributePayloads);

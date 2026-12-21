@@ -254,6 +254,8 @@ public sealed class XssScanRunner
                             // UrlQuery / server-reflected candidates: DomProbe is a live-DOM oracle for
                             // reflected XSS. Reserve "DOM XSS" for client-side sources (url-hash, etc.).
                             var isClientDomSource = candidate.Source == TraceSourceType.UrlHash
+                                || TraceInputOptions.IsClientRuntimeSource(candidate.Source)
+                                || candidate.Discovery == "dom-runtime-source"
                                 || (!candidate.Reflected
                                     && candidate.Discovery is "dom-script" or "dom-script-hash" or "dom-script-query"
                                     or "current-hash-query" or "current-url-query");
@@ -658,6 +660,35 @@ public sealed class XssScanRunner
             });
         }
 
+        // Client-side sources other than the URL, offered only when the page's own scripts read them.
+        try
+        {
+            var inline = UnquoteJs(await _ctx.ExecuteJs(InlineScriptTextJs));
+            var external = _ctx.Network.Entries
+                .Where(e => !e.IsTrowserGenerated
+                            && e.ResourceType.Equals("Script", StringComparison.OrdinalIgnoreCase)
+                            && Uri.TryCreate(e.Url, UriKind.Absolute, out var su)
+                            && SecurityHostScope.MatchesHostFilter(su.Host, originHost))
+                .Select(e => e.ResponseBody ?? "")
+                .Take(40);
+            var sources = DiscoverRuntimeSources(string.Join('\n', external.Prepend(inline ?? "")));
+            foreach (var (source, key) in sources)
+            {
+                if (candidates.Count >= max) break;
+                TryAdd(new XssCandidate
+                {
+                    BaseUrl = hashRouteBase,
+                    ParamName = key,
+                    Source = source,
+                    Discovery = "dom-runtime-source",
+                    Method = "GET",
+                    Reflected = false
+                });
+            }
+        }
+        catch (OperationCanceledException) { throw; }
+        catch { /* discovery is best effort */ }
+
         var origin = currentUri.GetLeftPart(UriPartial.Authority);
         var appBase = InjectionScaffold.InferAppBasePath(currentUri.ToString());
         var pageEntries = _ctx.GetPageNetworkLog();
@@ -689,6 +720,48 @@ public sealed class XssScanRunner
         }
 
         return PrioritizeCandidates(candidates, max);
+    }
+
+    private const string InlineScriptTextJs =
+        "(function(){try{return Array.prototype.map.call(document.scripts,function(s){return s.src?'':(s.textContent||'');}).join('\\n').slice(0,400000);}catch(e){return '';}})()";
+
+    private static readonly System.Text.RegularExpressions.Regex StorageReadRx = new(
+        @"(?:localStorage|sessionStorage)\s*(?:\.getItem\(\s*|\[\s*)['""]([\w.\-:]{1,60})['""]",
+        System.Text.RegularExpressions.RegexOptions.Compiled);
+
+    private static readonly System.Text.RegularExpressions.Regex MessageListenerRx = new(
+        @"addEventListener\(\s*['""]message['""]|\bonmessage\s*=",
+        System.Text.RegularExpressions.RegexOptions.Compiled);
+
+    private static readonly System.Text.RegularExpressions.Regex WindowNameReadRx = new(
+        @"\bwindow\.name\b(?!\s*=[^=])",
+        System.Text.RegularExpressions.RegexOptions.Compiled);
+
+    /// <summary>
+    /// DOM sources beyond the URL that the page's scripts read: window.name, message listeners, and up to three
+    /// storage keys. Each one becomes a DOM XSS candidate; storage candidates carry the key as the parameter.
+    /// </summary>
+    internal static List<(TraceSourceType Source, string Key)> DiscoverRuntimeSources(string? scriptText)
+    {
+        var list = new List<(TraceSourceType, string)>();
+        if (string.IsNullOrEmpty(scriptText)) return list;
+        if (WindowNameReadRx.IsMatch(scriptText)) list.Add((TraceSourceType.WindowName, "window.name"));
+        if (MessageListenerRx.IsMatch(scriptText)) list.Add((TraceSourceType.PostMessage, "message"));
+        foreach (var key in StorageReadRx.Matches(scriptText).Select(m => m.Groups[1].Value)
+                     .Distinct(StringComparer.Ordinal).Take(3))
+            list.Add((TraceSourceType.Storage, key));
+        return list;
+    }
+
+    private static string UnquoteJs(string? raw)
+    {
+        if (string.IsNullOrEmpty(raw)) return "";
+        if (raw.Length >= 2 && raw[0] == '"')
+        {
+            try { return System.Text.Json.JsonSerializer.Deserialize<string>(raw) ?? ""; }
+            catch (System.Text.Json.JsonException) { }
+        }
+        return raw;
     }
 
     private static List<XssCandidate> PrioritizeCandidates(List<XssCandidate> candidates, int max) =>

@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using System.Text.Json;
 using Trowser.Automation;
+using Trowser.Security.Probing;
 
 namespace Trowser.Security;
 
@@ -127,14 +128,17 @@ public sealed class DeserializationScanProbe
                 var bodySignal = HasMarker(rce.Result.Body, RceBodyMarkers);
                 if (timeSignal && !bodySignal)
                 {
-                    timeSignal = await SecurityProbeTimingConfirm.ConfirmDeltaAsync(
-                        async ct2 => (await SecurityProbeHttp.FetchTimedAsync(
-                            _ctx, sink.Url, "POST", headers, baselineBody, timeout, options.IncludeBrowserCookies, ct2)).ElapsedSeconds,
-                        async ct2 => (await SecurityProbeHttp.FetchTimedAsync(
-                            _ctx, sink.Url, "POST", headers, rceBody, timeout, options.IncludeBrowserCookies, ct2)).ElapsedSeconds,
-                        (b, a) => !baselineSlow && a - b >= RceTimeDeltaS,
-                        ct);
-                    probesSent += 2;
+                    using (AutomationContext.TimingProbeScope())
+                    {
+                        var verdict = await TimingEngine.ConsistentSlowdownAsync(
+                            async ct2 => (await SecurityProbeHttp.FetchTimedAsync(
+                                _ctx, sink.Url, "POST", headers, baselineBody, timeout, options.IncludeBrowserCookies, ct2)).ElapsedSeconds,
+                            async ct2 => (await SecurityProbeHttp.FetchTimedAsync(
+                                _ctx, sink.Url, "POST", headers, rceBody, timeout, options.IncludeBrowserCookies, ct2)).ElapsedSeconds,
+                            minDeltaSeconds: RceTimeDeltaS, rounds: 2, ct: ct);
+                        timeSignal = verdict.Dependent;
+                        probesSent += verdict.Requests;
+                    }
                 }
 
                 if (timeSignal || bodySignal)
@@ -158,14 +162,17 @@ public sealed class DeserializationScanProbe
                 var timeSignal = !baselineSlow && (dos.ElapsedSeconds - baseline.ElapsedSeconds) >= DosTimeS;
                 if (timeSignal)
                 {
-                    timeSignal = await SecurityProbeTimingConfirm.ConfirmDeltaAsync(
-                        async ct2 => (await SecurityProbeHttp.FetchTimedAsync(
-                            _ctx, sink.Url, "POST", headers, baselineBody, timeout, options.IncludeBrowserCookies, ct2)).ElapsedSeconds,
-                        async ct2 => (await SecurityProbeHttp.FetchTimedAsync(
-                            _ctx, sink.Url, "POST", headers, dosBody, timeout, options.IncludeBrowserCookies, ct2)).ElapsedSeconds,
-                        (b, a) => !baselineSlow && a - b >= DosTimeS,
-                        ct);
-                    probesSent += 2;
+                    using (AutomationContext.TimingProbeScope())
+                    {
+                        var verdict = await TimingEngine.ConsistentSlowdownAsync(
+                            async ct2 => (await SecurityProbeHttp.FetchTimedAsync(
+                                _ctx, sink.Url, "POST", headers, baselineBody, timeout, options.IncludeBrowserCookies, ct2)).ElapsedSeconds,
+                            async ct2 => (await SecurityProbeHttp.FetchTimedAsync(
+                                _ctx, sink.Url, "POST", headers, dosBody, timeout, options.IncludeBrowserCookies, ct2)).ElapsedSeconds,
+                            minDeltaSeconds: DosTimeS, rounds: 1, ct: ct);
+                        timeSignal = verdict.Dependent;
+                        probesSent += verdict.Requests;
+                    }
                 }
 
                 var statusSignal = dos.Result.Status is 500 or 503 && HasMarker(dos.Result.Body, DosBodyMarkers);

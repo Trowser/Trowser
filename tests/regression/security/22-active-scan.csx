@@ -1,5 +1,5 @@
-// Security: Active Scan (quicktest 3). Structural: mocks give no differential oracle, so this checks the
-// contract — a bounded run returns, coverage is honest, and the budget lists what it did not test.
+// Security: Active Scan (quicktest 3). Structural: this checks the contract — a bounded run returns,
+// coverage is honest, and the budget lists what it did not test. Differential oracles live in 07-mock-intercept-fetch (variants) and unit tests.
 
 await ResetBrowserState();
 

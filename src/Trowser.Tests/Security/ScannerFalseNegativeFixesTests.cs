@@ -86,10 +86,11 @@ public class ScannerFalseNegativeFixesTests
     }
 
     [Fact]
-    public void AutoScan_PathTraversal_SkipsWindowsIniLikely()
+    public void PathTraversal_detects_windows_hosts_file_but_not_when_baseline_has_it()
     {
-        var f = new PathTraversalFinding { Indicator = "windows-ini-likely" };
-        Assert.False(PathTraversalChecker.ShouldPromoteToAutoScanFinding(f));
+        const string hosts = "# Copyright (c) 1993-2009 Microsoft Corp.\n#\n# This is a sample HOSTS file used by Microsoft TCP/IP for Windows.\n";
+        Assert.Equal("windows-hosts", PathTraversalChecker.DetectDisclosure(hosts, "readme"));
+        Assert.Null(PathTraversalChecker.DetectDisclosure(hosts, hosts));
     }
 
     [Fact]

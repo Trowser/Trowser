@@ -627,7 +627,8 @@ public partial class TrowserApiServer
                 statusCode = r.StatusCode,
                 body = r.Body?.Length > 200 ? r.Body[..200] + "..." : r.Body,
                 headers = r.Headers,
-                delayMs = r.DelayMs
+                delayMs = r.DelayMs,
+                variants = r.Variants.Count == 0 ? null : r.Variants.Select(v => new { match = v.Match, status = v.Status }).ToList()
             }).ToList()
         });
     }
@@ -649,6 +650,12 @@ public partial class TrowserApiServer
         if (delayMs == 0) delayMs = body.GetInt("delayMs", 0);
 
         var headers = body.GetStringDictionary("headers");
+        var variants = MockVariant.ParseList(body.RootElement, out var variantError);
+        if (variantError != null)
+        {
+            await WriteError(response, 400, variantError);
+            return;
+        }
 
         _context.MockResponse(
             urlPattern,
@@ -656,7 +663,8 @@ public partial class TrowserApiServer
             body: body.GetString("body"),
             method: body.GetString("method"),
             headers: headers,
-            delayMs: delayMs
+            delayMs: delayMs,
+            variants: variants
         );
 
         await WriteSuccess(response, new
@@ -665,6 +673,7 @@ public partial class TrowserApiServer
             statusCode,
             method = body.GetString("method"),
             delayMs,
+            variants = variants?.Count ?? 0,
             totalMocks = _context.GetMockRules().Count
         });
     }

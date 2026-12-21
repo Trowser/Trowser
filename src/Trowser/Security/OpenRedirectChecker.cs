@@ -248,7 +248,7 @@ public sealed class OpenRedirectChecker
         {
             var adaptiveSent = await RunAdaptiveBypassPhaseAsync(
                 pt, probeHost, origin, baselineFetch, baselineSignals, timeout,
-                probeDirectBlocked, payloads, findings, ct);
+                probeDirectBlocked, payloads, findings, options.MaxAdaptivePayloads, ct);
             sent += adaptiveSent;
             if (adaptiveSent > 0 && findings.Count > 0)
                 openRedirectConfirmed = true;
@@ -293,6 +293,7 @@ public sealed class OpenRedirectChecker
         bool probeDirectBlocked,
         List<string> basePayloads,
         List<OpenRedirectFinding> findings,
+        int maxPayloads,
         CancellationToken ct)
     {
         var prefixes = await CollectAllowlistedPrefixesAsync(pt, probeHost, origin);
@@ -311,7 +312,7 @@ public sealed class OpenRedirectChecker
         _log($"  adaptive: {orderedPrefixes.Count} prefix candidates ({validated.Count} validated), probing bypasses", "#888888");
 
         var sent = 0;
-        var cap = MaxAdaptivePayloadsPerCandidate;
+        var cap = maxPayloads > 0 ? Math.Min(maxPayloads, MaxAdaptivePayloadsPerCandidate) : MaxAdaptivePayloadsPerCandidate;
         var foundBypass = false;
 
         foreach (var prefix in orderedPrefixes)
@@ -767,6 +768,8 @@ public sealed class OpenRedirectOptions
     public bool IncludeDomDiscovery { get; init; } = true;
     /// <summary>Include javascript:/data: payloads and log filter bypass insights (default on).</summary>
     public bool IncludeAdaptiveBypasses { get; init; } = true;
+    /// <summary>Cap on allowlist-bypass payloads per parameter once a plain off-site URL was refused. Validated prefixes go first.</summary>
+    public int MaxAdaptivePayloads { get; init; } = 80;
     /// <summary>After open redirect confirmed, probe file:// and internal IPs for SSRF escalation (default on).</summary>
     public bool IncludeSsrfEscalationProbes { get; init; } = true;
     /// <summary>

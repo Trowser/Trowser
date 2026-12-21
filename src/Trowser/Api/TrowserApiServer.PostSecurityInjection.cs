@@ -764,7 +764,8 @@ internal async Task<object> BuildSecuritySstiPolyglotScanAsync(JsonBody body)
             IncludeScaffold = body.GetBool("includeScaffold", true),
             IncludeBrowserCookies = body.GetBool("includeBrowserCookies", true),
             Paths = body.GetStringArray("paths")?.ToList(),
-            Params = body.GetStringArray("params")?.ToList()
+            Params = body.GetStringArray("params")?.ToList(),
+            MaxObservedWrites = body.GetInt("maxObservedWrites", 0)
         };
 
         try

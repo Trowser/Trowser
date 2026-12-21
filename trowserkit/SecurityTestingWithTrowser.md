@@ -188,7 +188,7 @@ Use when playbooks are insufficient, you need full control, or you are **drillin
 - [ ] Run `POST /api/audit-all` for a broad **page-health** baseline (a11y, perf, SEO, OWASP rollup modules — heavier than security-only)
 - [ ] Or run **`POST /api/security`** — **security overview** (Quicktest **1 Security Scan**): judged FAIL / WARN / INFO / NOT TESTED across sections — secrets, Retire.js, headers (CSP graded), login cookies, session (URLs/JWT/storage), transport, CORS, private-data cache (needs login), exposed files, clickjacking, HTTP methods, DOM leads, Shadow sitewide. Default **`safetyMode`: `"safe"`** (GET/HEAD/OPTIONS/TRACE only). Retire.js only: **`POST /api/security/js-libraries`**. Deeper credential sweep: **`POST /api/security/secrets-harvest`** (separate memory/triage). Logout: Quicktest **4 Total Logout Test**, not the overview.
 - [ ] Or run individual scans: `/api/security/headers`, `/api/security/cookies`, `/api/security/cors`, **`/api/security/xss`** (passive DOM sink/source audit — not active probing), **`/api/security/dom-xss-audit`** (first-choice **active DOM XSS** on the **current page**: passive patterns + dom-flow probe + trace-input on query/hash — one call), **`/api/security/xss-scan`** (alias **`/api/security/xss-dom-audit`** — **not** the same as `dom-xss-audit`; reflected HTTP + optional stored + lighter DOM navigation probes from the network log), **`/api/security/trace-input`** (single-parameter precision / form fields / one-off repro after a finding), `/api/security/mixed-content`, `/api/security/source-maps`, `/api/security/storage`, `/api/security/firewall-test`, `/api/third-party`, `/api/security/methods`, `/api/security/discover`, `/api/security/path-traversal`, `/api/security/csrf`
-- [ ] Run `POST /api/security/active-scan` — detects SQLi, IDOR (path params), method enumeration, CSRF in one call
+- [ ] Run `POST /api/security/active-scan` (Quicktest **3 Active Scan**) — bounded injection, access-enforcement and IDOR pass over the endpoints you browsed; read `verdict`, `findings[].verified`, `triggers[]` and `notAttempted[]` (see **High-Value Security APIs**)
 - [ ] Run `POST /api/security/secrets-harvest` — unified leak scan (session JS, inline/SSR state, cookies/storage, network, page text; rule pack + `role: leak` vs context); browse first, check `coverage` WARNs, triage false positives via `POST /api/security/secrets-harvest/triage`
 - [ ] Run `POST /api/security/nuclei-scan` — embedded exposure templates; add **`templatesDir`** for app-specific YAML (see Nuclei below)
 - [ ] Check identity state: `GET /api/session/identity` — shows current session info and cookies
@@ -476,7 +476,22 @@ Same engine as Quicktest **1 Security Scan** and scripting `PrintSecurityOvervie
 
 These newer APIs provide the deepest security insights and should be run after populating the network log.
 
-**`POST /api/security/active-scan`** — Composite scanner that detects SQLi, IDOR (path parameters), HTTP method enumeration, CSRF, SSTI, open redirects, and mass assignment from the network log. Returns severity-rated findings. Best run after browsing 5–10 pages. Use **`payloadProfile`: `"big"`** when SecLists/PayloadsAllTheThings corpora are installed (`corpora/` beside the exe or `%TROWSER_CORPORA%`); response echoes `payloadProfile` + `corporaAvailable`.
+**`POST /api/security/active-scan`** — Engine of Quicktest **3 Active Scan**. Ranks the endpoints in the network log, tests the best ones inside a request budget, and judges every result with one confidence policy (FAIL / lead / info). Best run after browsing 5–10 pages, including a login, a search and a record lookup. Use **`payloadProfile`: `"big"`** when SecLists/PayloadsAllTheThings corpora are installed (`corpora/` beside the exe or `%TROWSER_CORPORA%`); response echoes `payloadProfile` + `corporaAvailable`.
+
+How the checks decide, so you know what a result means:
+
+- **One insertion-point model.** Query, form and JSON fields — including **nested JSON paths and numeric JSON fields** — plus one id-shaped path segment (`/orders/42`). Payloads are built from the value the parameter really had in traffic, not a fixed `1`.
+- **Probe once, route many.** One canary and metacharacter probe per insertion point learns reflection, reflection context and quote sensitivity; XSS and SSTI on that point share it instead of re-baselining.
+- **Responses are compared as attribute vectors** (status, content kind, structure, line/word counts, reflections), after two baselines mark what varies anyway. A difference must repeat with the probe order swapped. A page with a timestamp or request id no longer fakes a differential — and when nothing is stable the differential check makes no claim rather than guessing.
+- **Random operands, not constants.** SSTI, CSTI, SQLi boolean pairs and command-injection arithmetic use random numbers inside random delimiters, so a page that already shows `49` is not a hit.
+- **Verified findings.** `findings[].verified: true` means a second, independent request proved it (`verification` says how): a second SQLi technique or an `ORDER BY` column check, browser execution for reflected XSS, a random-operand repeat, a time-regression fit. Verified findings are `confirmed`; a single heuristic signal stays a lead.
+- **Technology fingerprint.** `fingerprint` (database, OS, template engine, framework, WAF), learned from traffic and error pages and remembered per host, decides which payload families run **first**. It never removes a family.
+- **Trigger-gated checks.** `trusted-header-bypass`, `cookie-prefix-bypass`, `forced-error`, `xssi`, `cors`, `graphql`, `websocket`, `sse`, `http-methods`, `missing-parameter` and `swaggering` run only when traffic shows their signal (a 401/403, a `__Host-` cookie, a `/graphql` URL, a WebSocket, an OpenAPI document, …). `triggers[]` lists each signal and whether it fired; an unfired trigger costs nothing and means *not tested*, not *clean*. `missing-parameter` and `swaggering` write, so they need `allowWrites` and `thorough`.
+- **Access enforcement is one check with two mechanisms:** authenticated GETs replayed with no credentials and with a garbage (`alg:none`) token, compared by response shape — not byte equality. It replaces running `auth-enforcement` and `fail-open` separately inside the scan.
+- **Depth.** Time-based SQLi and command injection run in `thorough` only, and LDAP injection is `thorough`-only too. `notAttempted[]` names what Active Scan leaves out on purpose (rate-limit, race, ReDoS, cache poisoning, smuggling, auth lifecycle, …) and what to run instead.
+- **Cost.** `scannerCosts[]` and `checkCosts[]` report requests and milliseconds per scanner and per check; use them to choose `checks` / `skipChecks` for a re-run. `retest: true` re-runs only the findings still open from the last scan of the host.
+
+Parameters and every response field: [trowser-api-reference.md](trowser-api-reference.md) (`POST /api/security/active-scan`).
 
 **`POST /api/security/secrets-harvest`** — Unified credential scan across the session's JS (captured bodies reused), inline scripts and SSR blobs, cookies/storage, network responses and request URLs/headers, page text, and (under `safetyMode: "active"`) refetched bundles and source maps. A data-driven **rule pack** (`secrets-rules.yaml` + optional user rules) classifies provider-format secrets, context-gated keys, and public-by-design keys; a strict generic `key=value` rule runs last on first-party sources only (capped at medium). Each finding has **`role`**: `leak` (fix these) vs `context` (session JWTs, browser keys, integration inventory). Cleanliness and **`POST /api/audit-all`** use **`leakCount`** / `isLeakFree` — context rows do not fail the step. **`coverage`** reports script discovery/scans, time budget, and error-page detection; heed WARN lines before trusting a clean pass. Per-host **memory** (`fingerprint`, `isNew`, triage) via `GET /api/security/secrets-harvest/memory` and `POST /api/security/secrets-harvest/triage` (local state only; allowed in `--safe`). Parameters and response fields: [trowser-api-reference.md](trowser-api-reference.md#post-apisecuritysecrets-harvest).
 
@@ -724,6 +739,8 @@ POST /api/security/verify {"safetyMode":"active", "renderUrl":"https://target/pa
 ### IDOR Testing
 Use `/api/fetch/batch` with `concurrent:true` to test many IDs in parallel while keeping the browser session. Test boundary values: `0, -1, 1, 999999, 2147483647, 2147483648`.
 
+Active Scan's IDOR check uses ids it **saw in traffic** for the same path template (so GUID endpoints are tested with a real id and a near neighbour, not `1` and `2`), and runs a **finite-set** control: two ids far beyond the data set must return matching "not found" responses. If they differ, the endpoint transforms the id rather than looking up a record, and no IDOR is reported. Its IDOR findings stay **leads** — confirm with a second identity (`authz/diff`, `peer/fetch`).
+
 Alternatively, use `/api/intercept` + `/api/intercept/continue` with URL modification — more natural for intercepting and modifying live requests.
 
 ### Brute-Force / Account Lockout
@@ -769,6 +786,14 @@ Omitting `Submit=Submit` often yields a silent false negative (identical empty f
 - `blind-boolean-suspected` — response diverged from baseline on a tautology-looking payload (heuristic).
 - `blind-boolean-confirmed` — a configured truthy/falsy pair (`1 AND 1=1` vs `1 AND 1=2`, including `--` variants) produced **different** noise-stripped bodies **after neutralizing payload echo**, with a content oracle (one side near the successful baseline). Equal stripped bodies, shared CSRF-fail clusters, or CSRF-rejected baselines → not confirmed. GET forms with CSRF query tokens refresh the token per probe.
 - **MySQL coercion FP note:** pairs that only differ because the payload string is reflected in a form `value=` attribute are **not** confirmed. Prefer error-based signatures or a clear content oracle (row present vs absent) before claiming blind boolean SQLi.
+
+**Active Scan SQLi oracles** (in addition to the `sqli-scan` tiers above):
+- **Expression-based** — for a numeric parameter with value `n`, `(n+r)-r` must behave like `n` and the same expression for another id must behave like that id, with random `r`, in two rounds. No quote, no error and no echo needed; a string parameter cannot pass both sides.
+- **Random-operand boolean pair** — the true/false pair uses random numbers and must hold in two rounds with the send order swapped, through the attribute-vector comparison.
+- **Dummy-error control** — when SQL-free punctuation produces the same database error, the error-based claim is dropped (the app errors on any odd input).
+- **Verification** — two different mechanisms on one parameter verify each other; a lone mechanism gets an `ORDER BY` column check (low index matches the baseline, high one does not). `thorough` adds time-based SQLi through the timing regression (see *Timing confirmation* below) when nothing else hit.
+
+**Command injection** (`cmd-canary`, also inside Active Scan) sends Unix, Windows `cmd` and PowerShell families: a random arithmetic expression in random delimiters (the computed product is the proof), `id`, `vol`, `type C:\Windows\win.ini` (`[fonts]`), and `Get-Alias gci`. Sleep payloads (`sleep`, `ping -n`, `Start-Sleep`) run only in the time tier, ordered by the detected OS.
 
 **False-negative checklist** (after a “clean” injection / redirect scan):
 1. Missing `Submit` / sibling form fields / CSRF token in the probe
@@ -922,7 +947,8 @@ POST /api/security/ssrf-scan {"safetyMode":"active", "request":{"url":"https://t
 **Best practices:**
 - Browse extensively first — discovery mode only finds parameters already in the network log.
 - For XML endpoints, test XXE manually (the SSRF scanner does not inject XML entity payloads).
-- Use `includeCallbackProbes:true` with `POST /api/security/callbacks {"mode":"start"}` for OOB detection.
+- Use `includeCallbackProbes:true` with `POST /api/security/callbacks {"mode":"start"}` for OOB detection. That detector watches the **browser's** network log: it catches blind XSS and DOM-driven fetches, never a server-side fetch.
+- For **server-side** (blind) SSRF, give Active Scan an external receiver: `collaboratorUrl` with a `{canary}` placeholder (Burp Collaborator, interactsh, your own server), e.g. `"collaboratorUrl":"https://{canary}.oast.fun"`. Every URL-like parameter — by name or because its observed value is a URL — gets its own canary, listed in `oobProbes[]`. Trowser cannot read the receiver; match hits in its log against `oobProbes[].canary` to name the parameter. Without a receiver, SSRF findings stay leads.
 - Custom payloads via `"payloads":["http://169.254.169.254/","http://internal:8080/"]` for targeted internal service scanning.
 - Set `includeInternalIps`, `includeProtocolHandlers`, `includeCallbackProbes` to `false` individually to isolate which payload class triggers findings.
 
@@ -1106,9 +1132,9 @@ Treat **HIGH/CRITICAL** as “needs proof” until corroborated:
 | Class | Require before CRITICAL |
 |-------|-------------------------|
 | XSS | Sink reach **or** reflection + causal Dom — not residual markers alone |
-| Command injection | Shell-output canary (`cmd-canary`) — `uid=` / `gid=` / Windows IP style output; not SQLi on `cmd`/`exec`. Browser **callback** hits and URL **reflection** are **info** (client-side signal), not server RCE |
+| Command injection | Shell-output canary (`cmd-canary`) — computed random arithmetic, `uid=` / `gid=`, Windows `vol` / `win.ini` (`[fonts]`) / `Get-Alias` output, or a time-regression fit; not SQLi on `cmd`/`exec`. Browser **callback** hits and URL **reflection** are **info** (client-side signal), not server RCE |
 | File upload | Persistence / readback oracle — HTTP 200 on multipart to a render/SSTI sink is **not** upload RCE |
-| SQLi | Error signature, confirmed boolean pair, or auth-bypass heuristic — not a single length delta; use collapsed `findings` + `details.findingGroups` (payload catalogs), not one alert per payload |
+| SQLi | Error signature (that the dummy control did not also produce), confirmed boolean pair, expression-based hit, or auth-bypass heuristic — not a single length delta. In Active Scan prefer `verified: true` (second technique or `ORDER BY`). Use collapsed `findings` + `details.findingGroups` (payload catalogs), not one alert per payload |
 
 When cmd-canary and SQLi both fire on the same parameter, **keep RCE** and drop the SQLi finding (class arbitration).
 
@@ -1187,7 +1213,7 @@ API behavior: severity is capped to **info** for residual markers; inert script-
 
 **Triage:**
 
-1. Prefer `blind-boolean-confirmed` (noise-stripped hash split after payload-echo neutralization) or SQL error signatures.
+1. Prefer `blind-boolean-confirmed` (noise-stripped hash split after payload-echo neutralization) or SQL error signatures. Active Scan's boolean pairs use random operands, two rounds and swapped order, so an echo-only difference does not repeat.
 2. Treat length-only differentials without confirmation as tentative.
 3. Use `details.findingGroups` / `extra.payloads` — one group per `(endpoint, param, class)`, not one finding per payload.
 
@@ -1272,7 +1298,7 @@ Quicktest **3 HttpSmuggling** asserts confirmed-only. One scan per origin is eno
 
 **Symptom:** **`rce-indicator`** high from callback URL in the response, or OOB hits from unrelated blind XSS/SSRF in the network log.
 
-**Triage:** **`callback-reflection`** and browser **`callback-browser-hit`** ( `/probe-cmd-*` only) are **info**. **`command-injection`** with weak strings (`Linux`, `/bin/` in stack traces) is **medium**; reserve **critical** for `uid=` / `gid=` / clear shell output. Timing tier requires a **confirmed** second slow sample vs baseline.
+**Triage:** **`callback-reflection`** and browser **`callback-browser-hit`** ( `/probe-cmd-*` only) are **info**. Weak strings (`Linux`, `/bin/`, `PING`, `TTL=`) are no longer indicators at all; reserve **critical** for computed arithmetic, `uid=` / `gid=`, `[fonts]` from `win.ini`, or other clear shell output. The timing tier needs the response time to follow the requested sleep length (see *Timing confirmation*), not one slow response.
 
 #### Session fixation on CSRF or analytics cookies
 
@@ -1280,17 +1306,22 @@ Quicktest **3 HttpSmuggling** asserts confirmed-only. One scan per origin is eno
 
 **Triage:** CSRF/analytics names are excluded; unchanged pre-login cookies are ignored when a **new** session-like cookie appeared at login. File fixation only on the cookie that **should** have rotated.
 
-#### Single-sample timing (ReDoS, deserialization, Next.js RSC sleep)
+#### Timing confirmation (SQLi, command injection, ReDoS, deserialization, Next.js RSC)
 
-**Symptom:** One slow response → **`redos-suspected`**, deserialization timing, or Next.js **`flight_sleep`**.
+**Symptom:** One slow response → time-based SQLi or command injection, **`redos-suspected`**, deserialization timing, or Next.js **`flight_sleep`**.
 
-**Triage:** These probes **replay** control + attack once before filing. ReDoS confirmation uses a **same-length benign** control string (no `!`). Do not escalate on a single transient latency spike you reproduced manually once — require the scanner’s confirmed delta or reproduce twice yourself.
+**Triage:** One slow response is never filed. Two confirmation shapes:
+
+- **Sleep payloads** (SQL `SLEEP(n)`, shell `sleep n` / `ping -n` / `Start-Sleep`) alternate a low and a high requested delay, at most 6 requests, and need the measured time to follow the requested time on a straight line (correlation ≥ 0.8, slope 0.8–1.2). A first short request that is already slow refutes it. `thorough` only.
+- **Fixed-cost payloads** (ReDoS, parser bombs, gadget chains) alternate attack and control with the order swapped each round; every attack must be slower than every control by the threshold. ReDoS uses a **same-length benign** control string (no `!`).
+
+Time-based probes are skipped when the probe gate is in gentle mode or normal responses already take over 2 s. If you reproduce by hand, alternate attack and control and do it more than once.
 
 #### SSTI error signature already on the page
 
 **Symptom:** High SSTI “error signature” on every payload when the baseline HTML mentions `handlebars`, `twig`, or template engine names.
 
-**Triage:** Signatures present in the **baseline** are subtracted; escalate only when the indicator is **new** on the probe response (or use arithmetic **`49`/`56`** confirmation).
+**Triage:** Signatures present in the **baseline** are subtracted; escalate only when the indicator is **new** on the probe response. Evaluation is proven by the **random-operand** probe: a random product inside random delimiters per engine syntax (`{{a*b}}`, `${a*b}`, `<%= a*b %>`, `#{a*b}`, …), which also names the engine family. Constant payloads such as `{{7*7}}` only screen for error signatures now; a page that shows `49` is not a hit.
 
 ### `cmd-canary` request shape
 `{ "param": "command" }` is not a request and returns 400. Put `{{INJECT}}` (or `§INJECT§`) in `request.url` or the body. PowerShell prefers `{{INJECT}}`.

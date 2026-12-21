@@ -19,6 +19,8 @@ public static class CorsSweep
         public int TimeoutMs { get; set; } = 12_000;
         public bool IncludeBrowserCookies { get; set; } = true;
         public bool IncludeCredentialsProbe { get; set; } = true;
+        /// <summary>Send GET probes only (no empty-body POST), for scans that must not change state.</summary>
+        public bool GetOnly { get; set; }
         /// <summary>Wall-clock budget for the sweep (0 = no limit).</summary>
         public int MaxSeconds { get; set; }
     }
@@ -201,7 +203,7 @@ public static class CorsSweep
             ($"https://attacker.{pageUri.Host}", "subdomain-attack"),
         };
 
-        foreach (var httpMethod in new[] { "GET", "POST" })
+        foreach (var httpMethod in options.GetOnly ? new[] { "GET" } : new[] { "GET", "POST" })
         {
             foreach (var (origin, label) in probeOrigins)
             {

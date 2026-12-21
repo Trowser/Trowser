@@ -1010,7 +1010,8 @@ public static class HttpSecurityProbes
         bool includeOrmClosurePayloads = false,
         CancellationToken ct = default,
         string? depth = null,
-        PayloadProfile payloadProfile = PayloadProfile.Small)
+        PayloadProfile payloadProfile = PayloadProfile.Small,
+        IReadOnlyList<string>? preferDbms = null)
     {
         var screening = await RunSqliScanAsync(
             ctx, urlTemplate, method, headers, bodyTemplate,
@@ -1021,9 +1022,20 @@ public static class HttpSecurityProbes
         if (!SqliScreeningShowsSignal(screening))
             return screening;
 
-        var extended = PayloadCatalog.ResolveWithFallback("sqli-basic", DefaultSqliPayloads, payloadProfile)
-            .Where(p => !ScreeningSqliPayloads.Contains(p, StringComparer.Ordinal))
+        // Error text seen in screening is stronger evidence than the run's fingerprint, so it goes first.
+        var dbms = SqliEnginesSeen(screening)
+            .Concat(preferDbms ?? [])
+            .Distinct(StringComparer.OrdinalIgnoreCase)
             .ToList();
+        var extended = OrderSqliPayloadsByDbms(
+            PayloadCatalog.ResolveWithFallback("sqli-basic", DefaultSqliPayloads, payloadProfile)
+                .Where(p => !ScreeningSqliPayloads.Contains(p, StringComparer.Ordinal)),
+            dbms);
+        if (screening.Rows.Any(r => r.SqlHits.Count > 0))
+        {
+            extended.AddRange(BuildUnionColumnLadderPayloads(SignalUnionColumnMax)
+                .Where(p => !extended.Contains(p, StringComparer.Ordinal)));
+        }
         if (includeOrmClosurePayloads)
             extended.AddRange(OrmClosureSqliPayloads);
         if (includeTimeBased)
@@ -1119,6 +1131,55 @@ public static class HttpSecurityProbes
 
         return false;
     }
+
+    /// <summary>UNION column ladder depth sent when screening produced a database error (signal only).</summary>
+    internal const int SignalUnionColumnMax = 6;
+
+    /// <summary>Database family a payload only works on, or null for generic SQL.</summary>
+    internal static string? SqliPayloadDbms(string payload)
+    {
+        if (payload.Contains("pg_sleep", StringComparison.OrdinalIgnoreCase)) return "postgres";
+        if (payload.Contains("WAITFOR", StringComparison.OrdinalIgnoreCase)
+            || payload.Contains("CONVERT(int", StringComparison.OrdinalIgnoreCase)
+            || payload.Contains("@@version", StringComparison.OrdinalIgnoreCase)) return "mssql";
+        if (payload.Contains("DBMS_PIPE", StringComparison.OrdinalIgnoreCase)
+            || payload.Contains("FROM dual", StringComparison.OrdinalIgnoreCase)) return "oracle";
+        if (payload.Contains("SLEEP(", StringComparison.OrdinalIgnoreCase)
+            || payload.Contains("extractvalue", StringComparison.OrdinalIgnoreCase)
+            || payload.Contains("updatexml", StringComparison.OrdinalIgnoreCase)
+            || payload.TrimEnd().EndsWith('#')) return "mysql";
+        return null;
+    }
+
+    /// <summary>
+    /// Orders payloads for the detected databases: their family first and in full, generic SQL next, and every
+    /// other family cut to its first payload. With no detected database the list keeps its order.
+    /// </summary>
+    internal static List<string> OrderSqliPayloadsByDbms(IEnumerable<string> payloads, IReadOnlyList<string>? dbms)
+    {
+        var list = payloads.ToList();
+        if (dbms == null || dbms.Count == 0) return list;
+        var preferred = new List<string>();
+        var generic = new List<string>();
+        var others = new List<string>();
+        var otherFamiliesKept = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var p in list)
+        {
+            var family = SqliPayloadDbms(p);
+            if (family == null) generic.Add(p);
+            else if (dbms.Contains(family, StringComparer.OrdinalIgnoreCase)) preferred.Add(p);
+            else if (otherFamiliesKept.Add(family)) others.Add(p);
+        }
+        return [.. preferred, .. generic, .. others];
+    }
+
+    /// <summary>Database families named by the error signatures in a scan, in order of first appearance.</summary>
+    internal static List<string> SqliEnginesSeen(SqliScanResult result) =>
+        result.Rows.SelectMany(r => r.SqlHits)
+            .Select(h => Probing.TechProfile.DbmsLabel(h.Engine))
+            .OfType<string>()
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .ToList();
 
     private static async Task<string> ServerSideHttpAsFetchJsonAsync(
         AutomationContext ctx,
@@ -1347,7 +1408,7 @@ public static class HttpSecurityProbes
     /// Replace fuzz-style markers in the body. JSON templates substitute inside string values only.
     /// Form-urlencoded templates parse fields, substitute at markers, and URL-encode values.
     /// </summary>
-    private static string? SubstituteSqliBody(string? bodyTemplate, string value, Dictionary<string, string>? headers = null)
+    internal static string? SubstituteSqliBody(string? bodyTemplate, string value, Dictionary<string, string>? headers = null)
     {
         if (bodyTemplate == null) return null;
         var trimmed = bodyTemplate.TrimStart();
@@ -3626,7 +3687,7 @@ public static class HttpSecurityProbes
             || body.Contains("\"access_token\":", StringComparison.Ordinal);
     }
 
-    internal readonly record struct FetchParseResult(int Status, string Body, bool Ok, string? Location);
+    internal readonly record struct FetchParseResult(int Status, string Body, bool Ok, string? Location, string? ContentType = null);
 
     internal static FetchParseResult ParseFetchJsonFull(string json)
     {
@@ -3642,7 +3703,17 @@ public static class HttpSecurityProbes
             string? location = null;
             if (root.TryGetProperty("location", out var loc) && loc.ValueKind == JsonValueKind.String)
                 location = loc.GetString();
-            return new FetchParseResult(status, body, ok, location);
+            string? contentType = null;
+            if (root.TryGetProperty("headers", out var h) && h.ValueKind == JsonValueKind.Object)
+            {
+                foreach (var p in h.EnumerateObject())
+                {
+                    if (!p.Name.Equals("content-type", StringComparison.OrdinalIgnoreCase)) continue;
+                    contentType = p.Value.ValueKind == JsonValueKind.String ? p.Value.GetString() : p.Value.ToString();
+                    break;
+                }
+            }
+            return new FetchParseResult(status, body, ok, location, contentType);
         }
         catch
         {

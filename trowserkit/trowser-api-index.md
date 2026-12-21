@@ -3,7 +3,7 @@
 Quick-scan table of contents for all Trowser REST endpoints and MCP tools.
 No arguments — just method, path, and one-line purpose.
 
-> **Auto-generated** from `TrowserApiServer*.cs` and `McpHandler.ToolDefinitions.cs` on 2026-12-15.
+> **Auto-generated** from `TrowserApiServer*.cs` and `McpHandler.ToolDefinitions.cs` on 2026-12-21.
 > Do not edit by hand — run `scripts/generate-api-index.ps1` after API changes.
 > Full details: [trowser-api-reference.md](trowser-api-reference.md) · Doc map: [DOCUMENTATION.md](../DOCUMENTATION.md)
 
@@ -390,7 +390,7 @@ No arguments — just method, path, and one-line purpose.
 | POST | `/api/security/sse-audit` | POST /api/security/sse-audit — security sse audit |
 | POST | `/api/security/ssrf-orchestrator` | SSRF orchestrator: scaffold paths + ssrf-scan + open-redirect escalation + jwt-header-abuse + callback poll + chain-analyze. |
 | POST | `/api/security/ssrf-scan` | SSRF scanner: injects internal IPs, cloud metadata URLs, protocol handlers, and callback probe URLs into URL-like parame… |
-| POST | `/api/security/ssti-polyglot-scan` | **Fast reflected SSTI** probe: single GET **polyglot** payload `${7*7}{{7*7}}<%=7*7%> |
+| POST | `/api/security/ssti-polyglot-scan` | **Fast reflected SSTI** probe: one GET **polyglot** carrying a random-operand expression per engine syntax (`${a*b}`, `{… |
 | POST | `/api/security/ssti-scan` | SSTI scan with **unified findings**. |
 | POST | `/api/security/ssti-stored-scan` | **Stored SSTI**: POST template payload to profile-shaped fields (`bio`, `about`, `signature`, …), then **GET readback**… |
 | POST | `/api/security/storage` | Web storage security audit: tokens, PII, JWTs, HTML/XSS risk in localStorage/sessionStorage |
@@ -840,7 +840,7 @@ No arguments — just method, path, and one-line purpose.
 | `browser_security_sse_audit` | POST /api/security/sse-audit | Audit Server-Sent Events: CORS/credentials screening, sensitive data in events, dangerous EventSource handlers, |
 | `browser_security_ssrf_orchestrator` | POST /api/security/ssrf-orchestrator | SSRF orchestrator — one call runs scaffold paths + ssrf-scan (IMDSv2, cloud metadata headers) + |
 | `browser_security_ssrf_scan` | POST /api/security/ssrf-scan | SSRF scanner with unified findings (severity/confidence/tier/endpoint/param/nextActions). |
-| `browser_security_ssti_polyglot_scan` | POST /api/security/ssti-polyglot-scan | Fast reflected SSTI probe: single GET polyglot payload (${7*7}{{7*7}}<%=7*7%>#{7*7}) across common search/render paths. |
+| `browser_security_ssti_polyglot_scan` | POST /api/security/ssti-polyglot-scan | Fast reflected SSTI probe: one GET carrying random-operand expressions per engine syntax in random delimiters, across ob… |
 | `browser_security_ssti_scan` | POST /api/security/ssti-scan | SSTI scan with unified findings. Discovers injectable parameters from network log or probes explicit request template. |
 | `browser_security_ssti_stored_scan` | POST /api/security/ssti-stored-scan | Stored SSTI: POST template payload to profile fields, GET readback for 13289 marker (137*97). |
 | `browser_security_storage` | POST /api/security/storage | Audit localStorage and sessionStorage for security issues. |

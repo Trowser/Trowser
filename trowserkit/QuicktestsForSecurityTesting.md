@@ -245,7 +245,7 @@ These quicktests send real requests to the server. They test for actual vulnerab
 
 ### Quicktest: 3 Active Scan
 
-**What it does:** A first-pass active scan of the endpoints you visited, in about three minutes. It ranks the requests in the network log (logins, searches and record lookups first, static files and telemetry last), tests the best 12, and stays inside a request budget (1000 by default). Checks: SQL injection (incl. login bypass), reflected and DOM XSS, command and template injection, path traversal, SSRF, open redirect, IDOR (read-only), CSRF, NoSQL and LDAP injection, cache keys, CSTI and JWT acceptance, plus an auth-enforcement replay (authenticated GETs repeated without credentials), and, in standard and thorough, Host-header injection and CRLF injection. SSTI is confirmed with a second random-number expression.
+**What it does:** A first-pass active scan of the endpoints you visited, in about three minutes. It ranks the requests in the network log (logins, searches and record lookups first, static files and telemetry last), tests the best 12, and stays inside a request budget (1000 by default). Checks: SQL injection (incl. login bypass), reflected and DOM XSS, command and template injection, path traversal, SSRF, open redirect, IDOR (read-only), CSRF, NoSQL injection, cache keys, CSTI and JWT acceptance, plus an auth-enforcement replay (authenticated GETs repeated without credentials), and, in standard and thorough, Host-header injection and CRLF injection, and in thorough only, LDAP injection. SSTI is confirmed with a second random-number expression.
 
 **Verdicts:**
 

@@ -203,6 +203,14 @@ public sealed class NosqlScanProbe
         LoginInjectionHelpers.LoginProbeResponse? baseline = null;
         LoginInjectionHelpers.LoginProbeResponse? noParamBaseline = null;
 
+        Task<LoginInjectionHelpers.LoginProbeResponse> SendQueryAsync(string value)
+        {
+            payloadsSent++;
+            return LoginInjectionHelpers.SendAsync(
+                _ctx, BuildQueryInjectionUrl(candidate.Url, candidate.ParamName, value), "GET", null, null, options.TimeoutMs,
+                followRedirects: true, options.IncludeBrowserCookies, ct);
+        }
+
         async Task<(LoginInjectionHelpers.LoginProbeResponse Baseline, LoginInjectionHelpers.LoginProbeResponse? NoParam)> EnsureBaselinesAsync()
         {
             if (baseline != null)
@@ -271,7 +279,10 @@ public sealed class NosqlScanProbe
 
             var (baseLine, noParam) = await EnsureBaselinesAsync();
             if (LoginInjectionHelpers.NosqlPairInjectionSuspected(
-                    falseResp, trueResp, baseLine, noParam, falseSw.ElapsedMilliseconds, trueSw.ElapsedMilliseconds, pair.Kind))
+                    falseResp, trueResp, baseLine, noParam, falseSw.ElapsedMilliseconds, trueSw.ElapsedMilliseconds, pair.Kind)
+                && (pair.Kind == NosqlInjectionPayloads.PayloadKind.TimePair
+                    || await PairReplayHoldsAsync(v => SendQueryAsync(v ?? "nosql-baseline-clean"),
+                        baseLine, falseResp, trueResp, pair.FalsePayload, pair.TruePayload)))
             {
                 _log($"  FLAG NoSQL: {candidate.ParamName} on {targetKey} ({pair.Kind})", "#F44747");
                 return (BuildFinding(candidate, trueUrl, $"{pair.FalsePayload} / {pair.TruePayload}", trueResp,
@@ -316,7 +327,9 @@ public sealed class NosqlScanProbe
                 followRedirects: true, options.IncludeBrowserCookies, ct);
 
             var (baseLine, noParam) = await EnsureBaselinesAsync();
-            if (LoginInjectionHelpers.NosqlPairInjectionSuspected(falseResp, trueResp, baseLine, noParam, kind: pair.Kind))
+            if (LoginInjectionHelpers.NosqlPairInjectionSuspected(falseResp, trueResp, baseLine, noParam, kind: pair.Kind)
+                && await PairReplayHoldsAsync(v => SendQueryAsync(v ?? "nosql-baseline-clean"),
+                    baseLine, falseResp, trueResp, pair.FalsePayload, pair.TruePayload))
             {
                 _log($"  FLAG NoSQL JSON-in-query: {candidate.ParamName} on {targetKey}", "#F44747");
                 return (BuildFinding(candidate, trueUrl, $"{pair.FalsePayload} / {pair.TruePayload}", trueResp,
@@ -373,7 +386,16 @@ public sealed class NosqlScanProbe
             var baseLine = await EnsureBaselineAsync();
             if (LoginInjectionHelpers.NosqlPairInjectionSuspected(
                     falseResp, trueResp, baseLine, falseElapsedMs: falseSw.ElapsedMilliseconds,
-                    trueElapsedMs: trueSw.ElapsedMilliseconds, kind: pair.Kind))
+                    trueElapsedMs: trueSw.ElapsedMilliseconds, kind: pair.Kind)
+                && (pair.Kind == NosqlInjectionPayloads.PayloadKind.TimePair
+                    || await PairReplayHoldsAsync(async v =>
+                    {
+                        payloadsSent++;
+                        TryInjectJsonStringField(candidate.BodyTemplate!, candidate.ParamName, v ?? "nosql-baseline", out var b);
+                        return await LoginInjectionHelpers.SendAsync(
+                            _ctx, candidate.Url, candidate.Method, candidate.Headers, b,
+                            options.TimeoutMs, followRedirects: true, options.IncludeBrowserCookies, ct);
+                    }, baseLine, falseResp, trueResp, pair.FalsePayload, pair.TruePayload)))
             {
                 _log($"  FLAG NoSQL JSON: {candidate.ParamName} on {candidate.Url}", "#F44747");
                 return (BuildFinding(candidate, candidate.Url, $"{pair.FalsePayload} / {pair.TruePayload}", trueResp,
@@ -451,7 +473,15 @@ public sealed class NosqlScanProbe
             var baseLine = await EnsureBaselineAsync();
             if (LoginInjectionHelpers.NosqlPairInjectionSuspected(
                     falseResp, trueResp, baseLine, falseElapsedMs: falseSw.ElapsedMilliseconds,
-                    trueElapsedMs: trueSw.ElapsedMilliseconds, kind: pair.Kind))
+                    trueElapsedMs: trueSw.ElapsedMilliseconds, kind: pair.Kind)
+                && await PairReplayHoldsAsync(async v =>
+                {
+                    payloadsSent++;
+                    var b = InjectionFormBody.ReplaceFormField(candidate.BodyTemplate!, candidate.ParamName, v ?? "nosql-baseline");
+                    return await LoginInjectionHelpers.SendAsync(
+                        _ctx, candidate.Url, candidate.Method, candidate.Headers, b,
+                        options.TimeoutMs, followRedirects: true, options.IncludeBrowserCookies, ct);
+                }, baseLine, falseResp, trueResp, pair.FalsePayload, pair.TruePayload))
             {
                 _log($"  FLAG NoSQL form: {candidate.ParamName} on {candidate.Url}", "#F44747");
                 return (BuildFinding(candidate, candidate.Url, $"{pair.FalsePayload} / {pair.TruePayload}", trueResp,
@@ -482,6 +512,32 @@ public sealed class NosqlScanProbe
         }
 
         return (null, payloadsSent);
+    }
+
+    /// <summary>
+    /// Replay check for a pair hit: a second baseline marks the attributes that vary anyway, then the pair is
+    /// sent again in swapped order. Each side must repeat itself and the two sides must still differ on a
+    /// stable attribute. Returns true when it cannot judge (nothing stable) so the heuristic verdict stands.
+    /// </summary>
+    internal static async Task<bool> PairReplayHoldsAsync(
+        Func<string?, Task<LoginInjectionHelpers.LoginProbeResponse>> send,
+        LoginInjectionHelpers.LoginProbeResponse baseline,
+        LoginInjectionHelpers.LoginProbeResponse falseResp,
+        LoginInjectionHelpers.LoginProbeResponse trueResp,
+        string falsePayload,
+        string truePayload)
+    {
+        Probing.ResponseModel M(LoginInjectionHelpers.LoginProbeResponse r) => Probing.ResponseModel.Build(
+            r.Status, r.Headers.TryGetValue("Content-Type", out var ct) ? ct : null, r.Body, falsePayload, truePayload);
+
+        var baseline2 = await send(null);
+        var unstable = Probing.ProbeOracle.UnstableAttributes(M(baseline), M(baseline2));
+        if (Probing.ProbeOracle.NothingStable(unstable)) return true;
+        var true2 = await send(truePayload);
+        var false2 = await send(falsePayload);
+        return Probing.ProbeOracle.Compare(M(true2), M(false2), unstable).Differs
+               && !Probing.ProbeOracle.Compare(M(trueResp), M(true2), unstable).Differs
+               && !Probing.ProbeOracle.Compare(M(falseResp), M(false2), unstable).Differs;
     }
 
     private static NosqlFinding BuildFinding(

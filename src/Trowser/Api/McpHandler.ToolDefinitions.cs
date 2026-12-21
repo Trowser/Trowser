@@ -1175,7 +1175,7 @@ public partial class McpHandler
             )),
 
         Tool("browser_security_ssti_polyglot_scan",
-            "Fast reflected SSTI probe: single GET polyglot payload (${7*7}{{7*7}}<%=7*7%>#{7*7}) across common search/render paths. " +
+            "Fast reflected SSTI probe: one GET carrying random-operand expressions per engine syntax in random delimiters, across observed and common search/render paths. " +
             "REST: POST /api/security/ssti-polyglot-scan. Requires safetyMode: active.",
             Schema(
                 ("safetyMode", SStr("Safety mode: passive | safe | active (required) | aggressive. Default: safe")),
@@ -1186,7 +1186,8 @@ public partial class McpHandler
                 ("includeScaffold", SBool("Include built-in paths (default true)")),
                 ("includeBrowserCookies", SBool("Merge WebView cookies (default true)")),
                 ("paths", SArr("Optional path list (e.g. /search)")),
-                ("params", SArr("Optional query parameter names"))
+                ("params", SArr("Optional query parameter names")),
+                ("maxObservedWrites", SInt("Replay up to N recorded same-origin POST/PUT/PATCH writes with the polyglot in one text field, then read back (default 0 = off; writes data)"))
             )),
 
         Tool("browser_security_ssti_stored_scan",
@@ -2091,9 +2092,10 @@ public partial class McpHandler
                 ("skipPaths", SArr("Never test paths matching these globs (alias excludePaths)")),
                 ("knownPublicIds", SArr("Path globs of resources that are public by design (e.g. /api/products/*); IDOR findings there are not reported")),
                 ("allowWrites", SBool("Allow checks that write data: stored XSS/SSTI, mass assignment, BFLA admin, prototype pollution, JSON CSRF replays (default false; test systems only)")),
-                ("checks", SArr("Run only these checks: sqli, sqli-login, xss, xss-dom, xss-stored, cmd, ssti, ssti-stored, path-traversal, ssrf, open-redirect, idor, csrf, nosql, ldap, cache, passive, csti, parser-probe, nextjs-rsc, jwt, mass-assignment, bfla, prototype-pollution, cache-deception, deserialization, file-upload, rest-scaffold, path-filter-bypass, auth-bypass-pivot, auth-enforcement, host-header, crlf")),
+                ("checks", SArr("Run only these checks: sqli, sqli-login, xss, xss-dom, xss-stored, cmd, ssti, ssti-stored, path-traversal, ssrf, open-redirect, idor, csrf, nosql, ldap, cache, passive, csti, parser-probe, nextjs-rsc, jwt, mass-assignment, bfla, prototype-pollution, cache-deception, deserialization, file-upload, rest-scaffold, path-filter-bypass, auth-bypass-pivot, auth-enforcement, host-header, crlf, trusted-header-bypass, cookie-prefix-bypass, forced-error, xssi, cors, graphql, websocket, sse, http-methods, missing-parameter, swaggering (the last two need allowWrites and thorough depth)")),
                 ("skipChecks", SArr("Leave out these checks (same names as checks)")),
                 ("callbackDomain", SStr("Out-of-band domain you control for SSRF callback probes (default: built-in detector domain)")),
+                ("collaboratorUrl", SStr("External OOB receiver URL with a {canary} placeholder (e.g. https://{canary}.oast.fun); each URL-like param gets a unique canary, listed in oobProbes")),
                 ("retest", SBool("Re-test only what the last active scan of this host found and still open (same checks and endpoints), to confirm a fix")),
                 ("minConfidence", SStr("Lowest confidence that gets verdict fail: confirmed (default) | likely | tentative")),
                 ("activeScanDefaults", SBool("Use the active-scan defaults above (default true). false = earlier wide scan: all scanners, no budget or endpoint cap")),
@@ -3414,7 +3416,28 @@ public partial class McpHandler
                     ["description"] = "Response headers as key-value pairs",
                     ["additionalProperties"] = new Dictionary<string, object> { ["type"] = "string" }
                 }),
-                ("delay", SInt("Artificial delay in ms before responding"))
+                ("delay", SInt("Artificial delay in ms before responding")),
+                ("variants", new Dictionary<string, object>
+                {
+                    ["type"] = "array",
+                    ["description"] = "Request-matched responses tried in order before status/body. match = regex over the URL-decoded URL + newline + request body (form bodies decoded too). body and header values are templates: {{match}} (group 1), {{1}}..{{9}}, {{match:html}}, {{product}} (group1*group2).",
+                    ["items"] = new Dictionary<string, object>
+                    {
+                        ["type"] = "object",
+                        ["properties"] = new Dictionary<string, object>
+                        {
+                            ["match"] = new Dictionary<string, object> { ["type"] = "string" },
+                            ["status"] = new Dictionary<string, object> { ["type"] = "integer" },
+                            ["body"] = new Dictionary<string, object> { ["type"] = "string" },
+                            ["headers"] = new Dictionary<string, object>
+                            {
+                                ["type"] = "object",
+                                ["additionalProperties"] = new Dictionary<string, object> { ["type"] = "string" }
+                            }
+                        },
+                        ["required"] = new[] { "match" }
+                    }
+                })
             ),
             required: ["action"]),
 

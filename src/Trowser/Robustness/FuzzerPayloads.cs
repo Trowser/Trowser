@@ -514,6 +514,8 @@ public static class FuzzerPayloads
         "http://10.0.0.1",
         "http://172.16.0.1",
         "http://[0:0:0:0:0:ffff:127.0.0.1]",
+        "http://[::ffff:169.254.169.254]/latest/meta-data/",
+        "http://[fd00:ec2::254]/latest/meta-data/",
         "http://localtest.me",
         "http://spoofed.burpcollaborator.net",
         "gopher://127.0.0.1:25/",

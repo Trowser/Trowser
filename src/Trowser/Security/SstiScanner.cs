@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using Trowser.Automation;
+using Trowser.Security.Probing;
 
 namespace Trowser.Security;
 
@@ -10,6 +11,7 @@ public static class SstiScanner
 {
     public static readonly string[] DefaultPayloads =
     [
+        "${{<%[%'\"}}%\\.",  // error polyglot: breaks most template grammars at once
         "{{7*7}}",
         "{{=7*7}}",      // doT / similar interpolate-print forms
         "{{= 7*7 }}",
@@ -23,8 +25,6 @@ public static class SstiScanner
         "${7*8}",
         "{{7*8}}"
     ];
-
-    private static readonly System.Text.RegularExpressions.Regex ArithmeticTokenRx = new(@"7\*(?:'7'|7|8)");
 
     private static readonly string[] ErrorIndicators =
     [
@@ -52,6 +52,8 @@ public static class SstiScanner
         public bool RandomConfirmed { get; set; }
         public string? Indicator { get; init; }
         public string? ContentType { get; init; }
+        /// <summary>Engine family implied by the random-expression format that evaluated.</summary>
+        public string? Engine { get; init; }
     }
 
     public sealed class SstiScanResult
@@ -106,7 +108,8 @@ public static class SstiScanner
         var arithmeticHits = new List<(string Payload, int Status, string? Ct, string Endpoint)>();
         var errorFindings = new List<UnifiedSecurityFinding>();
         var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        var randomConfirmed = false;
+        var randomEvidence = new Dictionary<string, int>(StringComparer.Ordinal);
+        var randomEngine = new Dictionary<string, string>(StringComparer.Ordinal);
         var param = string.IsNullOrWhiteSpace(paramName) ? markers[0] : paramName;
 
         foreach (var ctVariant in contentTypeVariants)
@@ -122,8 +125,31 @@ public static class SstiScanner
             var (_, baseText, _) = HttpSecurityProbes.ParseFetchJson(baseJson);
 
             var payloads = PayloadCatalog.ResolveWithFallback("ssti", DefaultPayloads, payloadProfile);
+            // Constant payloads only screen for template error signatures now; evaluation is proven by the random probe below.
+            payloads = payloads.Take(payloadProfile == PayloadProfile.Big ? payloads.Length : 4).ToArray();
             if (depthProfile.Name == SecurityScanDepth.Quick)
-                payloads = payloads.Take(5).ToArray();
+                payloads = payloads.Take(3).ToArray();
+
+            var randomHit = await RunRandomProbesAsync(
+                ctx, urlTemplate, method, headers, bodyTemplate, ctVariant, baseText,
+                depthProfile.Name == SecurityScanDepth.Quick ? 4
+                    : depthProfile.Name == SecurityScanDepth.Deep ? SstiRandomProbe.Formats.Length : 12,
+                timeoutMs, ct);
+            if (randomHit != null)
+            {
+                arithmeticHits.Add((randomHit.Payload, randomHit.Status, ctVariant, randomHit.Url));
+                randomEvidence[randomHit.Payload] = randomHit.Product;
+                randomEngine[randomHit.Payload] = SstiRandomProbe.EngineFamily(randomHit.Format);
+                rows.Add(new SstiRow
+                {
+                    Payload = randomHit.Payload,
+                    Status = randomHit.Status,
+                    ReflectedArithmetic = true,
+                    RandomConfirmed = true,
+                    Engine = SstiRandomProbe.EngineFamily(randomHit.Format),
+                    ContentType = ctVariant
+                });
+            }
 
             foreach (var payload in payloads)
             {
@@ -136,25 +162,18 @@ public static class SstiScanner
                 var json = await ctx.Fetch(subUrl, method, subHeaders, subBody, timeoutMs);
                 var (status, text, _) = HttpSecurityProbes.ParseFetchJson(json);
 
-                var reflected = SstiReflectionHelper.DetectArithmeticReflection(payload, baseText, text);
                 var err = DetectTemplateError(baseText, text, out var indicator);
-                if (!reflected && !err) continue;
+                if (!err) continue;
 
                 rows.Add(new SstiRow
                 {
                     Payload = payload,
                     Status = status,
-                    ReflectedArithmetic = reflected,
+                    ReflectedArithmetic = false,
                     TemplateError = err,
                     Indicator = indicator,
                     ContentType = ctVariant
                 });
-
-                if (reflected)
-                {
-                    arithmeticHits.Add((payload, status, ctVariant, subUrl));
-                    continue;
-                }
 
                 var key = $"{payload}|{ctVariant}|err|{indicator}";
                 if (!seen.Add(key)) continue;
@@ -180,26 +199,6 @@ public static class SstiScanner
                         ["indicator"] = indicator,
                         ["contentType"] = ctVariant
                     }));
-            }
-
-            var hitForCt = arithmeticHits.FirstOrDefault(h => h.Ct == ctVariant && ArithmeticTokenRx.IsMatch(h.Payload));
-            if (hitForCt.Payload != null)
-            {
-                var (a, b) = (Random.Shared.Next(11, 90), Random.Shared.Next(11, 90));
-                var product = (a * b).ToString();
-                var randPayload = ArithmeticTokenRx.Replace(hitForCt.Payload, $"{a}*{b}");
-                var rHeaders = MergeHeaders(RequestMarkerSubstitute.ReplaceAllInHeaders(headers, randPayload), ctVariant);
-                var rUrl = RequestMarkerSubstitute.ReplaceAllInUrl(urlTemplate, randPayload);
-                var rBody = SubstituteBody(bodyTemplate, randPayload);
-                var rJson = await ctx.Fetch(rUrl, method, rHeaders, rBody, timeoutMs);
-                var (_, rText, _) = HttpSecurityProbes.ParseFetchJson(rJson);
-                var productRx = new System.Text.RegularExpressions.Regex($"(?<!\\d){product}(?!\\d)");
-                if (productRx.IsMatch(rText ?? "") && !productRx.IsMatch(baseText ?? ""))
-                {
-                    randomConfirmed = true;
-                    foreach (var r in rows.Where(r => r.ReflectedArithmetic && r.ContentType == ctVariant))
-                        r.RandomConfirmed = true;
-                }
             }
 
             if (depthProfile.IncludeEngineCanary && arithmeticHits.Count > 0)
@@ -254,43 +253,30 @@ public static class SstiScanner
         var findings = new List<UnifiedSecurityFinding>();
         findings.AddRange(errorFindings);
 
-        // Dual-expression confirm: need both 49 and 56 (or two distinct arithmetic hits) for critical.
-        var has49 = arithmeticHits.Any(h =>
-            h.Payload.Contains("7*7", StringComparison.Ordinal) || h.Payload.Contains("7*'7'", StringComparison.Ordinal));
-        var has56 = arithmeticHits.Any(h => h.Payload.Contains("7*8", StringComparison.Ordinal));
-        var dualConfirmed = randomConfirmed || !depthProfile.RequireDualArithmeticConfirm || (has49 && has56)
-                            || arithmeticHits.Select(h => h.Payload).Distinct(StringComparer.Ordinal).Count() >= 2;
-
+        // A delimiter-wrapped random product is proof on its own; the old two-fixed-expression confirm is gone.
         foreach (var hit in arithmeticHits)
         {
             var key = $"{hit.Payload}|{hit.Ct}|arith";
             if (!seen.Add(key)) continue;
 
-            var severity = dualConfirmed ? "critical" : "high";
-            var confidence = dualConfirmed ? SecurityConfidence.Confirmed : SecurityConfidence.Likely;
-            var proof = dualConfirmed
-                ? "Template arithmetic evaluated (dual-expression confirm)."
-                : "Template arithmetic evaluated — confirm with a second expression (e.g. 7*8→56).";
-
             findings.Add(UnifiedSecurityFinding.Create(
                 category: "ssti",
                 title: "Server-side template injection",
-                severity: severity,
-                confidence: confidence,
+                severity: "critical",
+                confidence: SecurityConfidence.Confirmed,
                 endpoint: hit.Endpoint,
                 method: method,
                 param: param,
                 payload: hit.Payload,
-                evidence: hit.Payload.Contains("7*8", StringComparison.Ordinal) ? "56" : "49",
-                proofHint: proof,
-                nextActions: dualConfirmed
-                    ? [SecurityNextActions.VerifyWorkflow]
-                    : [SecurityNextActions.SstiConfirmSecondExpression, SecurityNextActions.VerifyWorkflow],
+                evidence: randomEvidence.TryGetValue(hit.Payload, out var product) ? product.ToString() : "",
+                proofHint: "A random product wrapped in random delimiters was evaluated by the server.",
+                nextActions: [SecurityNextActions.VerifyWorkflow],
                 extra: new Dictionary<string, object?>(StringComparer.OrdinalIgnoreCase)
                 {
-                    ["indicator"] = "reflectedArithmetic",
+                    ["indicator"] = "randomArithmetic",
+                    ["engine"] = randomEngine.GetValueOrDefault(hit.Payload),
                     ["contentType"] = hit.Ct,
-                    ["dualConfirmed"] = dualConfirmed
+                    ["dualConfirmed"] = true
                 }));
         }
 
@@ -302,6 +288,29 @@ public static class SstiScanner
             ElapsedMs = (int)sw.ElapsedMilliseconds,
             Depth = depthProfile.Name
         };
+    }
+
+    private sealed record RandomHit(string Payload, int Status, string Url, int Product, string Format);
+
+    /// <summary>Sends delimiter-wrapped random-operand expressions, one format at a time, until one evaluates.</summary>
+    private static async Task<RandomHit?> RunRandomProbesAsync(
+        AutomationContext ctx, string urlTemplate, string method, Dictionary<string, string>? headers,
+        string? bodyTemplate, string? ctVariant, string baseText, int maxFormats, int timeoutMs, CancellationToken ct)
+    {
+        foreach (var format in SstiRandomProbe.Formats.Take(maxFormats))
+        {
+            ct.ThrowIfCancellationRequested();
+            var probe = SstiRandomProbe.Create(format);
+            var h = MergeHeaders(RequestMarkerSubstitute.ReplaceAllInHeaders(headers, probe.Payload), ctVariant);
+            var url = RequestMarkerSubstitute.ReplaceAllInUrl(urlTemplate, probe.Payload);
+            var body = SubstituteBody(bodyTemplate, probe.Payload);
+            var json = await ctx.Fetch(url, method, h, body, timeoutMs);
+            var (status, text, _) = HttpSecurityProbes.ParseFetchJson(json);
+            if (SstiRandomProbe.Evaluated(probe, baseText, text))
+                return new RandomHit(probe.Payload, status, url, probe.Product, format);
+        }
+
+        return null;
     }
 
     /// <summary>

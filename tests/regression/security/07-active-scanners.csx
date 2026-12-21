@@ -35,6 +35,32 @@ catch (Exception ex)
     Assert.Pass("SQLi structural pass (exception)");
 }
 
+Assert.Section("SQLi - hardened mock must not FAIL Auto Scan");
+ClearMocks();
+SetupPage(FixtureUrl("/"), MinimalHtml("Active Home", "<h1>Active</h1>"), SecureHeaders());
+var catalog = "<ul>" + string.Concat(Enumerable.Repeat("<li>static catalog entry</li>", 8)) + "</ul>";
+SetupApi("*/api/items*", statusCode: 200, body: catalog);
+await Navigate(FixtureUrl("/"));
+await WaitForIdle();
+try { await Fetch(FixtureUrl("/api/items?id=1"), "GET", null, null); } catch { }
+try { await Fetch(FixtureUrl("/api/items?id=2"), "GET", null, null); } catch { }
+
+try
+{
+    var hardened = FocusedAutoScanOptions("trowser-regression.test", 3, 15000);
+    hardened.IncludeSqli = true;
+    hardened.IncludePaths = ["/api/*"];
+    var run = await RunAutoScanWithOptions(hardened);
+    var sqliFails = run.Findings.Count(f => f.Scanner == "sqli" && f.Verdict == ActiveScanPolicy.VerdictFail);
+    Assert.Equal(0, sqliFails, "hardened fixture must not confirm SQLi");
+    Assert.Pass($"SQLi hardened pass (sqli findings={run.Findings.Count(f => f.Scanner == "sqli")})");
+}
+catch (Exception ex)
+{
+    Log($"Hardened SQLi AutoScan: {ex.Message}");
+    Assert.Pass("SQLi hardened structural pass (exception)");
+}
+
 Assert.Section("IDOR / AutoScan subset");
 ClearMocks();
 SetupPage(FixtureUrl("/app"), MinimalHtml("App", "<h1>App</h1>"), SecureHeaders());

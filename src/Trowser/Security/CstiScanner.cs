@@ -74,8 +74,9 @@ public static class CstiScanner
         var waitMs = Math.Clamp(options.TimeoutMs / 3, 500, 2000);
         var candidates = options.EngineCandidates?.Where(e => e != CstiProbes.Engine.Generic).Distinct().ToList() ?? [];
 
-        var basic = await ProbePayloadAsync(ctx, baseUrl, paramName, source, "{{7*7}}", "basic", baselineValue,
-            options, waitMs, expectedToken: "49", ct);
+        var (basicPayload, basicToken) = CstiDomOracle.RandomArithmetic();
+        var basic = await ProbePayloadAsync(ctx, baseUrl, paramName, source, basicPayload, "basic", baselineValue,
+            options, waitMs, expectedToken: basicToken, ct);
         rows.Add(basic);
 
         if (!basic.ExpressionEvaluated)

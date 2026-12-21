@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using System.Text.RegularExpressions;
 using Trowser.Automation;
+using Trowser.Security.Probing;
 
 namespace Trowser.Security;
 
@@ -37,6 +38,9 @@ public sealed class CmdCanaryProbe
 
         /// <summary>When true, only probe parameters with cmd/exec/shell-like names.</summary>
         public bool RestrictToCmdParams { get; set; }
+
+        /// <summary>Detected operating system (<c>unix</c>/<c>windows</c>); its sleep families run first. Never removes a family.</summary>
+        public string? PreferOs { get; set; }
     }
 
     public sealed class CmdCanaryFinding
@@ -51,6 +55,8 @@ public sealed class CmdCanaryProbe
         public int Status { get; init; }
         public string? Indicator { get; init; }
         public string Detail { get; init; } = "";
+        /// <summary>True when the detection carried its own independent proof (time regression).</summary>
+        public bool Verified { get; init; }
     }
 
     public sealed class CmdCanaryResult
@@ -72,17 +78,15 @@ public sealed class CmdCanaryProbe
     private static readonly string[] ErrorPayloads =
     [
         "id", "whoami", "hostname",
-        "`id`", "$(id)", ";id", "|id", "&id", "||id", "\nid"
+        "`id`", "$(id)", ";id", "|id", "&id", "||id", "\nid",
+        // Windows cmd and PowerShell
+        "& vol", "| vol", "& type C:\\Windows\\win.ini", "\" & type C:\\Windows\\win.ini & \"",
+        "; Get-Alias gci", "| Get-Alias gci"
     ];
 
     private static readonly string[] ShellOutputIndicators =
     [
-        "uid=", "gid=", "groups=", "Windows IP", "Volume Serial Number"
-    ];
-
-    private static readonly string[] WeakShellOutputIndicators =
-    [
-        "/bin/", "/usr/bin/", "TTL=", "Linux", "Darwin", "PING"
+        "uid=", "gid=", "groups=", "Windows IP", "Volume Serial Number", "[fonts]", "for 16-bit app support"
     ];
 
     public async Task<CmdCanaryResult> RunAsync(CmdCanaryOptions options, CancellationToken ct = default)
@@ -281,6 +285,21 @@ public sealed class CmdCanaryProbe
         var (_, baseText, _) = HttpSecurityProbes.ParseFetchJson(baseJson);
         var baselineMs = (int)baseSw.ElapsedMilliseconds;
 
+        var arith = BuildArithmeticProbe();
+        foreach (var payload in arith.Payloads)
+        {
+            ct.ThrowIfCancellationRequested();
+            sent++;
+            var (status, text, _) = await SendPayloadAsync(pt, urlTemplate, payload, timeout);
+            if (arith.Evaluated.IsMatch(text) && !arith.Evaluated.IsMatch(baseText)
+                && seen.Add($"computed|{pt.ParamName}"))
+            {
+                AddFinding(findings, pt, payload, status, "A-computed", "command-injection",
+                    "computed", "The shell computed a random arithmetic expression inside random delimiters (computed output).");
+                break;
+            }
+        }
+
         foreach (var payload in ErrorPayloads)
         {
             ct.ThrowIfCancellationRequested();
@@ -296,16 +315,17 @@ public sealed class CmdCanaryProbe
 
         if (options.IncludeSstiTier)
         {
-            foreach (var payload in SstiScanner.DefaultPayloads.Take(6))
+            foreach (var format in SstiRandomProbe.Formats.Take(6))
             {
                 ct.ThrowIfCancellationRequested();
                 sent++;
-                var (status, text, _) = await SendPayloadAsync(pt, urlTemplate, payload, timeout);
-                if (SstiReflectionHelper.DetectArithmeticReflection(payload, baseText, text)
-                    && seen.Add($"ssti|{pt.ParamName}|{payload}"))
+                var probe = SstiRandomProbe.Create(format);
+                var (status, text, _) = await SendPayloadAsync(pt, urlTemplate, probe.Payload, timeout);
+                if (SstiRandomProbe.Evaluated(probe, baseText, text)
+                    && seen.Add($"ssti|{pt.ParamName}|{format}"))
                 {
-                    AddFinding(findings, pt, payload, status, "B-ssti-arithmetic", "ssti-confirmed",
-                        "49/56", "Template arithmetic reflection detected (49 or 56).");
+                    AddFinding(findings, pt, probe.Payload, status, "B-ssti-arithmetic", "ssti-confirmed",
+                        probe.Product.ToString(), "Template arithmetic with random operands was evaluated.");
                 }
             }
         }
@@ -350,44 +370,77 @@ public sealed class CmdCanaryProbe
         }
 
         if (options.IncludeTiming)
+            sent += await ProbeTimingAsync(pt, urlTemplate, timeout, baselineMs, options.PreferOs, findings, ct);
+
+        return sent;
+    }
+
+    /// <summary>Sleep payloads per shell family; the argument is the sleep length in whole seconds.</summary>
+    internal static readonly (string Family, Func<int, string> Build)[] SleepFamilies =
+    [
+        ("unix", s => $";sleep {s};"),
+        ("unix", s => $"$(sleep {s})"),
+        ("unix", s => $"|sleep {s}"),
+        ("unix", s => $"`sleep {s}`"),
+        ("windows-cmd", s => $"& ping -n {s + 1} 127.0.0.1 &"),
+        ("powershell", s => $"; Start-Sleep -s {s};")
+    ];
+
+    /// <summary>
+    /// Time-based tier: each sleep family must make the response time follow the requested sleep length
+    /// (low/high alternation with a linear fit, see <see cref="TimingEngine"/>). A family that does not sleep
+    /// is refuted by its first, short request.
+    /// </summary>
+    private async Task<int> ProbeTimingAsync(
+        InjectionPointDiscovery.InjectionPoint pt, string urlTemplate, int timeout, int baselineMs,
+                string? preferOs, List<CmdCanaryFinding> findings, CancellationToken ct)
+    {
+        var high = TimingEngine.HighSecondsFor(timeout);
+        var gate = _ctx.CurrentProbeGate?.Snapshot();
+        var baselineS = Math.Max(baselineMs, gate?.P95LatencyMs ?? 0) / 1000.0;
+        if (high <= 0 || !TimingEngine.Applicable(baselineS, gate?.GentleMode == true, out _))
+            return 0;
+
+        var sent = 0;
+        using var timingScope = AutomationContext.TimingProbeScope();
+        var ordered = SleepFamilies.AsEnumerable();
+        if (preferOs != null)
+            ordered = ordered.OrderBy(f => (f.Family == "unix" ? Probing.TechProfile.Unix : Probing.TechProfile.Windows) == preferOs ? 0 : 1);
+        foreach (var (family, build) in ordered)
         {
-            var timingPayloads = new[] { "sleep 5", "$(sleep 5)", ";sleep 5", "|sleep 5" };
-            foreach (var payload in timingPayloads)
+            ct.ThrowIfCancellationRequested();
+            var lastStatus = 0;
+            var verdict = await TimingEngine.DelayDependenceAsync(async (seconds, c) =>
             {
-                ct.ThrowIfCancellationRequested();
+                c.ThrowIfCancellationRequested();
                 sent++;
-                var probeSw = Stopwatch.StartNew();
-                var (status, _, _) = await SendPayloadAsync(pt, urlTemplate, payload, timeout);
-                probeSw.Stop();
-                var delta = (int)probeSw.ElapsedMilliseconds - baselineMs;
-                var threshold = options.TimingThresholdMs > 0 ? options.TimingThresholdMs : 3500;
-                if (delta >= threshold && seen.Add($"timing|{pt.ParamName}|{payload}"))
+                var sw = Stopwatch.StartNew();
+                try
                 {
-                    var confirmed = await SecurityProbeTimingConfirm.ConfirmDeltaAsync(
-                        async ct2 =>
-                        {
-                            var sw = Stopwatch.StartNew();
-                            await FetchWithTimeoutAsync(baseUrl, pt.Method, baseHeaders, baseBody, timeout);
-                            sw.Stop();
-                            return sw.Elapsed.TotalSeconds;
-                        },
-                        async ct2 =>
-                        {
-                            var sw = Stopwatch.StartNew();
-                            await SendPayloadAsync(pt, urlTemplate, payload, timeout);
-                            sw.Stop();
-                            return sw.Elapsed.TotalSeconds;
-                        },
-                        (controlS, attackS) => (attackS - controlS) * 1000 >= threshold,
-                        ct);
-                    if (!confirmed) continue;
-
-                    AddFinding(findings, pt, payload, status, "E-timing", "rce-indicator",
-                        $"{delta}ms", $"Response {delta}ms slower than baseline ({baselineMs}ms) — possible time-based execution.");
+                    var (status, _, _) = await SendPayloadAsync(pt, urlTemplate, build((int)seconds), timeout);
+                    lastStatus = status;
                 }
-            }
-        }
+                catch (TimeoutException) { }
+                return sw.Elapsed.TotalSeconds;
+            }, new TimingEngine.Options { HighSeconds = high }, ct);
 
+            if (!verdict.Dependent) continue;
+            findings.Add(new CmdCanaryFinding
+            {
+                Category = "command-injection",
+                Severity = "high",
+                Tier = "E-timing",
+                Url = pt.Url,
+                Method = pt.Method,
+                ParamName = pt.ParamName,
+                Payload = build((int)high),
+                Status = lastStatus,
+                Indicator = "time-regression",
+                Detail = $"Time-based execution ({family} sleep): the {verdict.Why}.",
+                Verified = true
+            });
+            break;
+        }
         return sent;
     }
 
@@ -466,12 +519,16 @@ public sealed class CmdCanaryProbe
 
         // Clear RCE output from id/whoami-style canaries.
         if (!string.IsNullOrEmpty(indicator)
-            && (indicator.Contains("uid=", StringComparison.OrdinalIgnoreCase)
+            && (indicator.Equals("computed", StringComparison.Ordinal)
+                || indicator.Contains("uid=", StringComparison.OrdinalIgnoreCase)
                 || indicator.Equals("root", StringComparison.OrdinalIgnoreCase)
                 || indicator.Contains("gid=", StringComparison.OrdinalIgnoreCase)
                 || indicator.Contains("groups=", StringComparison.OrdinalIgnoreCase)
                 || indicator.Contains("Windows IP", StringComparison.OrdinalIgnoreCase)
-                || indicator.Contains("Volume Serial Number", StringComparison.OrdinalIgnoreCase)))
+                || indicator.Contains("Volume Serial Number", StringComparison.OrdinalIgnoreCase)
+                || indicator.Equals("[fonts]", StringComparison.OrdinalIgnoreCase)
+                || indicator.Contains("16-bit app support", StringComparison.OrdinalIgnoreCase)
+                || indicator.Equals("Get-Alias", StringComparison.Ordinal)))
             return "critical";
 
         if (category is "rce-indicator")
@@ -492,13 +549,39 @@ public sealed class CmdCanaryProbe
                 return sig;
         }
 
-        foreach (var sig in WeakShellOutputIndicators)
-        {
-            if (text.Contains(sig, StringComparison.OrdinalIgnoreCase))
-                return sig;
-        }
-
+        // Get-Alias output pairs the alias with its target; either word alone is common prose.
+        if (PowerShellAliasRx.IsMatch(text)) return "Get-Alias";
         return null;
+    }
+
+    private static readonly Regex PowerShellAliasRx = new(
+        @"\bgci\b[\s\S]{0,40}Get-ChildItem", RegexOptions.IgnoreCase | RegexOptions.Compiled);
+
+    /// <summary>
+    /// Arithmetic with random operands inside random delimiters, one payload per separator and shell family
+    /// (Unix sh, Windows cmd, PowerShell). The unexpanded payload never contains the product.
+    /// </summary>
+    internal static (string[] Payloads, Regex Evaluated) BuildArithmeticProbe(Random? rng = null)
+    {
+        rng ??= Random.Shared;
+        var a = rng.Next(101, 990);
+        var b = rng.Next(101, 990);
+        string Letters() => new(Enumerable.Range(0, 5).Select(_ => (char)('a' + rng.Next(26))).ToArray());
+        var open = "zj" + Letters();
+        var close = Letters() + "zj";
+        var unix = $"echo {open}$(({a}*{b})){close}";
+        string[] payloads =
+        [
+            $";{unix}", $"$({unix})", $"|{unix}", $"&& {unix}", $"|| {unix}", $"\n{unix}", $"`{unix}`",
+            $"\";{unix};\"", $"';{unix};'", $";{unix} #", $";{unix}\0",
+            $"& echo {open}& set /a {a}*{b}& echo {close}",
+            $"| echo {open}& set /a {a}*{b}& echo {close}",
+            $"\" & echo {open}& set /a {a}*{b}& echo {close} & \"",
+            $"; \"{open}$({a}*{b}){close}\"",
+            $"| \"{open}$({a}*{b}){close}\""
+        ];
+        // cmd's `set /a` prints the product on its own line, so allow whitespace between the three parts.
+        return (payloads, new Regex(Regex.Escape(open) + @"\s*" + (a * b) + @"\s*" + Regex.Escape(close)));
     }
 
     private static string? SubstituteBody(string? template, string value)

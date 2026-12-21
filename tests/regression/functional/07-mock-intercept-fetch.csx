@@ -37,6 +37,27 @@ RemoveInterceptRule("/api/intercept-test");
 ClearInterceptRules();
 Assert.Equal(0, GetInterceptRules().Count, "Intercept rules cleared");
 
+Assert.Section("Mock variants — request-matched differential bodies");
+ClearMocks();
+SetupPage(FixtureUrl("/mock-var"), MinimalHtml("Variants", "<h1>Variants</h1>"), SecureHeaders());
+var rows = "<ul>" + string.Concat(Enumerable.Repeat("<li>product row</li>", 8)) + "</ul>";
+var none = "<p>no rows</p>";
+SetupApiVariants("*/api/diff*", 200, rows, new List<MockVariant>
+{
+    new() { Match = @"(?i)id=2\b", Body = "<ul>" + string.Concat(Enumerable.Repeat("<li>other id</li>", 8)) + "</ul>" },
+    new() { Match = @"(?i)id=1 AND 1=2", Body = none },
+    new() { Match = @"(?i)id=1 AND 1=1", Body = rows },
+});
+await Navigate(FixtureUrl("/mock-var"));
+var one = await Fetch(FixtureUrl("/api/diff?id=1"), "GET", null, null);
+var two = await Fetch(FixtureUrl("/api/diff?id=2"), "GET", null, null);
+var falseAnd = await Fetch(FixtureUrl("/api/diff?id=1 AND 1=2"), "GET", null, null);
+var trueAnd = await Fetch(FixtureUrl("/api/diff?id=1 AND 1=1"), "GET", null, null);
+Assert.Contains("product row", one, "baseline id=1");
+Assert.Contains("other id", two, "id=2 variant");
+Assert.Contains("no rows", falseAnd, "boolean false variant");
+Assert.Contains("product row", trueAnd, "boolean true variant");
+
 Assert.Section("Mock fulfills after re-add (intercept path covered by CRUD)");
 SetupPage(FixtureUrl("/mock2"), MinimalHtml("M2", "<h1>M2</h1>"), SecureHeaders());
 SetupApi("*/api/again*", statusCode: 200, body: "{\"again\":true}");

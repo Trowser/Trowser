@@ -38,6 +38,11 @@ public sealed class PathTraversalChecker
         "..%252f..%252f..%252fetc%252fpasswd",
         "....\\/....\\/....\\/etc/passwd",
         "..\\..\\..\\..\\windows\\system32\\drivers\\etc\\hosts",
+        "../../../../../../windows/win.ini",
+        "C:\\windows\\win.ini",
+        "C:/windows/system32/drivers/etc/hosts",
+        "..%5c..%5c..%5c..%5cwindows%5cwin.ini",
+        "\\\\localhost\\c$\\windows\\win.ini",
         "file:///etc/passwd",
         "%2500.md",
         "%00",
@@ -515,6 +520,8 @@ public sealed class PathTraversalChecker
             return "etc-passwd-pattern";
         if (LooksLikeWinIni(body) && !LooksLikeWinIni(baseline))
             return "win.ini-pattern";
+        if (LooksLikeWindowsHosts(body) && !LooksLikeWindowsHosts(baseline))
+            return "windows-hosts";
         if (LooksLikeProcEnviron(body) && !LooksLikeProcEnviron(baseline))
             return "proc-environ";
         if (LooksLikeProcCmdline(body, payload) && !LooksLikeProcCmdline(baseline, payload))
@@ -523,12 +530,6 @@ public sealed class PathTraversalChecker
             return "etc-hostname";
         if (LooksLikeResolvedPathEcho(body, baseline))
             return "resolved-path-echo";
-
-        if (!string.IsNullOrEmpty(baseline) && body.Length > baseline.Length * 3 && body.Length > 400)
-        {
-            if (Regex.IsMatch(body, @"\[boot loader\]|\[fonts\]|16-bit app support", RegexOptions.IgnoreCase))
-                return "windows-ini-likely";
-        }
 
         return null;
     }
@@ -619,13 +620,14 @@ public sealed class PathTraversalChecker
     private static bool LooksLikeWinIni(string body) =>
         Regex.IsMatch(body, @"\[fonts\]|\[Mail\]", RegexOptions.IgnoreCase);
 
-    public static bool ShouldPromoteToAutoScanFinding(PathTraversalFinding f) =>
-        f.Indicator is not "windows-ini-likely";
+    /// <summary>The stock Windows hosts file header.</summary>
+    private static bool LooksLikeWindowsHosts(string body) =>
+        body.Contains("sample HOSTS file used by Microsoft TCP/IP", StringComparison.OrdinalIgnoreCase);
 
     public static (string Severity, string TitlePrefix) ResolveAutoScanPromotion(PathTraversalFinding f) =>
         f.Indicator switch
         {
-            "etc-passwd-pattern" or "win.ini-pattern" or "proc-environ" or "proc-cmdline" or "etc-hostname"
+            "etc-passwd-pattern" or "win.ini-pattern" or "windows-hosts" or "proc-environ" or "proc-cmdline" or "etc-hostname"
                 => ("high", ""),
             "resolved-path-echo" => ("medium", "Suspected "),
             _ => ("medium", "")

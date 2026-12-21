@@ -1966,6 +1966,7 @@ internal async Task<object> BuildSecurityAutoScanAsync(JsonBody body)
         try
         {
             Security.ActiveScan.ActiveScanDefaults.ApplyCheckLists(options, body.GetStringArray("checks"), body.GetStringArray("skipChecks"));
+            options.CollaboratorUrl = Security.AutoScanPipeline.ValidateCollaboratorUrl(body.GetString("collaboratorUrl"));
         }
         catch (ArgumentException ex)
         {
@@ -2077,6 +2078,24 @@ internal async Task<object> BuildSecurityAutoScanAsync(JsonBody body)
                 endpointsTested = result.Gate?.EndpointsTested,
                 scannersRun = result.ScannersRun,
                 scannersSkipped = result.ScannersSkipped,
+                scannerCosts = result.ScannerCosts.Count == 0 ? null
+                    : result.ScannerCosts.Select(c => new { scanner = c.Scanner, elapsedMs = c.ElapsedMs, requests = c.Requests }).ToList(),
+                checkCosts = result.ScannerCosts.Count == 0 ? null
+                    : Security.ActiveScan.ActiveScanCheckCosts.PerCheck(result).Select(c => new
+                    {
+                        check = c.Check,
+                        requests = c.Requests,
+                        elapsedMs = c.ElapsedMs,
+                        findings = c.Findings,
+                        typicalRequests = c.Declared?.Typical,
+                        worstRequests = c.Declared?.Worst,
+                        overWorst = c.OverWorst ? true : (bool?)null
+                    }).ToList(),
+                fingerprint = result.Fingerprint,
+                triggers = result.Triggers.Count == 0 ? null
+                    : result.Triggers.Select(t => new { check = t.Check, signal = t.Signal, fired = t.Fired }).ToList(),
+                notAttempted = Security.ActiveScan.ActiveScanIntakeChecks.NotAttempted
+                    .Select(n => new { check = n.Check, why = n.Why, instead = n.Instead }).ToList(),
                 findingsCount = result.Findings.Count,
                 verdict = Security.ActiveScan.ActiveScanReport.Verdict(result),
                 failCount = result.FailCount,
@@ -2096,6 +2115,8 @@ internal async Task<object> BuildSecurityAutoScanAsync(JsonBody body)
                     f.Severity,
                     verdict = string.IsNullOrEmpty(f.Verdict) ? null : f.Verdict,
                     confidence = string.IsNullOrEmpty(f.Confidence) ? null : f.Confidence,
+                    verified = f.Verified ? true : (bool?)null,
+                    verification = f.Verified ? f.Verification : null,
                     tier = string.IsNullOrEmpty(f.Tier) ? null : f.Tier,
                     url = f.Endpoint,
                     description = f.Detail,
@@ -2155,6 +2176,11 @@ internal async Task<object> BuildSecurityAutoScanAsync(JsonBody body)
                 },
                 errors = result.Errors,
                 agentNotes = result.AgentNotes.Count > 0 ? result.AgentNotes : null,
+                oobProbes = result.OobProbes.Count == 0 ? null : result.OobProbes.Select(p => new
+                {
+                    canary = p.Canary, url = p.Url, endpoint = p.Endpoint, method = p.Method, param = p.Param,
+                    status = p.Status, sentAt = p.SentAtUtc.ToString("o")
+                }),
                 sparseInjectionScaffold = result.SparseInjectionScaffold ? true : (bool?)null,
                 elapsedMs = result.ElapsedMs,
                 correlations = result.Correlations.Select(c => new

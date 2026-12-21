@@ -99,7 +99,8 @@ public sealed class ProbeGate
     /// <see cref="ProbeGateRefusedException"/> when the endpoint is no longer probed. Otherwise returns the timeout
     /// to use and how long to wait first.
     /// </summary>
-    public Admission Admit(string method, string url, int requestedTimeoutMs)
+    /// <param name="timingProbe">A deliberate sleep: keep the requested timeout instead of the adaptive one.</param>
+    public Admission Admit(string method, string url, int requestedTimeoutMs, bool timingProbe = false)
     {
         lock (_lock)
         {
@@ -121,7 +122,7 @@ public sealed class ProbeGate
             _backoffMs += delay;
 
             var timeout = requestedTimeoutMs;
-            var adaptive = AdaptiveTimeoutMsLocked();
+            var adaptive = timingProbe ? null : AdaptiveTimeoutMsLocked();
             if (adaptive is { } a && requestedTimeoutMs > 0)
                 timeout = Math.Min(requestedTimeoutMs, a);
             return new Admission(timeout, Math.Min(delay, Options.MaxBackoffMs));

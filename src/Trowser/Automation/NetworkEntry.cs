@@ -492,6 +492,96 @@ public class NetworkLog
 }
 
 /// <summary>
+/// One request-matched response of a <see cref="MockRule"/>. The body is a small template:
+/// <c>{{match}}</c> (group 1, or the whole match), <c>{{1}}</c>…<c>{{9}}</c> (groups), <c>{{match:html}}</c>
+/// (group 1 HTML-encoded, for a hardened fixture) and <c>{{product}}</c> (group 1 × group 2, for template-maths oracles).
+/// </summary>
+public class MockVariant
+{
+    /// <summary>Regex over the URL-decoded request URL, a newline, and the request body.</summary>
+    public string Match { get; set; } = "";
+
+    /// <summary>Status for this variant; null keeps the rule's status.</summary>
+    public int? Status { get; set; }
+
+    /// <summary>Body template; null keeps the rule's body (still rendered).</summary>
+    public string? Body { get; set; }
+
+    /// <summary>Extra or overriding response headers.</summary>
+    public Dictionary<string, string>? Headers { get; set; }
+
+    internal static string? Render(string? template, System.Text.RegularExpressions.Match m)
+    {
+        if (string.IsNullOrEmpty(template) || !template.Contains("{{", StringComparison.Ordinal))
+            return template;
+        var first = m.Groups.Count > 1 && m.Groups[1].Success ? m.Groups[1].Value : m.Value;
+        var result = template
+            .Replace("{{match:html}}", System.Net.WebUtility.HtmlEncode(first), StringComparison.Ordinal)
+            .Replace("{{match}}", first, StringComparison.Ordinal);
+        if (result.Contains("{{product}}", StringComparison.Ordinal))
+        {
+            var product = m.Groups.Count > 2
+                          && long.TryParse(m.Groups[1].Value, out var a) && long.TryParse(m.Groups[2].Value, out var b)
+                ? (a * b).ToString(System.Globalization.CultureInfo.InvariantCulture)
+                : "";
+            result = result.Replace("{{product}}", product, StringComparison.Ordinal);
+        }
+        for (var i = 1; i <= 9; i++)
+        {
+            var token = "{{" + i + "}}";
+            if (!result.Contains(token, StringComparison.Ordinal)) continue;
+            result = result.Replace(token, i < m.Groups.Count ? m.Groups[i].Value : "", StringComparison.Ordinal);
+        }
+        return result;
+    }
+
+    internal MockVariant Clone() => new()
+    {
+        Match = Match, Status = Status, Body = Body,
+        Headers = Headers == null ? null : new Dictionary<string, string>(Headers, StringComparer.OrdinalIgnoreCase)
+    };
+
+    /// <summary>Reads a <c>variants</c> JSON array (REST and MCP). Invalid regexes are rejected here, not at request time.</summary>
+    public static List<MockVariant>? ParseList(System.Text.Json.JsonElement parent, out string? error)
+    {
+        error = null;
+        if (parent.ValueKind != System.Text.Json.JsonValueKind.Object
+            || !parent.TryGetProperty("variants", out var arr)
+            || arr.ValueKind != System.Text.Json.JsonValueKind.Array)
+            return null;
+        var list = new List<MockVariant>();
+        foreach (var el in arr.EnumerateArray())
+        {
+            if (el.ValueKind != System.Text.Json.JsonValueKind.Object) continue;
+            var v = new MockVariant
+            {
+                Match = el.TryGetProperty("match", out var m) && m.ValueKind == System.Text.Json.JsonValueKind.String ? m.GetString() ?? "" : "",
+                Body = el.TryGetProperty("body", out var b) && b.ValueKind == System.Text.Json.JsonValueKind.String ? b.GetString() : null,
+                Status = el.TryGetProperty("status", out var s) && s.TryGetInt32(out var si) ? si : null
+            };
+            if (el.TryGetProperty("headers", out var h) && h.ValueKind == System.Text.Json.JsonValueKind.Object)
+            {
+                v.Headers = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+                foreach (var p in h.EnumerateObject()) v.Headers[p.Name] = p.Value.ToString();
+            }
+            if (string.IsNullOrEmpty(v.Match))
+            {
+                error = "Each variant needs a non-empty 'match' regex.";
+                return null;
+            }
+            try { _ = new Regex(v.Match, RegexOptions.None, TimeSpan.FromMilliseconds(250)); }
+            catch (ArgumentException ex)
+            {
+                error = $"Invalid variant regex '{v.Match}': {ex.Message}";
+                return null;
+            }
+            list.Add(v);
+        }
+        return list;
+    }
+}
+
+/// <summary>
 /// A rule for intercepting network requests and returning mock responses.
 /// </summary>
 public class MockRule
@@ -516,6 +606,50 @@ public class MockRule
 
     /// <summary>When false, this rule is kept but not applied (toggle off without removing).</summary>
     public bool Enabled { get; set; } = true;
+
+    /// <summary>
+    /// Request-matched responses, tried in order before the rule's own status/body. Each regex runs over the
+    /// URL-decoded request URL plus a newline plus the request body.
+    /// </summary>
+    public List<MockVariant> Variants { get; set; } = new();
+
+    /// <summary>The response for one request: the first variant whose regex matches, else the rule's own.</summary>
+    public (int Status, string? Body, Dictionary<string, string> Headers) Resolve(string url, string? requestBody)
+    {
+        if (Variants.Count == 0)
+            return (StatusCode, Body, Headers);
+
+        var subject = DecodeForMatch(url) + "\n" + (LooksFormEncoded(requestBody) ? DecodeForMatch(requestBody!) : requestBody ?? "");
+        foreach (var v in Variants)
+        {
+            if (string.IsNullOrEmpty(v.Match)) continue;
+            Match m;
+            try { m = Regex.Match(subject, v.Match, RegexOptions.IgnoreCase, TimeSpan.FromMilliseconds(250)); }
+            catch (Exception ex) when (ex is ArgumentException or RegexMatchTimeoutException) { continue; }
+            if (!m.Success) continue;
+
+            var headers = new Dictionary<string, string>(Headers, StringComparer.OrdinalIgnoreCase);
+            // Header values are templates too; line breaks are stripped so a capture cannot split the mock's own headers.
+            foreach (var (k, val) in v.Headers ?? [])
+                headers[k] = (MockVariant.Render(val, m) ?? "").Replace("\r", "").Replace("\n", "");
+            return (v.Status ?? StatusCode, MockVariant.Render(v.Body ?? Body, m), headers);
+        }
+        return (StatusCode, Body, Headers);
+    }
+
+    private static string DecodeForMatch(string s)
+    {
+        try { return Uri.UnescapeDataString(s.Replace('+', ' ')); }
+        catch (UriFormatException) { return s; }
+    }
+
+    /// <summary>A form-encoded body (a=1&amp;b=2) is decoded like the URL; JSON and other bodies are matched as sent.</summary>
+    private static bool LooksFormEncoded(string? body)
+    {
+        if (string.IsNullOrWhiteSpace(body)) return false;
+        var t = body.TrimStart();
+        return t[0] is not ('{' or '[' or '<') && t.Contains('=') && !t.StartsWith("--", StringComparison.Ordinal);
+    }
 
     public bool Matches(string url, string method)
     {

@@ -101,6 +101,8 @@ public static class ActiveScanDefaults
         new("rest-scaffold", "includeRestScaffold", (o, v) => o.IncludeRestScaffold = v),
         new("path-filter-bypass", "includePathFilterBypass", (o, v) => o.IncludePathFilterBypass = v),
         new("auth-bypass-pivot", "includeAuthBypassPivot", (o, v) => o.IncludeAuthBypassPivot = v),
+        .. ActiveScanIntakeChecks.Names.Select(n => new Check(n, null, (o, v) => o.SetIntakeCheck(n, v),
+            ActiveScanIntakeChecks.WriteDescriptions.GetValueOrDefault(n, ""))),
     ];
 
     private static readonly HashSet<string> QuickSet = new(StringComparer.OrdinalIgnoreCase)
@@ -111,12 +113,14 @@ public static class ActiveScanDefaults
 
     private static readonly HashSet<string> StandardExtra = new(StringComparer.OrdinalIgnoreCase)
     {
-        "csrf", "ldap", "cache", "parser-probe", "nextjs-rsc", "host-header", "crlf"
+        "csrf", "cache", "parser-probe", "nextjs-rsc", "host-header", "crlf",
+        "trusted-header-bypass", "cookie-prefix-bypass", "forced-error", "xssi", "cors", "graphql", "websocket", "sse"
     };
 
     private static readonly HashSet<string> ThoroughExtra = new(StringComparer.OrdinalIgnoreCase)
     {
-        "cache-deception", "deserialization", "rest-scaffold", "path-filter-bypass", "auth-bypass-pivot"
+        "ldap", "cache-deception", "deserialization", "rest-scaffold", "path-filter-bypass", "auth-bypass-pivot",
+        "http-methods", "missing-parameter", "swaggering"
     };
 
     /// <summary>Check name for a scanner or finding name (e.g. cmd-canary and command-injection are both "cmd"). Null when unknown.</summary>
@@ -130,11 +134,15 @@ public static class ActiveScanDefaults
             "ssti-polyglot" or "ssti-confirmed" => "ssti",
             "csti-confirmed" => "csti",
             "cache-map" => "cache",
-            "jwt-acceptance-sweep" => "jwt",
+            "jwt-acceptance-sweep" or "jwt-header-abuse" => "jwt",
             "mass-assignment-patch" or "mass-assignment-register" => "mass-assignment",
             "bfla-admin" => "bfla",
-            "deserialization-scan" or "deserialization-suspected" => "deserialization",
-            "file-upload-scan" => "file-upload",
+            "deserialization-scan" or "deserialization-suspected" or "rce-deserialization" or "deserialization-dos" => "deserialization",
+            "file-upload-scan" or "file-upload-oversize" or "file-upload-wrong-type" or "file-upload-polyglot"
+                or "file-upload-spa-shell" or "xxe-upload" => "file-upload",
+            "nextjs-rsc-scan" or "nextjs-rsc-rce" => "nextjs-rsc",
+            "parser-differential" or "content-type-confusion" => "parser-probe",
+            "passive-network-recall" => "passive",
             var s => s
         };
         return CheckNames.Contains(name, StringComparer.OrdinalIgnoreCase) ? name : null;
@@ -169,10 +177,13 @@ public static class ActiveScanDefaults
     {
         var d = AutoScanDepthProfile.Normalize(depth);
         return Checks.Select(c => c.Name).Where(n =>
-                QuickSet.Contains(n)
-                || (d != AutoScanDepthProfile.Quick && StandardExtra.Contains(n))
-                || (d == AutoScanDepthProfile.Thorough && ThoroughExtra.Contains(n))
-                || (allowWrites && WriteChecks.ContainsKey(n) && (d != AutoScanDepthProfile.Quick || n is "xss-stored" or "ssti-stored")))
+                (WriteChecks.ContainsKey(n)
+                    ? allowWrites && (ThoroughExtra.Contains(n)
+                        ? d == AutoScanDepthProfile.Thorough
+                        : d != AutoScanDepthProfile.Quick || n is "xss-stored" or "ssti-stored")
+                    : QuickSet.Contains(n)
+                      || (d != AutoScanDepthProfile.Quick && StandardExtra.Contains(n))
+                      || (d == AutoScanDepthProfile.Thorough && ThoroughExtra.Contains(n))))
             .ToList();
     }
 
@@ -222,6 +233,7 @@ public static class ActiveScanDefaults
     public static void ApplyCheckSet(Options o, bool allowWrites, Func<string, bool> isExplicit)
     {
         var depth = AutoScanDepthProfile.Normalize(o.ScanDepth);
+        o.AllowWrites = allowWrites;
         var on = new HashSet<string>(DefaultChecks(depth, allowWrites), StringComparer.OrdinalIgnoreCase);
         foreach (var c in Checks)
         {

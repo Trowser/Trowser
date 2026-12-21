@@ -1218,6 +1218,15 @@ Add mock rule. Replaces existing rule with same `urlPattern`+`method`. Blocked i
 | `method` | No | HTTP method filter (null=any) |
 | `headers` | No | Response headers object |
 | `delay` | No (0) | Response delay (ms) |
+| `variants` | No | Request-matched responses, tried in order before `status`/`body`: `[{ "match": "<regex>", "status"?, "body"?, "headers"? }]`. `match` runs (case-insensitive) over the URL-decoded request URL, a newline, and the request body (also URL-decoded when it is form-encoded; JSON is matched as sent). The variant `body` and `headers` values are templates: `{{match}}` (group 1, or the whole match), `{{1}}`…`{{9}}`, `{{match:html}}` (group 1 HTML-encoded) and `{{product}}` (group 1 × group 2); line breaks are stripped from rendered header values. Requests a security scan answers from a mock still count toward its request budget and `scannerCosts`. An invalid regex → 400. Not saved by the Network Interception dialog. |
+
+Example — a boolean-SQLi fixture that answers differently for a true and a false condition:
+
+```json
+{ "urlPattern": "*/products*", "body": "[]", "variants": [
+  { "match": "id=1 AND 1=1|id=1\\b", "body": "[{\"id\":1,\"name\":\"Widget\"}]" },
+  { "match": "id=\\d+'", "status": 500, "body": "You have an error in your SQL syntax" } ] }
+```
 
 ### POST /api/mock/remove
 Remove mock rule. **Required:** `urlPattern`. Blocked in safe mode.
@@ -1957,7 +1966,7 @@ CSRF assessment from the **live page** and **network log**. (1) Scans **GET form
 
 **Path mode (`mode`: `path` or `path-append`):** Appends each payload to the **URL path** after `basePath` or each entry in `pathBases` (for vulnerabilities in the path, not the query — e.g. `/app/../../../etc/passwd`). Fetches a baseline per base path, then compares disclosure heuristics. Findings use `paramName`: `(path-append)`.
 
-Compares responses to **baseline** fetches and flags bodies that look like **`/etc/passwd`**, **`/etc/hostname`**, **`/proc/self/environ`**, **`/proc/self/cmdline`**, **`win.ini`**, or an error that echoes a resolved absolute path still containing `..` (for example `ENOENT … '/usr/src/app/../..'`).
+Compares responses to **baseline** fetches and flags bodies that look like **`/etc/passwd`**, **`/etc/hostname`**, **`/proc/self/environ`**, **`/proc/self/cmdline`**, **`win.ini`**, the Windows **`hosts`** file (payloads include `..\` and `%5c` forms, `C:\windows\win.ini`, `C:/windows/system32/drivers/etc/hosts` and a `\\localhost\c$` UNC path), or an error that echoes a resolved absolute path still containing `..` (for example `ENOENT … '/usr/src/app/../..'`).
 
 **Safety gate:** Requires `"safetyMode": "active"` — issues real GETs. **Blocked in safe mode.**
 
@@ -2846,9 +2855,9 @@ SSTI scan with **unified findings**. Discovers injectable parameters from the ne
 **MCP:** `browser_security_ssti_scan`.
 
 ### POST /api/security/ssti-polyglot-scan
-**Fast reflected SSTI** probe: single GET **polyglot** payload `${7*7}{{7*7}}<%=7*7%>#{7*7}` across common search/render paths and query parameter names. Baseline diff detects evaluated **49** with non-digit boundaries (high when clean; medium with partial markers / template residue). Inspired by OWASP WSTG-INPV-18 and PortSwigger SSTI methodology.
+**Fast reflected SSTI** probe: one GET **polyglot** carrying a random-operand expression per engine syntax (`${a*b}`, `{{a*b}}`, `{{=a*b}}`, `<%= a*b %>`, `#{a*b}`), each wrapped in random delimiters, across observed and common search/render paths and query parameter names. A hit needs the delimited product, which a page that already shows a number or echoes the payload never contains. Inspired by OWASP WSTG-INPV-18 and PortSwigger SSTI methodology.
 
-**Limitations:** Polyglot is **GET query only** — it will not exercise POST body / Content-Type matrices (e.g. `text/plain` template engines). For those surfaces use **`POST /api/security/ssti-scan`** with an explicit `request` template and the matching Content-Type (often `text/plain` or `application/json`).
+**Limitations:** Polyglot covers **GET query** parameters, plus recorded writes when `maxObservedWrites` > 0. It does not try Content-Type matrices (e.g. `text/plain` template engines). For those surfaces use **`POST /api/security/ssti-scan`** with an explicit `request` template and the matching Content-Type (often `text/plain` or `application/json`).
 
 **Safety gate:** `"safetyMode": "active"`. **Blocked in safe mode.**
 
@@ -2863,10 +2872,11 @@ SSTI scan with **unified findings**. Discovers injectable parameters from the ne
 | `includeBrowserCookies` | `true` | Merge WebView cookies |
 | `paths` | — | Optional explicit path list (e.g. `/search`) |
 | `params` | — | Optional query parameter names (default: `q`, `query`, `name`, …) |
+| `maxObservedWrites` | `0` | Replay up to N recorded same-origin POST/PUT/PATCH JSON or form writes with the polyglot in one text field (other fields keep their recorded values), then GET related pages. A hit in the write response is `ssti-polyglot`; a hit on a later page is `ssti-stored`. **Writes data.** Auto-scan uses 6. |
 
 **Performance:** Default caps yield ~48 probes (~25–50s). Auto-scan **`scanDepth=standard`** uses **`maxProbes: 24`** and network paths only. Use **`scanDepth=thorough`** or standalone **`maxProbes: 0`** for full cartesian coverage.
 
-**Response:** `message`, `candidatesProbed`, `elapsedMs`, `hasFindings`, `findings[]` (category `ssti-polyglot`, severity, url, paramName, detail, evidence, source).
+**Response:** `message`, `candidatesProbed`, `elapsedMs`, `hasFindings`, `findings[]` (category `ssti-polyglot` or `ssti-stored`, severity, url, method, paramName, engine, detail, evidence, source).
 
 **MCP:** `browser_security_ssti_polyglot_scan`. In auto-scan: **`includeSstiPolyglot: true`** (default) runs before full SSTI scan; skipped when **`includeSsti: false`**.
 
@@ -2907,7 +2917,7 @@ SSTI scan with **unified findings**. Discovers injectable parameters from the ne
 **MCP:** `browser_security_prototype_pollution_scan`. In auto-scan: **`includePrototypePollution`** (default: only with `allowWrites`).
 
 ### POST /api/security/csti-scan
-**Client-side template injection (CSTI)** scan: navigates the browser with template payloads in URL **query** or **hash** parameters and checks the **rendered DOM** for arithmetic evaluation (**49** from `{{7*7}}`). Complements server-side SSTI — detects AngularJS/Vue/Handlebars client-side compilation sinks.
+**Client-side template injection (CSTI)** scan: navigates the browser with template payloads in URL **query** or **hash** parameters and checks the **rendered DOM** for arithmetic evaluation. The basic probe uses random 3-digit operands (`{{a*b}}`) and needs their product as a whole token, so a page that happens to show `49` does not count. Complements server-side SSTI — detects AngularJS/Vue/Handlebars client-side compilation sinks.
 
 **Safety gate:** `"safetyMode": "active"`. **Blocked in safe mode.**
 
@@ -3775,7 +3785,7 @@ Active scan (engine of Quicktest **3 Active Scan**): derives endpoints from capt
 
 **Probe gate.** Every probe request (browser fetch, server-side HttpClient) passes one gate per run: it counts requests against `maxRequests` (the run stops with `partial: true` when used up), honours `429`/`Retry-After` with exponential back-off and jitter, switches to gentle pacing when the server gets much slower, stops probing an endpoint after three timeouts or 502/503/504 in a row (not on 500) or after repeated WAF blocks (`403`/`406` with a WAF marker), and reports this under `gate`.
 
-**Verdicts.** One policy table judges each scanner result. Examples: SQLi is `confirmed` only when two independent techniques hit the same parameter; path traversal needs file contents (e.g. `root:x:0:0`); XSS is confirmed only in an executable context (script, event handler, markup, unquoted attribute); IDOR, SSRF without a callback, and CSRF stay leads. `fail` needs an exploitable tier, severity ≥ medium and confidence ≥ **`minConfidence`**.
+**Verdicts.** One policy table judges each scanner result. A finding the scanner proved with a second, independent request is **`verified: true`** and `confirmed`, with the proof in **`verification`**: SQLi by a different technique on the same parameter or an `ORDER BY` column-count check (low column index matches the baseline, high one does not), reflected XSS by browser execution. Otherwise, examples: SQLi is `confirmed` only when two independent techniques hit the same parameter; path traversal needs file contents (e.g. `root:x:0:0`); XSS is confirmed only in an executable context (script, event handler, markup, unquoted attribute); IDOR, SSRF without a callback, and CSRF stay leads. `fail` needs an exploitable tier, severity ≥ medium and confidence ≥ **`minConfidence`**.
 
 **IDOR safety:** **`includeIdorMutatingProbes`** defaults to **`false`** (no PUT/PATCH/DELETE for IDOR). Use **`safeDefaults: true`** to force read-only IDOR verbs and **skip mass-assignment**, or **`--safe-probes-only`** at startup (overrides JSON for those probes).
 
@@ -3794,8 +3804,9 @@ Active scan (engine of Quicktest **3 Active Scan**): derives endpoints from capt
 | `knownPublicIds` | — | Path globs of resources that are public by design; IDOR findings there are dropped |
 | `retest` | false | Re-test only the open findings remembered from the last active scan of this host (same checks and endpoints). When the browser is on another host, the remembered GET pages are reloaded first to rebuild the endpoint list, then the original page is restored. Response `since` lists `newIds`, `fixedFindings`, `acceptedIds` |
 | `callbackDomain` | — | Out-of-band domain you control for SSRF callback probes |
+| `collaboratorUrl` | — | External out-of-band receiver (Burp Collaborator, interactsh, your own server) with a **`{canary}`** placeholder, e.g. `https://{canary}.oast.fun` or `https://oob.example/{canary}`. The SSRF check sends each URL-like parameter (query, form or JSON body; at most 24) its own canary URL and lists them in **`oobProbes[]`**. Trowser cannot read the receiver, so match hits in its log against `oobProbes[].canary`. Must be an absolute http(s) URL, else 400. |
 | `allowWrites` | `false` | Allow checks that write data (see defaults above). Ignored with `safeDefaults` / `--safe-probes-only`. |
-| `checks` | depth set | Run only these checks: `sqli`, `sqli-login`, `xss`, `xss-dom`, `xss-stored`, `cmd`, `ssti`, `ssti-stored`, `path-traversal`, `ssrf`, `open-redirect`, `idor`, `csrf`, `nosql`, `ldap`, `cache`, `passive`, `csti`, `parser-probe`, `nextjs-rsc`, `jwt`, `mass-assignment`, `bfla`, `prototype-pollution`, `cache-deception`, `deserialization`, `file-upload`, `rest-scaffold`, `path-filter-bypass`, `auth-bypass-pivot`, `auth-enforcement`, `host-header`, `crlf`. Unknown name → 400. |
+| `checks` | depth set | Run only these checks: `sqli`, `sqli-login`, `xss`, `xss-dom`, `xss-stored`, `cmd`, `ssti`, `ssti-stored`, `path-traversal`, `ssrf`, `open-redirect`, `idor`, `csrf`, `nosql`, `ldap`, `cache`, `passive`, `csti`, `parser-probe`, `nextjs-rsc`, `jwt`, `mass-assignment`, `bfla`, `prototype-pollution`, `cache-deception`, `deserialization`, `file-upload`, `rest-scaffold`, `path-filter-bypass`, `auth-bypass-pivot`, `auth-enforcement`, `host-header`, `crlf`, and the trigger-gated `trusted-header-bypass`, `cookie-prefix-bypass`, `forced-error`, `xssi`, `cors`, `graphql`, `websocket`, `sse`, `http-methods`, `missing-parameter`, `swaggering` (each runs only when traffic shows its signal; see `triggers` in the response; the last two send state-changing requests, so they need `allowWrites` and thorough depth; `websocket` also attempts a cross-origin handshake when cookies exist, and `jwt` now includes kid/jku/x5u header abuse). Unknown name → 400. |
 | `skipChecks` | — | Leave out these checks |
 | `minConfidence` | `"confirmed"` | Lowest confidence that gets verdict `fail`: `confirmed`, `likely`, `tentative` |
 | `activeScanDefaults` | `true` | `false` = earlier wide scan (see above) |
@@ -3813,14 +3824,14 @@ Active scan (engine of Quicktest **3 Active Scan**): derives endpoints from capt
 | `includeSsti` | `true` | Run SSTI micro-scanner (`{{7*7}}`, `${7*7}`, template errors) on traffic-derived params |
 | `includeSstiPolyglot` | `true` | Run fast GET polyglot SSTI probe (before full SSTI; **skipped when `scanDepth=quick`**; **capped at 24 probes** when `standard`) |
 | `includeSstiStored` | `allowWrites` | Run stored SSTI profile POST+GET probe (requires `includeSsti`; writes) |
-| `includeCsti` | auto | Run CSTI DOM scan (`{{7*7}}` in URL query/hash). Omit = auto when AngularJS/Vue/Handlebars detected; `true` = force; `false` = skip |
+| `includeCsti` | auto | Run CSTI DOM scan (random `{{a*b}}` in URL query/hash). Omit = auto when AngularJS/Vue/Handlebars detected; `true` = force; `false` = skip |
 | `includeParserProbe` | auto | Run parser-probe when JSON POST endpoints exist (`true`/`false` to force) |
 | `includeDeserializationScan` | thorough | Run deserialization-scan (node-serialize + YAML DoS) |
 | `includeFileUploadScan` | thorough + `allowWrites` | Run file-upload-scan (+ upload XXE; writes) |
 | `includeNextJsRscScan` | auto | Run nextjs-rsc-scan when Next.js detected |
 | `includeCmdCanary` | `true` | Run cmd-canary on injectable params (error/SSTI/OOB/timing tiers) |
 | `includeNosql` | `true` | Run NoSQL operator injection scan on login/search endpoints |
-| `includeLdap` | `true` | Run LDAP filter injection scan on login endpoints. Off in `quick`. |
+| `includeLdap` | `true` | Run LDAP filter injection scan on login endpoints. On in `thorough` only. |
 | `includeSqliLoginSweep` | `true` | Run SQLi login bypass sweep on common login paths |
 | `includePrototypePollution` | `allowWrites` | Run server-side prototype pollution POST+GET verify (writes; not in `quick`) |
 | `sparseInjectionThreshold` | `3` | When attack-surface endpoints &lt; this, also probe ALWAYS_PROBED SQLi/SSTI URL templates |
@@ -3838,10 +3849,10 @@ Active scan (engine of Quicktest **3 Active Scan**): derives endpoints from capt
 | `includeRestScaffold` | thorough | REST scaffold probe on guessed paths |
 | `includeAuthEnforcement` | all depths | Replay authenticated GETs without credentials; same private-looking data back = lead |
 | `includeHostHeader` | standard, thorough | Host / X-Forwarded-Host injection on up to 3 pages (3 probes each) |
-| `includeCrlf` | standard, thorough | Encoded CR LF plus marker header in up to 6 query parameters; marker in response headers = confirmed |
+| `includeCrlf` | standard, thorough | Encoded line break (`%0d%0a`, `%0a`, UTF-8 `%E5%98%8A%E5%98%8D`) plus marker header in up to 6 query parameters and form-post fields (forms with password/card/OTP fields are skipped); redirects are not followed, so a header injected into a `302` counts. Marker in response headers = confirmed |
 | `includeAuthBypassPivot` | thorough | Run auth-bypass-pivot after weak-auth signals |
 
-**Response:** `warnings[]`, **`scanDepth`** (applied profile: `quick` | `standard` | `thorough`), **`payloadProfile`** (applied: `small` | `big`), **`corporaAvailable`** (true when external corpora are present — if `false` while `payloadProfile=big`, the run silently fell back to built-in `small` catalogs), **`maxStepSeconds`** (applied budget), **`budgetExhausted`** / **`partial`** (true when the step budget cut the run short — findings already collected are still returned), `endpointsDiscovered`, `endpointsScanned` (legacy name: probe targets, i.e. endpoint × parameter × payload attempts, so it can exceed `endpointsDiscovered`), **`endpointsTested`** (distinct endpoints that received at least one request, never more than discovered), `scannersRun[]`, `scannersSkipped[]`, `findingsCount`, **`verdict`** (one line: FAIL / WARN / PASS with counts, or **NOT TESTED** when no endpoint was reached — never a clean PASS for an empty run), **`failCount`**, **`leadCount`**, `findings[]` (**`id`** — stable fingerprint of scanner, class, method, endpoint template and parameter; scanner, severity, **`verdict`** `fail`/`lead`/`info`, **`confidence`**, **`tier`**, endpoint, method, title, detail, evidence, **`why`**, **`fix`**, **`next`** (how to check by hand), **`repro`** (curl, GET only), optional `occurrences` when deduped, optional `nextActions[]`), **`endpointPlan[]`** (`endpoint`, `methods`, `score`, `reasons[]`, `selected`, `skipReason`), **`gate`** (`requests`, `maxRequests`, `budgetExhausted`, `refused`, `timeouts`, `rateLimited`, `wafBlocks`, `backoffMs`, `p95LatencyMs`, `adaptiveTimeoutMs`, `gentleMode`, `gentleReason`, `skippedEndpoints`), `skippedEndpoints[]` (scanner `plan` = left out by the endpoint plan, `probe-gate` = stopped by the gate), `attackSurfaceSummary`, `errors[]`, `elapsedMs`.
+**Response:** `warnings[]`, **`scanDepth`** (applied profile: `quick` | `standard` | `thorough`), **`payloadProfile`** (applied: `small` | `big`), **`corporaAvailable`** (true when external corpora are present — if `false` while `payloadProfile=big`, the run silently fell back to built-in `small` catalogs), **`maxStepSeconds`** (applied budget), **`budgetExhausted`** / **`partial`** (true when the step budget cut the run short — findings already collected are still returned), `endpointsDiscovered`, `endpointsScanned` (legacy name: probe targets, i.e. endpoint × parameter × payload attempts, so it can exceed `endpointsDiscovered`), **`endpointsTested`** (distinct endpoints that received at least one request, never more than discovered), `scannersRun[]`, `scannersSkipped[]`, **`scannerCosts[]`** (`scanner`, `elapsedMs`, `requests` — what each scanner step spent), **`checkCosts[]`** (the same summed per check: `check`, `requests`, `elapsedMs`, `findings`, `typicalRequests` / `worstRequests` — the check's declared request cost — and `overWorst: true` when it sent more than its worst case), **`fingerprint`** (one line: database, OS, template engine, framework and WAF inferred from traffic, error pages and WAF block pages, merged with what earlier runs on the host remembered — those items are marked "(from previous run)"; it orders payload families, it never removes one), **`triggers[]`** (`check`, `signal`, `fired` — trigger-gated checks run only when traffic shows their signal; unfired ones cost nothing), **`notAttempted[]`** (`check`, `why`, `instead` — what Active Scan leaves out on purpose), `findingsCount`, **`verdict`** (one line: FAIL / WARN / PASS with counts, or **NOT TESTED** when no endpoint was reached — never a clean PASS for an empty run), **`failCount`**, **`leadCount`**, `findings[]` (**`id`** — stable fingerprint of scanner, class, method, endpoint template and parameter; scanner, severity, **`verdict`** `fail`/`lead`/`info`, **`confidence`**, **`tier`**, endpoint, method, title, detail, evidence, **`why`**, **`fix`**, **`next`** (how to check by hand), **`repro`** (curl, GET only), optional **`verified`** / **`verification`** (see Verdicts), optional `occurrences` when deduped, optional `nextActions[]`), optional **`oobProbes[]`** (with `collaboratorUrl`: `canary`, `url`, `endpoint`, `method`, `param`, `status`, `sentAt`), **`endpointPlan[]`** (`endpoint`, `methods`, `score`, `reasons[]`, `selected`, `skipReason`), **`gate`** (`requests`, `maxRequests`, `budgetExhausted`, `refused`, `timeouts`, `rateLimited`, `wafBlocks`, `backoffMs`, `p95LatencyMs`, `adaptiveTimeoutMs`, `gentleMode`, `gentleReason`, `skippedEndpoints`), `skippedEndpoints[]` (scanner `plan` = left out by the endpoint plan, `probe-gate` = stopped by the gate), `attackSurfaceSummary`, `errors[]`, `elapsedMs`.
 
 **MCP:** `browser_security_active_scan`.
 

@@ -155,11 +155,16 @@ public partial class McpHandler
                         headers[prop.Name] = prop.Value.GetString() ?? "";
                 }
 
-                _context.MockResponse(urlPattern, statusCode, body, method, headers, delayMs);
+                var variants = MockVariant.ParseList(args, out var variantError);
+                if (variantError != null)
+                    return ErrorContent(variantError);
+
+                _context.MockResponse(urlPattern, statusCode, body, method, headers, delayMs, variants);
 
                 var sb = new System.Text.StringBuilder();
                 sb.AppendLine($"Mock added: {urlPattern}");
                 sb.AppendLine($"  Status: {statusCode}, Method: {method ?? "any"}, Delay: {delayMs}ms");
+                if (variants is { Count: > 0 }) sb.AppendLine($"  Request-matched variants: {variants.Count}");
                 sb.AppendLine($"  Total mock rules: {_context.GetMockRules().Count}");
                 return TextContent(sb.ToString());
             }

@@ -94,6 +94,24 @@ public partial class AutomationContext
         }
     }
 
+    private static readonly AsyncLocal<bool> TimingProbeActive = new();
+
+    /// <summary>
+    /// Mark the probes sent inside this scope as deliberate sleeps: they still count against the budget and
+    /// honour back-off, but keep their requested timeout and do not feed the gate's latency statistics.
+    /// </summary>
+    internal static IDisposable TimingProbeScope()
+    {
+        var previous = TimingProbeActive.Value;
+        TimingProbeActive.Value = true;
+        return new TimingScope(previous);
+    }
+
+    private sealed class TimingScope(bool previous) : IDisposable
+    {
+        public void Dispose() => TimingProbeActive.Value = previous;
+    }
+
     /// <summary>
     /// Admit one probe request through the active gate (no-op without one): waits out back-off and returns the
     /// timeout to use. Throws when the request budget is used up or the endpoint is no longer probed.
@@ -102,7 +120,7 @@ public partial class AutomationContext
     {
         var gate = CurrentProbeGate;
         if (gate == null) return timeoutMs;
-        var admission = gate.Admit(method, url, timeoutMs);
+        var admission = gate.Admit(method, url, timeoutMs, TimingProbeActive.Value);
         if (admission.DelayMs > 0)
             await Task.Delay(admission.DelayMs, ct);
         return admission.TimeoutMs;
@@ -117,6 +135,7 @@ public partial class AutomationContext
         if (gate == null) return;
         string? retryAfter = null;
         headers?.TryGetValue("Retry-After", out retryAfter);
+        if (TimingProbeActive.Value) elapsedMs = -1;
         gate.Observe(method, url, status, elapsedMs, error, retryAfter, ProbeGate.LooksLikeWafBlock(status, headers, body));
     }
 
@@ -218,9 +237,10 @@ public partial class AutomationContext
 
     public void MockResponse(string urlPattern, int statusCode = 200,
         string? body = null, string? method = null,
-        Dictionary<string, string>? headers = null, int delayMs = 0)
+        Dictionary<string, string>? headers = null, int delayMs = 0,
+        IReadOnlyList<MockVariant>? variants = null)
     {
-        ActiveTab.MockResponse(urlPattern, statusCode, body, method, headers, delayMs);
+        ActiveTab.MockResponse(urlPattern, statusCode, body, method, headers, delayMs, variants);
     }
 
     public bool RemoveMock(string urlPattern) => ActiveTab.RemoveMock(urlPattern);

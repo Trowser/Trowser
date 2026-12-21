@@ -58,6 +58,21 @@ public static class XssReflectionAnalyzer
         if (idx < 0) return "unknown";
 
         var before = body[..idx];
+        var scriptOpen = ScriptElementOpen.Matches(before);
+        if (scriptOpen.Count > 0
+            && before.IndexOf("</script", scriptOpen[^1].Index + scriptOpen[^1].Length, StringComparison.OrdinalIgnoreCase) < 0
+            && scriptOpen[^1].Index > before.LastIndexOf("<!--", StringComparison.Ordinal))
+        {
+            var type = ScriptTypeAttr.Match(scriptOpen[^1].Value);
+            if (type.Success && !type.Groups[1].Value.Contains("javascript", StringComparison.OrdinalIgnoreCase)
+                && !type.Groups[1].Value.Equals("module", StringComparison.OrdinalIgnoreCase))
+                return "script-data-block";
+            return ScriptStringKind(body, idx) switch { '`' => "javascript-template", '\0' => "script-block", _ => "javascript-string" };
+        }
+
+        var enclosing = EnclosingTextContext(before);
+        if (enclosing != null) return enclosing;
+
         var lastTagOpen = before.LastIndexOf('<');
         var lastTagClose = before.LastIndexOf('>');
 
@@ -65,7 +80,7 @@ public static class XssReflectionAnalyzer
         {
             var tagFragment = before[lastTagOpen..];
             if (tagFragment.Contains("script", StringComparison.OrdinalIgnoreCase))
-                return IsInsideScriptStringLiteral(body, idx) ? "javascript-string" : "script";
+                return ScriptStringKind(body, idx) switch { '`' => "javascript-template", '\0' => "script", _ => "javascript-string" };
 
             if (tagFragment.Contains('='))
             {
@@ -83,6 +98,39 @@ public static class XssReflectionAnalyzer
 
         return "html-text";
     }
+
+    private static readonly Regex ScriptElementOpen = new(@"<script\b[^>]*>", RegexOptions.IgnoreCase | RegexOptions.Compiled);
+    private static readonly Regex ScriptTypeAttr = new(@"\btype\s*=\s*[""']?([^""'\s>]+)", RegexOptions.IgnoreCase | RegexOptions.Compiled);
+    private static readonly Regex TextElementOpen = new(@"<(textarea|title|style|noscript|xmp)\b[^>]*>", RegexOptions.IgnoreCase | RegexOptions.Compiled);
+
+    /// <summary>
+    /// Text-only regions the parser never turns into tags: an open HTML comment, RCDATA
+    /// (<c>textarea</c>, <c>title</c>) and raw text (<c>style</c>, <c>noscript</c>, <c>xmp</c>).
+    /// A reflection there runs only if the payload closes the region first.
+    /// </summary>
+    private static string? EnclosingTextContext(string before)
+    {
+        var commentOpen = before.LastIndexOf("<!--", StringComparison.Ordinal);
+        if (commentOpen >= 0 && before.IndexOf("-->", commentOpen + 4, StringComparison.Ordinal) < 0)
+            return "html-comment";
+
+        var opens = TextElementOpen.Matches(before);
+        if (opens.Count == 0) return null;
+        var last = opens[^1];
+        var name = last.Groups[1].Value.ToLowerInvariant();
+        if (before.IndexOf("</" + name, last.Index + last.Length, StringComparison.OrdinalIgnoreCase) >= 0)
+            return null;
+        return name is "textarea" or "title" ? "rcdata-" + name : "rawtext-" + name;
+    }
+
+    /// <summary>The text the payload must contain to leave a comment / RCDATA / raw-text context.</summary>
+    internal static string? TextContextCloser(string context) => context switch
+    {
+        "html-comment" => "-->",
+        _ when context.StartsWith("rcdata-", StringComparison.Ordinal) => "</" + context["rcdata-".Length..],
+        _ when context.StartsWith("rawtext-", StringComparison.Ordinal) => "</" + context["rawtext-".Length..],
+        _ => null
+    };
 
     /// <summary>True when the response looks like an HTML document (not a raw file/API blob).</summary>
     public static bool LooksLikeHtmlDocument(string? body, string? contentType)
@@ -106,6 +154,25 @@ public static class XssReflectionAnalyzer
         // Raw API / download responses are not HTML document XSS without a document context.
         if (context is "json" or "text-plain" or "non-html")
             return false;
+
+        if (TextContextCloser(context) is { } closer)
+        {
+            var at = payload.IndexOf(closer, StringComparison.OrdinalIgnoreCase);
+            return at >= 0 && (HtmlMarkup.IsMatch(payload[at..].Substring(closer.Length)) || PayloadIntroducesEventHandler(payload[at..]));
+        }
+
+        if (context is "javascript-template")
+            return payload.Contains("${", StringComparison.Ordinal) || payload.Contains('`')
+                   || payload.Contains("</script", StringComparison.OrdinalIgnoreCase);
+
+        // Inside a JSON/template data block nothing runs until the element is closed.
+        if (context is "script-data-block")
+            return payload.Contains("</script", StringComparison.OrdinalIgnoreCase);
+
+        // Bare script code: markup there is a syntax error; JS calls or a closing tag run.
+        if (context is "script-block")
+            return payload.Contains("</script", StringComparison.OrdinalIgnoreCase)
+                   || (!payload.Contains('<') && AlertCall.IsMatch(payload));
 
         if (context is "javascript-string" or "script-data")
         {
@@ -795,17 +862,22 @@ public static class XssReflectionAnalyzer
         return Regex.IsMatch(snippet, @"\bonload\s*=", RegexOptions.IgnoreCase);
     }
 
-    private static bool IsInsideScriptStringLiteral(string body, int payloadIndex)
+    private static bool IsInsideScriptStringLiteral(string body, int payloadIndex) =>
+        ScriptStringKind(body, payloadIndex) is '\'' or '"';
+
+    /// <summary>The quote of the JS string literal the index sits in (<c>'</c>, <c>"</c>, <c>`</c>), or <c>\0</c>.</summary>
+    private static char ScriptStringKind(string body, int payloadIndex)
     {
         var scriptOpen = body.LastIndexOf("<script", payloadIndex, StringComparison.OrdinalIgnoreCase);
-        if (scriptOpen < 0) return false;
+        if (scriptOpen < 0) return '\0';
         var scriptClose = body.IndexOf("</script", scriptOpen, StringComparison.OrdinalIgnoreCase);
         if (scriptClose >= 0 && payloadIndex > scriptClose)
-            return false;
+            return '\0';
 
         var segment = body[scriptOpen..payloadIndex];
         var inSingle = false;
         var inDouble = false;
+        var inTemplate = false;
         for (var i = 0; i < segment.Length; i++)
         {
             var c = segment[i];
@@ -815,11 +887,12 @@ public static class XssReflectionAnalyzer
                 continue;
             }
 
-            if (c == '\'' && !inDouble) inSingle = !inSingle;
-            else if (c == '"' && !inSingle) inDouble = !inDouble;
+            if (c == '\'' && !inDouble && !inTemplate) inSingle = !inSingle;
+            else if (c == '"' && !inSingle && !inTemplate) inDouble = !inDouble;
+            else if (c == '`' && !inSingle && !inDouble) inTemplate = !inTemplate;
         }
 
-        return inSingle || inDouble;
+        return inSingle ? '\'' : inDouble ? '"' : inTemplate ? '`' : '\0';
     }
 
     /// <summary>Form/search flows that pass typed text into fetch/xhr query parameters (not HTML/DOM XSS).</summary>

@@ -22,6 +22,8 @@ public static class JwtHeaderAbuseProbe
         public int MaxEndpoints { get; set; } = 10;
         public int TimeoutMs { get; set; } = 15000;
         public bool RegisterChainFindings { get; set; } = true;
+        /// <summary>Also try guessed paths such as /api/me when the traffic shows fewer endpoints than <see cref="MaxEndpoints"/>.</summary>
+        public bool IncludeDefaultPaths { get; set; } = true;
     }
 
     public sealed class ProbeFinding
@@ -209,7 +211,7 @@ public static class JwtHeaderAbuseProbe
             ? pageUri.GetLeftPart(UriPartial.Authority)
             : "";
 
-        foreach (var path in DefaultProtectedPaths)
+        foreach (var path in options.IncludeDefaultPaths ? DefaultProtectedPaths : [])
         {
             if (fromSurface.Count >= options.MaxEndpoints) break;
             var url = origin + path;

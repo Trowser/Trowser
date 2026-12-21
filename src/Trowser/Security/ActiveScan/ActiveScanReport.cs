@@ -53,6 +53,19 @@ public static class ActiveScanReport
             ? g.MaxRequests > 0 ? $", {g.Requests}/{g.MaxRequests} requests" : $", {g.Requests} requests"
             : "";
         lines.Add(new($"Tested {endpoints} with {r.ScannersRun.Count} checks{requests}.", ActiveScanLineKind.Dim));
+        if (!string.IsNullOrEmpty(r.Fingerprint))
+            lines.Add(new($"Fingerprint: {r.Fingerprint}", ActiveScanLineKind.Dim));
+        if (details && r.ScannerCosts.Count > 0)
+        {
+            lines.Add(new($"  {"check",-22} {"requests",8} {"ms",8} {"findings",8}  typical/worst", ActiveScanLineKind.Dim));
+            foreach (var c in ActiveScanCheckCosts.PerCheck(r))
+            {
+                var req = c.Requests is { } rq ? rq.ToString() : "-";
+                var declared = c.Declared is { } d ? $"{d.Typical}/{d.Worst}" + (c.OverWorst ? "  over worst case" : "") : "";
+                lines.Add(new($"  {c.Check,-22} {req,8} {c.ElapsedMs,8} {c.Findings,8}  {declared}".TrimEnd(),
+                    c.OverWorst ? ActiveScanLineKind.Lead : ActiveScanLineKind.Dim));
+            }
+        }
         if (r.BudgetExhausted || r.Partial)
             lines.Add(new("Partial: the budget ran out before every check finished (see NOT TESTED under Coverage).", ActiveScanLineKind.Lead));
         foreach (var note in r.AgentNotes.Where(n => n.StartsWith("Retest:", StringComparison.Ordinal)))
@@ -110,6 +123,11 @@ public static class ActiveScanReport
         var otherSkipped = r.ScannersSkipped.Except(budgetMissed).ToList();
         if (otherSkipped.Count > 0 && details)
             lines.Add(new($"  checks not run: {string.Join(", ", otherSkipped)}", ActiveScanLineKind.Dim));
+        var unfired = r.Triggers.Where(t => !t.Fired).ToList();
+        if (unfired.Count > 0)
+            lines.Add(new($"  no trigger in traffic: {string.Join("; ", unfired.Select(t => $"{t.Check} (needs {t.Signal})"))}", ActiveScanLineKind.Dim));
+        if (details)
+            lines.Add(new($"  not attempted by design: {string.Join("; ", ActiveScanIntakeChecks.NotAttempted.Select(n => $"{n.Check} ({n.Instead})"))}", ActiveScanLineKind.Dim));
         if (r.Gate is { } gs)
         {
             var sb = new StringBuilder($"  traffic: {gs.Requests} probe requests");

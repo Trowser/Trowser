@@ -5,6 +5,38 @@ namespace Trowser.Tests.Security;
 
 public class XssReflectionTrappedPayloadTests
 {
+    [Theory]
+    [InlineData("<p>a</p><!-- search: {0} -->", "html-comment", "<img src=x onerror=alert(1)>", false)]
+    [InlineData("<p>a</p><!-- search: {0} -->", "html-comment", "--><img src=x onerror=alert(1)>", true)]
+    [InlineData("<html><textarea name=q>{0}</textarea>", "rcdata-textarea", "<svg onload=alert(1)>", false)]
+    [InlineData("<html><textarea name=q>{0}</textarea>", "rcdata-textarea", "</textarea><svg onload=alert(1)>", true)]
+    [InlineData("<html><head><title>Results for {0}</title>", "rcdata-title", "<img src=x onerror=alert(1)>", false)]
+    [InlineData("<html><style>.x{{content:'{0}'}}</style>", "rawtext-style", "</style><img src=x onerror=alert(1)>", true)]
+    [InlineData("<html><script>var q = `{0}`;</script>", "javascript-template", "${alert(1)}", true)]
+    [InlineData("<html><script>var q = `{0}`;</script>", "javascript-template", "<img src=x onerror=alert(1)>", false)]
+    [InlineData("<html><script>var q = 1; {0}</script>", "script-block", "alert(1)", true)]
+    [InlineData("<html><script>var q = 1; {0}</script>", "script-block", "<img src=x onerror=alert(1)>", false)]
+    [InlineData("<html><script type=\"application/json\">{{\"q\":{0}}}</script>", "script-data-block", "alert(1)", false)]
+    [InlineData("<html><script type=\"application/json\">{{\"q\":{0}}}</script>", "script-data-block", "</script><svg onload=alert(1)>", true)]
+    [InlineData("<html><textarea>x</textarea><p>{0}</p>", "html-text", "<img src=x onerror=alert(1)>", true)]
+    public void Text_only_contexts_need_the_closing_sequence(string page, string context, string payload, bool dangerous)
+    {
+        var body = string.Format(page, payload);
+        var found = XssReflectionAnalyzer.DetermineReflectionContext(body, payload, "text/html");
+        Assert.Equal(context, found);
+        Assert.Equal(dangerous, XssReflectionAnalyzer.IsReflectionDangerous(payload, found, encoded: false));
+    }
+
+    [Fact]
+    public void Comment_context_gets_comment_breakout_payloads()
+    {
+        var payloads = XssPayloadStrategy.SelectPayloads(new XssPayloadStrategy.CharSurvival
+        {
+            SurvivedAngleOpen = true, SurvivedAngleClose = true, ReflectionContext = "html-comment"
+        }, "standard");
+        Assert.All(payloads, p => Assert.StartsWith("-->", p));
+    }
+
     [Fact]
     public void IsPayloadTrapped_alert_inside_img_src_url()
     {

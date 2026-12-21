@@ -38,6 +38,18 @@ internal static class CstiDomOracle
         }
     }
 
+    /// <summary>
+    /// <c>{{a*b}}</c> with random three-digit operands: the product (5–6 digits) is not in the payload and is
+    /// unlikely to be on the page already, unlike 49.
+    /// </summary>
+    internal static (string Payload, string Token) RandomArithmetic(Random? rng = null)
+    {
+        rng ??= Random.Shared;
+        var a = rng.Next(101, 999);
+        var b = rng.Next(101, 999);
+        return ($"{{{{{a}*{b}}}}}", (a * b).ToString(System.Globalization.CultureInfo.InvariantCulture));
+    }
+
     internal static bool DetectEvaluation(string payload, DomSnapshot baseline, DomSnapshot probe, out string token)
     {
         token = ExpectedToken(payload);
@@ -53,7 +65,7 @@ internal static class CstiDomOracle
             "56" => Token56,
             "49" => Token49,
             "7777777" => new Regex(@"(?<!\d)7777777(?!\d)", RegexOptions.Compiled),
-            _ => new Regex($@"(?<!\w){Regex.Escape(token)}(?!\w)", RegexOptions.Compiled)
+            _ => new Regex($@"(?<![\w.,]){Regex.Escape(token)}(?![\w.,]\d|\w)", RegexOptions.Compiled)
         };
 
         if (!regex.IsMatch(probe.Combined)) return false;

@@ -91,7 +91,8 @@ public static class XssScanner
             var subBody = SubstituteBody(bodyTemplate, payload);
             var subHeaders = RequestMarkerSubstitute.ReplaceAllInHeaders(headers, payload) ?? headers;
             var json = await ctx.Fetch(subUrl, method, subHeaders, subBody, timeoutMs);
-            var (status, text, _) = HttpSecurityProbes.ParseFetchJson(json);
+            var parsed = HttpSecurityProbes.ParseFetchJsonFull(json);
+            var (status, text) = (parsed.Status, parsed.Body);
             if (string.IsNullOrEmpty(text)) continue;
 
             foreach (var variant in XssReflectionAnalyzer.GetPayloadReflectionVariants(payload))
@@ -101,7 +102,7 @@ public static class XssScanner
                 var analysis = XssReflectionAnalyzer.AnalyzeReflection(
                     text, payload, variant,
                     encoded: !string.Equals(variant, payload, StringComparison.Ordinal),
-                    contentType: null);
+                    contentType: parsed.ContentType);
 
                 if (!analysis.Dangerous) continue;
 
@@ -142,8 +143,8 @@ public static class XssScanner
         var tracer = new InputTracer(ctx);
         var traceSource = source switch
         {
-            TraceSourceType.UrlHash => TraceSourceType.UrlHash,
-            TraceSourceType.UrlPath => TraceSourceType.UrlPath,
+            TraceSourceType.UrlHash or TraceSourceType.UrlPath or TraceSourceType.WindowName
+                or TraceSourceType.Storage or TraceSourceType.PostMessage => source,
             _ => TraceSourceType.UrlQuery
         };
 
@@ -153,6 +154,7 @@ public static class XssScanner
             BaseUrl = baseUrl,
             QueryParam = paramName,
             HashParam = paramName,
+            StorageKey = traceSource == TraceSourceType.Storage && !string.IsNullOrEmpty(paramName) ? paramName : "trowser_probe",
             Payload = XssBypassProbes.DefaultPrimaryPayload,
             AutoBypass = true,
             MaxBypassAttempts = maxBypassAttempts,

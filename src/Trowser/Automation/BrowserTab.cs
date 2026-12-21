@@ -773,7 +773,8 @@ public class BrowserTab
 
     public void MockResponse(string urlPattern, int statusCode = 200,
         string? body = null, string? method = null,
-        Dictionary<string, string>? headers = null, int delayMs = 0)
+        Dictionary<string, string>? headers = null, int delayMs = 0,
+        IReadOnlyList<MockVariant>? variants = null)
     {
         var rule = new MockRule
         {
@@ -782,7 +783,8 @@ public class BrowserTab
             StatusCode = statusCode,
             Body = body,
             Headers = headers ?? new Dictionary<string, string>(),
-            DelayMs = delayMs
+            DelayMs = delayMs,
+            Variants = variants?.Select(v => v.Clone()).ToList() ?? new List<MockVariant>()
         };
 
         if (!rule.Headers.ContainsKey("Content-Type") && body != null)
@@ -848,7 +850,8 @@ public class BrowserTab
                     Body = r.Body,
                     Headers = new Dictionary<string, string>(r.Headers),
                     DelayMs = r.DelayMs,
-                    Enabled = r.Enabled
+                    Enabled = r.Enabled,
+                    Variants = r.Variants.Select(v => v.Clone()).ToList()
                 });
             }
         }

@@ -1,19 +1,18 @@
 using System.Diagnostics;
 using Trowser.Automation;
+using Trowser.Security.Probing;
 
 namespace Trowser.Security;
 
 /// <summary>
-/// Fast reflected SSTI probe — single polyglot GET payload targeting multiple template engines.
-/// Hit when attack response contains evaluated token <c>49</c> (word-boundary) absent from baseline; partial markers are medium.
-/// Inspired by OWASP WSTG-INPV-18 and PortSwigger SSTI methodology; also influenced by pentest-ai <c>web.ssti_polyglot</c>.
-/// Trowser-specific: traffic + scaffold paths; GET-only (does not cover POST body SSTI).
+/// Fast reflected SSTI probe — one GET carrying a random-operand expression per engine syntax, each wrapped in random delimiters.
+/// A hit needs a delimited product that the baseline does not contain, so pages that already show "49" or echo the payload never match.
+/// Inspired by OWASP WSTG-INPV-18 and ZAP's delimiter-wrapped SSTI check.
+/// Trowser-specific: traffic + scaffold paths over GET, plus the app's own recorded JSON/form writes (response and readback).
 /// </summary>
 public sealed class SstiPolyglotScanProbe
 {
     public const string Canary = "trowser-ssti-canary";
-    public const string Polyglot = "${7*7}{{7*7}}{{=7*7}}<%=7*7%>#{7*7}";
-    public const string EvaluatedToken = "49";
 
     private readonly AutomationContext _ctx;
     private readonly Action<string, string> _log;
@@ -36,6 +35,8 @@ public sealed class SstiPolyglotScanProbe
         public bool IncludeBrowserCookies { get; set; } = true;
         public List<string>? Paths { get; set; }
         public List<string>? Params { get; set; }
+        /// <summary>Replay recorded same-origin POST/PUT/PATCH writes with the polyglot in one text field. Max writes; 0 = off.</summary>
+        public int MaxObservedWrites { get; set; } = 6;
     }
 
     public sealed class SstiPolyglotFinding
@@ -47,6 +48,9 @@ public sealed class SstiPolyglotScanProbe
         public string Detail { get; init; } = "";
         public string Evidence { get; init; } = "";
         public string Source { get; init; } = "scaffold";
+        public string Method { get; init; } = "GET";
+        /// <summary>Engine family of the expression that evaluated.</summary>
+        public string? Engine { get; init; }
     }
 
     public sealed class SstiPolyglotScanResult
@@ -79,10 +83,6 @@ public sealed class SstiPolyglotScanProbe
         "q", "query", "search", "name", "message", "text", "greet", "template", "content"
     ];
 
-    private static readonly string[] PartialMarkers =
-    [
-        "{{49}}", "${49}", "<%=49%>", "#{49}"
-    ];
 
     public async Task<SstiPolyglotScanResult> RunAsync(
         SstiPolyglotScanOptions options,
@@ -123,14 +123,15 @@ public sealed class SstiPolyglotScanProbe
                 if (baseline.Status != 200)
                     continue;
 
-                var attackUrl = BuildUrl(origin, path, param, Polyglot);
+                var polyglot = CreatePolyglot();
+                var attackUrl = BuildUrl(origin, path, param, polyglot.Payload);
                 var attack = await LoginInjectionHelpers.SendAsync(
                     _ctx, attackUrl, "GET", null, null, options.TimeoutMs,
                     followRedirects: true, options.IncludeBrowserCookies, ct);
                 if (attack.Status != 200)
                     continue;
 
-                var severity = Classify(baseline.Body, attack.Body);
+                var severity = Classify(baseline.Body, attack.Body, polyglot);
                 if (severity == null)
                     continue;
 
@@ -138,19 +139,14 @@ public sealed class SstiPolyglotScanProbe
                 if (!seen.Add(key))
                     continue;
 
-                var idx = IndexOfEvaluatedToken(attack.Body);
-                var evidence = idx >= 0
-                    ? attack.Body[Math.Max(0, idx - 64)..Math.Min(attack.Body.Length, idx + 64)]
-                    : attack.Body[..Math.Min(attack.Body.Length, 128)];
+                var evidence = EvidenceAround(attack.Body, polyglot);
 
                 findings.Add(new SstiPolyglotFinding
                 {
                     Severity = severity,
                     Url = attackUrl,
                     ParamName = param,
-                    Detail = severity == "high"
-                        ? "Polyglot template evaluated to 49 in response."
-                        : "Partial or weak polyglot evaluation artifact in response.",
+                    Detail = "A random product wrapped in random delimiters was evaluated by the server.",
                     Evidence = evidence,
                     Source = pathSource
                 });
@@ -159,6 +155,9 @@ public sealed class SstiPolyglotScanProbe
         }
 
         done:
+        if (options.MaxObservedWrites > 0)
+            probed += await ProbeObservedWritesAsync(origin, options, findings, ct);
+
         return new SstiPolyglotScanResult
         {
             Message = findings.Count > 0
@@ -170,54 +169,92 @@ public sealed class SstiPolyglotScanProbe
         };
     }
 
-    internal static string? Classify(string baselineBody, string attackBody)
+    /// <summary>
+    /// Body SSTI: each recorded write is replayed with the polyglot in one text field, other fields unchanged. A hit in the
+    /// write response is reflected SSTI; a hit in a later GET of a related page is stored SSTI.
+    /// </summary>
+    private async Task<int> ProbeObservedWritesAsync(
+        string origin, SstiPolyglotScanOptions options, List<SstiPolyglotFinding> findings, CancellationToken ct)
     {
-        if (ContainsEvaluatedToken(baselineBody))
-            return null;
-        if (!ContainsEvaluatedToken(attackBody))
-            return null;
-
-        foreach (var marker in PartialMarkers)
+        var entries = _ctx.Network.Entries.ToList();
+        var probed = 0;
+        foreach (var plan in XssStoredScanProbe.PlanWrites(entries, origin, options.MaxObservedWrites))
         {
-            if (attackBody.Contains(marker, StringComparison.Ordinal))
-                return "medium";
+            ct.ThrowIfCancellationRequested();
+            probed++;
+            var polyglot = CreatePolyglot();
+            var write = await LoginInjectionHelpers.SendAsync(
+                _ctx, plan.Url, plan.Method, plan.Headers, XssStoredScanProbe.FillTemplate(plan, polyglot.Payload),
+                options.TimeoutMs, followRedirects: true, options.IncludeBrowserCookies, ct);
+            if (write.Status is < 200 or >= 400) continue;
+
+            var (hitUrl, hitBody, source) = (plan.Url, write.Body, "observed-write");
+            if (EvaluatedProbe(write.Body, polyglot) == null)
+            {
+                hitBody = "";
+                foreach (var readUrl in XssStoredScanProbe.ReadbackUrls(entries, origin, plan.Url, 3))
+                {
+                    ct.ThrowIfCancellationRequested();
+                    var read = await LoginInjectionHelpers.SendAsync(
+                        _ctx, readUrl, "GET", null, null, options.TimeoutMs,
+                        followRedirects: true, options.IncludeBrowserCookies, ct);
+                    if (EvaluatedProbe(read.Body, polyglot) == null) continue;
+                    (hitUrl, hitBody, source) = (readUrl, read.Body, "observed-write-readback");
+                    break;
+                }
+            }
+
+            var probe = EvaluatedProbe(hitBody, polyglot);
+            if (probe == null) continue;
+            var engine = SstiRandomProbe.EngineFamily(probe.Format);
+            findings.Add(new SstiPolyglotFinding
+            {
+                Category = source == "observed-write" ? "ssti-polyglot" : "ssti-stored",
+                Severity = source == "observed-write" ? "high" : "critical",
+                Url = hitUrl,
+                ParamName = plan.Field,
+                Method = source == "observed-write" ? plan.Method : "GET",
+                Engine = engine,
+                Detail = source == "observed-write"
+                    ? $"A random product in random delimiters sent in body field '{plan.Field}' was evaluated ({engine})."
+                    : $"A random product written via {plan.Method} {plan.Url} field '{plan.Field}' came back evaluated on this page ({engine}).",
+                Evidence = EvidenceAround(hitBody, polyglot),
+                Source = source
+            });
+            _log($"  FLAG SSTI ({source}): {plan.Field} via {plan.Method} {plan.Url}", "#F44747");
         }
 
-        // High only with non-digit-bounded 49 and no leftover template delimiter residue.
-        if (HasPolyglotResidue(attackBody))
-            return "medium";
-
-        return "high";
+        return probed;
     }
 
-    /// <summary>True when <see cref="EvaluatedToken"/> appears with non-digit characters (or edges) on both sides.</summary>
-    internal static bool ContainsEvaluatedToken(string body) => IndexOfEvaluatedToken(body) >= 0;
+    private static SstiRandomProbe.Probe? EvaluatedProbe(string? body, PolyglotProbe polyglot) =>
+        string.IsNullOrEmpty(body) ? null : polyglot.Probes.FirstOrDefault(p => SstiRandomProbe.Evaluated(p, null, body));
 
-    internal static int IndexOfEvaluatedToken(string body)
+    internal static string? Classify(string baselineBody, string attackBody, PolyglotProbe polyglot) =>
+        polyglot.Probes.Any(p => SstiRandomProbe.Evaluated(p, baselineBody, attackBody)) ? "high" : null;
+
+    public sealed record PolyglotProbe(string Payload, IReadOnlyList<SstiRandomProbe.Probe> Probes);
+
+    private static readonly string[] PolyglotFormats = ["${EXPR}", "{{EXPR}}", "{{=EXPR}}", "<%= EXPR %>", "#{EXPR}"];
+
+    /// <summary>One random-operand expression per engine syntax, each in its own random delimiters.</summary>
+    public static PolyglotProbe CreatePolyglot()
     {
-        if (string.IsNullOrEmpty(body))
-            return -1;
+        var probes = PolyglotFormats.Select(f => SstiRandomProbe.Create(f)).ToList();
+        return new PolyglotProbe(string.Concat(probes.Select(p => p.Payload)), probes);
+    }
 
-        var idx = 0;
-        while ((idx = body.IndexOf(EvaluatedToken, idx, StringComparison.Ordinal)) >= 0)
+    private static string EvidenceAround(string body, PolyglotProbe polyglot)
+    {
+        foreach (var p in polyglot.Probes)
         {
-            var beforeOk = idx == 0 || !char.IsDigit(body[idx - 1]);
-            var afterIdx = idx + EvaluatedToken.Length;
-            var afterOk = afterIdx >= body.Length || !char.IsDigit(body[afterIdx]);
-            if (beforeOk && afterOk)
-                return idx;
-            idx += EvaluatedToken.Length;
+            var m = p.EvaluatedRx.Match(body);
+            if (m.Success)
+                return body[Math.Max(0, m.Index - 64)..Math.Min(body.Length, m.Index + m.Length + 64)];
         }
 
-        return -1;
+        return body[..Math.Min(body.Length, 128)];
     }
-
-    private static bool HasPolyglotResidue(string body) =>
-        body.Contains("{{", StringComparison.Ordinal)
-        || body.Contains("}}", StringComparison.Ordinal)
-        || body.Contains("${", StringComparison.Ordinal)
-        || body.Contains("<%=", StringComparison.Ordinal)
-        || body.Contains("#{", StringComparison.Ordinal);
 
     private static string BuildUrl(string origin, string path, string param, string value)
     {

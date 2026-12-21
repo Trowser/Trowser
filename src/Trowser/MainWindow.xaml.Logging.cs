@@ -1001,10 +1001,22 @@ public partial class MainWindow
             if (mock.DelayMs > 0)
                 await Task.Delay(mock.DelayMs);
 
-            tab.CacheResponseBody(e.Request.Method, e.Request.Uri, mock.Body);
+            string? requestBody = null;
+            if (mock.Variants.Count > 0 && e.Request.Content != null)
+            {
+                try
+                {
+                    using var reader = new System.IO.StreamReader(e.Request.Content, leaveOpen: true);
+                    requestBody = await reader.ReadToEndAsync();
+                }
+                catch { /* body unreadable: match on the URL only */ }
+            }
+
+            var (status, body, headers) = mock.Resolve(e.Request.Uri, requestBody);
+            tab.CacheResponseBody(e.Request.Method, e.Request.Uri, body);
             tab.CacheFulfilledResponse(e.Request.Method, e.Request.Uri,
                 new BrowserTab.FulfilledResponseMarker("mock", mock.UrlPattern));
-            e.Response = BuildMockResponse(tab, mock.StatusCode, mock.Body, mock.Headers);
+            e.Response = BuildMockResponse(tab, status, body, headers);
         }
         finally
         {

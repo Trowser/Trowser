@@ -16,7 +16,8 @@ public sealed class ActiveScanSince
 
 /// <summary>
 /// Per-host memory of active-scan findings under <c>%LocalAppData%\Trowser\ActiveScan\{host}.json</c>:
-/// finding id, scanner, endpoint, title, verdict and triage state. Never payloads, evidence or values.
+/// finding id, scanner, endpoint, title, verdict and triage state, plus the server fingerprint labels
+/// (database, OS, template engine, framework, WAF). Never payloads, evidence or values.
 /// Gives "new / fixed since last run", quiet accepted risks and a retest plan.
 /// </summary>
 public sealed class ActiveScanMemory
@@ -45,6 +46,50 @@ public sealed class ActiveScanMemory
         public DateTime? UpdatedAt { get; set; }
         public int Runs { get; set; }
         public Dictionary<string, Entry> Entries { get; set; } = new(StringComparer.Ordinal);
+        /// <summary>Server fingerprint from earlier runs (labels only, no response content).</summary>
+        public ProfileMemory? Profile { get; set; }
+    }
+
+    /// <summary>Serializable <see cref="Probing.TechProfile"/>.</summary>
+    public sealed class ProfileMemory
+    {
+        public List<string> Databases { get; set; } = [];
+        public string? Os { get; set; }
+        public List<string> Templates { get; set; } = [];
+        public string? Framework { get; set; }
+        public string? Waf { get; set; }
+        public List<string> Techniques { get; set; } = [];
+
+        public static ProfileMemory From(Probing.TechProfile p) => new()
+        {
+            Databases = p.Databases.ToList(),
+            Os = p.Os,
+            Templates = p.Templates.ToList(),
+            Framework = p.Framework,
+            Waf = p.Waf,
+            Techniques = p.Techniques.Order(StringComparer.OrdinalIgnoreCase).ToList()
+        };
+
+        public Probing.TechProfile ToProfile()
+        {
+            var p = new Probing.TechProfile();
+            foreach (var d in Databases ?? [])
+                if (!string.IsNullOrWhiteSpace(d) && !p.Databases.Contains(d)) p.Databases.Add(d);
+            p.SetOs(string.IsNullOrWhiteSpace(Os) ? null : Os);
+            foreach (var t in Templates ?? []) p.AddTemplate(t);
+            p.SetFramework(Framework);
+            p.SetWaf(Waf);
+            foreach (var t in Techniques ?? [])
+                if (!string.IsNullOrWhiteSpace(t)) p.Techniques.Add(t);
+            return p;
+        }
+    }
+
+    /// <summary>The host's remembered fingerprint, or null when no earlier run recorded one.</summary>
+    public Probing.TechProfile? LoadProfile(string host)
+    {
+        var p = Load(host).Profile?.ToProfile();
+        return p is { IsEmpty: false } ? p : null;
     }
 
     private static readonly JsonSerializerOptions JsonOptions = new()
@@ -163,6 +208,8 @@ public sealed class ActiveScanMemory
             }
 
             mem.Runs++;
+            if (result.Tech is { IsEmpty: false } tech)
+                mem.Profile = ProfileMemory.From(tech);
             SaveUnlocked(mem);
             return since;
         }

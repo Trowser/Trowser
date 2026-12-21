@@ -168,6 +168,16 @@ public class AutoScanPipeline
         /// <summary>CRLF injection into query parameters (Active Scan check <c>crlf</c>).</summary>
         public bool IncludeCrlf { get; set; }
 
+        /// <summary>Trigger-gated Active Scan checks that are on (see <see cref="ActiveScan.ActiveScanIntakeChecks.Names"/>).</summary>
+        public HashSet<string> IntakeChecks { get; } = new(StringComparer.OrdinalIgnoreCase);
+
+        /// <summary>True when the caller allowed state-changing probes; write-capable intake checks skip otherwise.</summary>
+        public bool AllowWrites { get; set; }
+
+        public void SetIntakeCheck(string name, bool on)
+        {
+            if (on) IntakeChecks.Add(name); else IntakeChecks.Remove(name);
+        }
         /// <summary>Probe common REST scaffold paths for unauthenticated leaks.</summary>
         public bool IncludeRestScaffold { get; set; }
 
@@ -216,7 +226,7 @@ public class AutoScanPipeline
         /// <summary>Internal: temporary endpoint cap while the early light injection pass runs (0 = none).</summary>
         internal int InjectionEndpointCap { get; set; }
 
-        internal int XssBrowserProofsTried { get; set; }
+        internal long XssBrowserProofMs { get; set; }
 
         /// <summary>
         /// Passive recall over captured network responses (SQL error signatures / stored XSS).
@@ -255,8 +265,25 @@ public class AutoScanPipeline
         /// <summary>Out-of-band domain you control for SSRF callback probes (default: Trowser's built-in detector domain).</summary>
         public string? CallbackDomain { get; set; }
 
+        /// <summary>
+        /// External out-of-band receiver (Burp Collaborator, interactsh, your own server) with a <c>{canary}</c>
+        /// placeholder. Each URL-like parameter is sent a unique canary; match them against the receiver's log.
+        /// </summary>
+        public string? CollaboratorUrl { get; set; }
+
         internal ActiveScan.ProbeGate? ActiveGate { get; set; }
+
+        /// <summary>Routing-probe results per insertion point, shared by the checks of one run.</summary>
+        internal Dictionary<string, Probing.RoutingProbe.Result> RoutingCache { get; } = new(StringComparer.Ordinal);
+
+        /// <summary>Server fingerprint inferred from traffic on first use; orders probe families only.</summary>
+        internal Probing.TechProfile? Tech { get; set; }
+        /// <summary>The host's fingerprint from earlier runs (<see cref="ActiveScan.ActiveScanMemory"/>), merged under this run's evidence.</summary>
+        internal Probing.TechProfile? RememberedTech { get; set; }
         internal string? CurrentScanner { get; set; }
+        internal string? CostMarkName { get; set; }
+        internal long CostMarkAt { get; set; }
+        internal int CostMarkRequests { get; set; }
         /// <summary>Disable every optional scanner (playbooks enable only what they need).</summary>
         public void DisableAllScanners()
         {
@@ -294,6 +321,7 @@ public class AutoScanPipeline
             IncludeAuthEnforcement = false;
             IncludeHostHeader = false;
             IncludeCrlf = false;
+            IntakeChecks.Clear();
             AllowAutoRestScaffoldOnSparseSurface = false;
             IncludePathFilterBypass = false;
             IncludeAuthBypassPivot = false;
@@ -376,6 +404,15 @@ public class AutoScanPipeline
         /// <summary>One sentence on why the scan judged it this way.</summary>
         public string? Why { get; set; }
 
+        /// <summary>
+        /// True when an independent second check proved the finding (a different SQLi mechanism, ORDER BY,
+        /// browser execution, a random-operand repeat). Drives <c>confirmed</c> in <see cref="ActiveScan.ActiveScanPolicy"/>.
+        /// </summary>
+        public bool Verified { get; set; }
+
+        /// <summary>What the verification step saw, when <see cref="Verified"/>.</summary>
+        public string? Verification { get; set; }
+
         /// <summary>How to fix it.</summary>
         public string? Fix { get; set; }
 
@@ -384,6 +421,13 @@ public class AutoScanPipeline
 
         /// <summary>Copy-paste request that reproduces the probe (curl), when the endpoint is a concrete URL.</summary>
         public string? Repro { get; set; }
+    }
+
+    public sealed class ScannerCost
+    {
+        public string Scanner { get; set; } = "";
+        public int ElapsedMs { get; set; }
+        public int? Requests { get; set; }
     }
 
     public sealed class SkippedEndpointInfo
@@ -423,6 +467,9 @@ public class AutoScanPipeline
         /// <summary>Human/agent notes (sparse scaffold, budget hints, etc.).</summary>
         public List<string> AgentNotes { get; set; } = [];
 
+        /// <summary>Canaries sent to the external collaborator (<see cref="AutoScanOptions.CollaboratorUrl"/>).</summary>
+        public List<OobProbe> OobProbes { get; set; } = [];
+
         /// <summary>True when generic LFI path scaffold ran because injectable surface was sparse.</summary>
         public bool SparseInjectionScaffold { get; set; }
 
@@ -432,8 +479,21 @@ public class AutoScanPipeline
         /// <summary>Request budget and back-off counters when the run had a probe gate.</summary>
         public ActiveScan.ProbeGate.Stats? Gate { get; set; }
 
+        /// <summary>Wall-clock time (and requests, when the run had a probe gate) spent in each scanner.</summary>
+        public List<ScannerCost> ScannerCosts { get; set; } = [];
+
+        /// <summary>Trigger-gated checks: the signal each waits for and whether traffic showed it.</summary>
+        public List<ActiveScan.ActiveScanTrigger> Triggers { get; set; } = [];
+
         /// <summary>New / fixed / accepted findings compared with the previous active scan of this host.</summary>
         public ActiveScan.ActiveScanSince? Since { get; set; }
+
+        /// <summary>Server fingerprint used to order payload families (this run's evidence, then the host's memory).</summary>
+        [System.Text.Json.Serialization.JsonIgnore]
+        public Probing.TechProfile? Tech { get; set; }
+
+        /// <summary>One-line fingerprint, e.g. "mysql, unix, jinja2; WAF: cloudflare (from previous run)". Null when unknown.</summary>
+        public string? Fingerprint { get; set; }
 
         /// <summary>Findings with verdict fail (confirmed, exploitable, medium or worse).</summary>
         public int FailCount => Findings.Count(f => f.Verdict == ActiveScan.ActiveScanPolicy.VerdictFail);
@@ -542,11 +602,19 @@ public class AutoScanPipeline
     private static readonly HashSet<string> NoiseSegments = new(StringComparer.OrdinalIgnoreCase)
         { "socket.io", "sockjs-node", "sockjs", "ws", "websocket" };
 
+    // CDN / WAF / bot-mitigation endpoints injected by the edge, not application code (Cloudflare, Incapsula, Akamai, PerimeterX, DataDome).
+    private static readonly string[] EdgeInfrastructurePaths =
+    {
+        "/cdn-cgi/", "/_incapsula_resource", "/_sec/cp_challenge", "/akam/", "/_px/", "/px/captcha", "/captcha-delivery.com"
+    };
+
     internal static bool IsNoiseEndpoint(AttackSurfaceEndpoint ep)
     {
         var path = ep.UrlTemplate.ToLowerInvariant();
         var segments = path.Split('/', '?', '#');
         if (segments.Any(NoiseSegments.Contains))
+            return true;
+        if (EdgeInfrastructurePaths.Any(p => path.Contains(p)))
             return true;
         if (NoisePaths.Any(n => !NoiseSegments.Contains(n) && path.Contains(n)))
             return true;
@@ -580,6 +648,7 @@ public class AutoScanPipeline
         if (string.IsNullOrWhiteSpace(host))
             return await RunCoreAsync(ctx, options, ct, chainCatalog);
 
+        options.RememberedTech ??= ActiveScan.ActiveScanMemory.Default.LoadProfile(host);
         if (options.Retest)
         {
             var plan = ActiveScan.ActiveScanMemory.Default.RetestPlan(host);
@@ -679,6 +748,8 @@ public class AutoScanPipeline
             options.Gate.MaxRequests = 0;
         options.ActiveGate = options.Gate != null ? new ActiveScan.ProbeGate(options.Gate) : null;
         using var gateScope = options.ActiveGate != null ? ctx.BeginProbeGate(options.ActiveGate) : null;
+        options.Tech ??= Probing.TechProfile.Infer(ctx.Network.Entries.ToList());
+        options.Tech.MergeFrom(options.RememberedTech);
 
         try
         {
@@ -708,6 +779,8 @@ public class AutoScanPipeline
         finally
         {
             timeoutCts?.Dispose();
+            CloseScannerCost(options, result);
+            FinishTechProfile(ctx, options, result);
             if (options.ActiveGate != null)
             {
                 result.Gate = options.ActiveGate.Snapshot();
@@ -1076,6 +1149,14 @@ public class AutoScanPipeline
             await ActiveScan.ActiveScanExtraChecks.RunCrlf(ctx, options, result, ct);
         else if (!options.IncludeCrlf) result.ScannersSkipped.Add("crlf");
 
+        foreach (var intake in ActiveScan.ActiveScanIntakeChecks.Names)
+        {
+            if (!options.IntakeChecks.Contains(intake)) { result.ScannersSkipped.Add(intake); continue; }
+            if (!ActiveScan.ActiveScanIntakeChecks.TriggerFired(ctx, options, result, intake)) continue;
+            if (TryContinueScan(options, result, stepSw, ref scanBudgetStopped, intake, ct))
+                await ActiveScan.ActiveScanIntakeChecks.RunAsync(ctx, options, result, intake, ct);
+        }
+
         if (options.IncludePathFilterBypass && TryContinueScan(options, result, stepSw, ref scanBudgetStopped, "path-filter-bypass", ct))
             await RunPathFilterBypassScan(ctx, options, result, ct);
         else if (!options.IncludePathFilterBypass) result.ScannersSkipped.Add("path-filter-bypass");
@@ -1257,7 +1338,57 @@ public class AutoScanPipeline
         }
 
         options.CurrentScanner = scanner;
+        CloseScannerCost(options, result);
+        options.CostMarkName = scanner;
+        options.CostMarkAt = Stopwatch.GetTimestamp();
+        options.CostMarkRequests = options.ActiveGate?.Snapshot().Requests ?? 0;
         return true;
+    }
+
+    /// <summary>Records what the scanner that just finished cost, so the next tuning round has numbers.</summary>
+    private static void CloseScannerCost(AutoScanOptions options, AutoScanResult result)
+    {
+        if (options.CostMarkName is not { } name) return;
+        result.ScannerCosts.Add(new ScannerCost
+        {
+            Scanner = name,
+            ElapsedMs = (int)Stopwatch.GetElapsedTime(options.CostMarkAt).TotalMilliseconds,
+            Requests = options.ActiveGate != null ? options.ActiveGate.Snapshot().Requests - options.CostMarkRequests : null
+        });
+        options.CostMarkName = null;
+    }
+
+    /// <summary>Settle the run's fingerprint on the result (for the report and the host memory).</summary>
+    private static void FinishTechProfile(AutomationContext ctx, AutoScanOptions options, AutoScanResult result)
+    {
+        try
+        {
+            options.Tech = result.Tech = FinalTechProfile(
+                ctx.Network.Entries.ToList(), result.Findings, options.Tech, options.RememberedTech);
+            result.Fingerprint = result.Tech.Summary();
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            // Best effort: a fingerprint only orders payloads.
+        }
+    }
+
+    /// <summary>
+    /// Rebuild the fingerprint from this run's evidence — traffic, WAF block pages among the probe responses,
+    /// forced-error snippets, and what the checks recorded on <paramref name="run"/> — then fold the remembered
+    /// profile in underneath, so fresh evidence keeps priority over the previous run's.
+    /// </summary>
+    internal static Probing.TechProfile FinalTechProfile(
+        IReadOnlyList<NetworkEntry> entries, IEnumerable<AutoScanFinding> findings,
+        Probing.TechProfile? run, Probing.TechProfile? remembered)
+    {
+        var tech = Probing.TechProfile.Infer(entries);
+        tech.ReadProbeResponses(entries);
+        foreach (var f in findings.Where(f => f.Scanner == "forced-error"))
+            tech.ReadErrorText(f.Evidence + "\n" + f.Detail);
+        tech.MergeOwnEvidence(run);
+        tech.MergeFrom(remembered);
+        return tech;
     }
 
     /// <summary>Some scanners (CSRF, cache) read the whole network log; keep only findings on the scanned host.</summary>
@@ -1324,7 +1455,7 @@ public class AutoScanPipeline
             (o.IncludeAuthBypassPivot, "auth-bypass-pivot"), (o.IncludeCmdCanary, "cmd-canary"), (o.IncludeSqli, "sqli"),
             (o.IncludeXss, "xss"), (o.IncludeXssDom, "xss-dom"), (o.IncludeXssStored && o.ConfirmBackend, "xss-stored")
         ];
-        return all.Where(s => s.On).Select(s => s.Name);
+        return all.Where(s => s.On).Select(s => s.Name).Concat(o.IntakeChecks);
     }
 
     private static bool IsScanBudgetExhausted(AutoScanOptions options, AutoScanResult result, Stopwatch stepSw)
@@ -1486,6 +1617,14 @@ public class AutoScanPipeline
                lower.Contains("_blazor");
     }
 
+    /// <summary>Paths that usually serve files by name: the last segment is a file, so traversal is appended to the path.</summary>
+    private static bool LooksLikeFileServingPath(string path)
+    {
+        var p = path.ToLowerInvariant();
+        return new[] { "/download", "/file", "/files", "/static/", "/assets/", "/uploads", "/ftp", "/documents", "/attachments", "/images/", "/media/" }
+            .Any(s => p.Contains(s, StringComparison.Ordinal));
+    }
+
     private static async Task RunPathTraversalScan(
         AutomationContext ctx, List<AttackSurfaceEndpoint> endpoints,
         AutoScanOptions options, AutoScanResult result, CancellationToken ct)
@@ -1575,10 +1714,42 @@ public class AutoScanPipeline
             result.ScannersRun.Add("path-traversal");
             result.EndpointsScanned += ptResult.CandidatesProbed;
 
-            foreach (var f in ptResult.Findings)
+            var ptFindings = ptResult.Findings.ToList();
+            var appendBases = endpoints
+                .Select(ep => ep.UrlTemplate is { Length: > 0 } t ? t : ep.Url)
+                .Where(u => Uri.TryCreate(u, UriKind.Absolute, out _))
+                .Select(u => new Uri(u).AbsolutePath)
+                .Where(LooksLikeFileServingPath)
+                .Select(p => p.TrimEnd('/') + "/")
+                .Distinct(StringComparer.OrdinalIgnoreCase)
+                .Take(4)
+                .ToList();
+            if (appendBases.Count > 0 && Depth(options).Name != SecurityScanDepth.Quick)
             {
-                if (!PathTraversalChecker.ShouldPromoteToAutoScanFinding(f))
+                var appendResult = await ctx.RunPathTraversalScan(new PathTraversalOptions
+                {
+                    Mode = "path-append",
+                    PathBases = appendBases,
+                    MaxCandidates = appendBases.Count,
+                    TimeoutMs = options.TimeoutMs
+                });
+                result.EndpointsScanned += appendResult.CandidatesProbed;
+                ptFindings.AddRange(appendResult.Findings);
+            }
+
+            foreach (var f in ptFindings)
+            {
+                if (f.Method.Equals("GET", StringComparison.OrdinalIgnoreCase)
+                    && await TraversalControlEchoesSnippetAsync(ctx, options, f) is { } controlUrl)
+                {
+                    result.SkippedEndpoints.Add(new SkippedEndpointInfo
+                    {
+                        Endpoint = f.Url, Scanner = "path-traversal",
+                        Reason = $"negative control returned the same content: payload {f.Payload} gave {f.Indicator}, " +
+                                 $"but so did the same path with a random missing file ({controlUrl}), so the page shows it whatever is asked for"
+                    });
                     continue;
+                }
 
                 var promo = PathTraversalChecker.ResolveAutoScanPromotion(f);
                 result.Findings.Add(new AutoScanFinding
@@ -1599,6 +1770,47 @@ public class AutoScanPipeline
             result.ScannersSkipped.Add("path-traversal (error)");
         }
     }
+
+    /// <summary>
+    /// Negative control: the same request with the target file swapped for a random missing one. If the evidence
+    /// still shows up, the page contains it whatever file is asked for. Returns the control URL when it echoed the
+    /// evidence, null when it did not or could not be built.
+    /// </summary>
+    private static async Task<string?> TraversalControlEchoesSnippetAsync(AutomationContext ctx, AutoScanOptions options, PathTraversalFinding f)
+    {
+        var evidence = (f.Snippet ?? "").Trim();
+        if (evidence.Length < 12 || string.IsNullOrEmpty(f.Payload)) return null;
+        evidence = evidence[..Math.Min(40, evidence.Length)];
+        var lastSlash = f.Payload.LastIndexOfAny(new[] { '/', '\\' });
+        var target = lastSlash >= 0 ? f.Payload[(lastSlash + 1)..] : f.Payload;
+        if (target.Length == 0) return null;
+        var missing = "zq" + Guid.NewGuid().ToString("N")[..8] + ".txt";
+        string? controlUrl = null;
+        foreach (var form in new[] { f.Payload, Uri.EscapeDataString(f.Payload) })
+        {
+            var i = f.Url.IndexOf(form, StringComparison.Ordinal);
+            if (i < 0) continue;
+            var tail = form == f.Payload ? target : Uri.EscapeDataString(target);
+            if (!form.EndsWith(tail, StringComparison.Ordinal)) continue;
+            controlUrl = f.Url[..i] + form[..^tail.Length] + missing + f.Url[(i + form.Length)..];
+            break;
+        }
+        if (controlUrl == null) return null;
+        try
+        {
+            var json = await ctx.Fetch(controlUrl, "GET", null, null, options.TimeoutMs);
+            var parsed = HttpSecurityProbes.ParseFetchJsonFull(json);
+            return ControlBodyContainsEvidence(parsed.Body, evidence) ? controlUrl : null;
+        }
+        catch
+        {
+            return null;
+        }
+    }
+
+    /// <summary>The finding's snippet has line breaks turned into spaces, so the body is compared in that same form.</summary>
+    internal static bool ControlBodyContainsEvidence(string? body, string evidence) =>
+        (body ?? "").Replace("\r", " ").Replace("\n", " ").Contains(evidence, StringComparison.Ordinal);
 
     private static async Task<string?> ResolveOriginAsync(AutomationContext ctx)
     {
@@ -1641,10 +1853,113 @@ public class AutoScanPipeline
         return false;
     }
 
+    /// <summary>A parameter whose observed value is a URL is an SSRF sink whatever it is called.</summary>
+    private static bool QueryValueLooksLikeUrl(string endpointUrl, string param) =>
+        ObservedQueryValue(endpointUrl, param) is { } v && UrlLikeParamNames.LooksLikeUrlValue(v);
+
+    /// <summary>One canary sent to the external collaborator; a hit in its log names the parameter that fetched it.</summary>
+    public sealed class OobProbe
+    {
+        public string Canary { get; set; } = "";
+        public string Url { get; set; } = "";
+        public string Endpoint { get; set; } = "";
+        public string Method { get; set; } = "GET";
+        public string Param { get; set; } = "";
+        public int Status { get; set; }
+        public DateTime SentAtUtc { get; set; }
+    }
+
+    internal const string CollaboratorPlaceholder = "{canary}";
+    private const int MaxCollaboratorProbes = 24;
+
+    /// <summary>Null/blank passes through; otherwise an absolute http(s) URL whose placeholder lands in the host or path.</summary>
+    internal static string? ValidateCollaboratorUrl(string? raw)
+    {
+        if (string.IsNullOrWhiteSpace(raw)) return null;
+        raw = raw.Trim();
+        if (!raw.Contains(CollaboratorPlaceholder, StringComparison.Ordinal))
+            throw new ArgumentException("collaboratorUrl must contain the placeholder {canary}, e.g. https://{canary}.oast.example or https://oob.example/{canary}");
+        if (!Uri.TryCreate(CollaboratorUrlFor(raw, "tcanary0000"), UriKind.Absolute, out var u) || u.Scheme is not ("http" or "https"))
+            throw new ArgumentException("collaboratorUrl must be an absolute http(s) URL");
+        return raw;
+    }
+
+    internal static string CollaboratorUrlFor(string template, string canary) =>
+        template.Replace(CollaboratorPlaceholder, canary, StringComparison.Ordinal);
+
+    /// <summary>DNS-label-safe, so it works as a subdomain as well as a path segment.</summary>
+    internal static string NewOobCanary() => "t" + Guid.NewGuid().ToString("N")[..12];
+
+    /// <summary>
+    /// Plant a unique collaborator URL in every URL-like parameter. The server's fetch (often blind) only shows up in
+    /// the receiver's log, so the probes are returned for the caller to match rather than judged here.
+    /// </summary>
+    private static async Task SendCollaboratorProbesAsync(
+        AutomationContext ctx, List<AttackSurfaceEndpoint> candidates,
+        AutoScanOptions options, AutoScanResult result, CancellationToken ct)
+    {
+        foreach (var ep in candidates)
+        {
+            var bodyParams = new HashSet<string>(ep.Parameters.Body, StringComparer.OrdinalIgnoreCase);
+            var parameters = ep.Parameters.Query.Concat(ep.Parameters.Body)
+                .Where(p => UrlLikeParamNames.IsUrlLikeParamName(p) || QueryValueLooksLikeUrl(ep.Url, p))
+                .Distinct(StringComparer.OrdinalIgnoreCase);
+            foreach (var param in parameters)
+            {
+                ct.ThrowIfCancellationRequested();
+                if (result.OobProbes.Count >= MaxCollaboratorProbes || options.ActiveGate?.BudgetExhausted == true)
+                    return;
+
+                var canary = NewOobCanary();
+                var oobUrl = CollaboratorUrlFor(options.CollaboratorUrl!, canary);
+                string method = "GET", target;
+                string? body = null;
+                IReadOnlyDictionary<string, string>? headers = null;
+                if (bodyParams.Contains(param) && !ep.Parameters.Query.Contains(param, StringComparer.OrdinalIgnoreCase))
+                {
+                    method = ep.Methods.FirstOrDefault(m => m is "POST" or "PUT" or "PATCH") ?? "POST";
+                    var (h, builder) = ResolveBodyFormat(ep);
+                    headers = h;
+                    var isForm = h != null && h.TryGetValue("Content-Type", out var bct)
+                                 && bct.Contains("form-urlencoded", StringComparison.OrdinalIgnoreCase);
+                    body = builder(ep, param).Replace("§sqli§", isForm ? Uri.EscapeDataString(oobUrl) : oobUrl, StringComparison.Ordinal);
+                    target = ep.Url;
+                }
+                else
+                {
+                    target = AppendMarkerToUrl(ep.Url, param).Replace("§sqli§", Uri.EscapeDataString(oobUrl), StringComparison.Ordinal);
+                }
+
+                var probe = new OobProbe
+                {
+                    Canary = canary, Url = oobUrl, Endpoint = target, Method = method, Param = param, SentAtUtc = DateTime.UtcNow
+                };
+                try
+                {
+                    var resp = await SecurityProbeHttp.FetchAsync(ctx, target, method, headers, body, options.TimeoutMs,
+                        includeBrowserCookies: true, ct);
+                    probe.Status = resp.Status;
+                }
+                catch (OperationCanceledException) { throw; }
+                catch (Exception ex)
+                {
+                    result.Errors.Add($"ssrf collaborator probe {param}: {ex.Message}");
+                }
+                result.OobProbes.Add(probe);
+            }
+        }
+
+        if (result.OobProbes.Count > 0)
+            result.AgentNotes.Add(
+                $"ssrf: sent {result.OobProbes.Count} collaborator canaries (oobProbes). Check your receiver for DNS/HTTP hits on them; " +
+                "a hit names the endpoint and parameter that made the server fetch a URL (blind SSRF).");
+    }
+
     private static bool IsSsrfCandidateEndpoint(AttackSurfaceEndpoint ep) =>
         HasUrlLikeParam(ep.Parameters.Query) ||
         HasUrlLikeParam(ep.Parameters.Body) ||
-        HasUrlLikeParamInBodySample(ep);
+        HasUrlLikeParamInBodySample(ep) ||
+        ep.Parameters.Query.Any(p => QueryValueLooksLikeUrl(ep.Url, p));
 
     private static bool IsOpenRedirectCandidate(AttackSurfaceEndpoint ep) =>
         HasRedirectLikeParam(ep) ||
@@ -1671,7 +1986,7 @@ public class AutoScanPipeline
                     };
 
                 return ep.Parameters.Query.Concat(ep.Parameters.Body)
-                    .Where(UrlLikeParamNames.IsUrlLikeParamName)
+                    .Where(p => UrlLikeParamNames.IsUrlLikeParamName(p) || QueryValueLooksLikeUrl(ep.Url, p))
                     .Distinct(StringComparer.OrdinalIgnoreCase)
                     .Select(param => new EndpointParamHint
                     {
@@ -1763,6 +2078,13 @@ public class AutoScanPipeline
             var ssrfResult = await ctx.RunSsrfScan(ssrfOptions);
             result.ScannersRun.Add("ssrf");
             result.EndpointsScanned += ssrfResult.CandidatesProbed;
+            if (string.IsNullOrWhiteSpace(options.CallbackDomain) && options.CollaboratorUrl == null)
+                result.AgentNotes.Add(
+                    "ssrf: no out-of-band receiver is configured (callbackDomain or collaboratorUrl). Callbacks are only seen when the browser itself " +
+                    "loads the URL, so blind server-side SSRF cannot be confirmed; findings come from response differences only.");
+
+            if (options.CollaboratorUrl != null)
+                await SendCollaboratorProbesAsync(ctx, candidates, options, result, ct);
 
             foreach (var f in ssrfResult.Findings)
             {
@@ -1823,7 +2145,9 @@ public class AutoScanPipeline
                 ExplicitUrls = candidates.Select(ep => ep.Url).Distinct(StringComparer.OrdinalIgnoreCase).ToList(),
                 EndpointHints = BuildEndpointHints(candidates),
                 MaxCandidates = MaxEp(options),
-                TimeoutMs = options.TimeoutMs
+                TimeoutMs = options.TimeoutMs,
+                // One prefix's bypass families; the long adaptive tail is for the dedicated open-redirect scan.
+                MaxAdaptivePayloads = options.ActiveGate != null && Depth(options).Name != AutoScanDepthProfile.Thorough ? 12 : 80
             };
 
             var orResult = await ctx.RunOpenRedirectScan(orOptions, ct);
@@ -2048,23 +2372,55 @@ public class AutoScanPipeline
                     // GET/HEAD query probes: prefer backend fetch (avoids Zone.js / GET-with-body failures).
                     // Mutating POSTs keep browser fetch so cookies/CORS match the session.
                     var preferBackend = PreferBackendInjectionFetch(probe.Method, probe.BodyTemplate);
+                    var sqliBaseline = probe.OriginalValue ?? "1";
                     var sqliResult = options.UseSmartInjectionRouting
                         ? await HttpSecurityProbes.RunSqliScanTieredAsync(
                             ctx, urlTemplate, probe.Method, probe.Headers, probe.BodyTemplate,
-                            baselineMarkerValue: "1", includeTimeBased: false, timeoutMs: options.TimeoutMs,
+                            baselineMarkerValue: sqliBaseline, includeTimeBased: false, timeoutMs: options.TimeoutMs,
                             maxBodyChars: 32768, useBackendFetch: preferBackend,
                             includeBrowserCookies: preferBackend, includeOrmClosurePayloads: false, ct: ct,
-                            payloadProfile: options.PayloadProfile)
+                            payloadProfile: options.PayloadProfile,
+                            preferDbms: (options.Tech ??= Probing.TechProfile.Infer(ctx.Network.Entries.ToList())).Databases)
                         : await HttpSecurityProbes.RunSqliScanAsync(
                             ctx, urlTemplate, probe.Method, probe.Headers, probe.BodyTemplate,
-                            baselineMarkerValue: "1", customPayloads: null,
+                            baselineMarkerValue: sqliBaseline, customPayloads: null,
                             includeTimeBased: false, timeoutMs: options.TimeoutMs,
                             maxBodyChars: 32768, useBackendFetch: preferBackend,
                             includeBrowserCookies: preferBackend, includeOrmClosurePayloads: false,
                             ct: ct, payloadProfile: options.PayloadProfile);
 
                     scanned++;
+                    var findingsBefore = result.Findings.Count;
+                    var tech = options.Tech ??= Probing.TechProfile.Infer(ctx.Network.Entries.ToList());
+                    foreach (var engine in HttpSecurityProbes.SqliEnginesSeen(sqliResult))
+                        tech.AddDatabase(engine);
 
+                    var differential = await RunSqliDifferentialAsync(
+                        ctx, options, probe.Method, urlTemplate, probe.BodyTemplate, probe.Headers, preferBackend, ct,
+                        sqliBaseline);
+                    if (differential.Hit is { } dHit)
+                    {
+                        var dEndpoint = AttackSurfaceMapper.FormatDisplayUrl(ep);
+                        if (seenSqliFindings.Add(SqliFindingDedupKey(dEndpoint, probe.Method, probe.ParamName, dHit.Mechanism)))
+                        {
+                            result.Findings.Add(new AutoScanFinding
+                            {
+                                Scanner = "sqli",
+                                Severity = "high",
+                                Endpoint = dEndpoint,
+                                Method = probe.Method,
+                                Title = $"SQL injection ({dHit.Mechanism}) via '{probe.ParamName}'",
+                                Detail = $"Payload: {dHit.Payload}. Control: {dHit.Control}. {dHit.Detail} ({dHit.Requests} requests.)",
+                                NextActions =
+                                [
+                                    SecurityNextActions.VerifyWorkflow,
+                                    SecurityNextActions.SqliRetestTruthyFalsy(probe.ParamName)
+                                ]
+                            });
+                        }
+                    }
+
+                    bool? punctuationErrors = null;
                     foreach (var row in sqliResult.Rows.Where(r => r.Types.Count > 0))
                     {
                         var endpointKey = AttackSurfaceMapper.FormatDisplayUrl(ep);
@@ -2072,6 +2428,15 @@ public class AutoScanPipeline
                         {
                             if (!ShouldPromoteSqliTypeToFinding(sqliType, row))
                                 continue;
+
+                            if (sqliType.Equals("error-based", StringComparison.OrdinalIgnoreCase))
+                            {
+                                punctuationErrors ??= await ErrorSignatureAppearsForPunctuationAsync(
+                                    ctx, options, probe.Method, urlTemplate, probe.BodyTemplate, probe.Headers,
+                                    preferBackend, sqliBaseline, ct);
+                                if (punctuationErrors == true)
+                                    continue;
+                            }
 
                             // Refuse promotion when noise-stripped bodies are identical — no content oracle.
                             if (!string.IsNullOrEmpty(sqliResult.BaselineStrippedHash)
@@ -2118,6 +2483,27 @@ public class AutoScanPipeline
                     }
 
                     // Setter with no in-response SQLi hit — still emit a deferred-injection hint.
+                    var addedForParam = result.Findings.Skip(findingsBefore)
+                        .Where(f => f.Scanner == "sqli").ToList();
+                    if (addedForParam.Count > 0)
+                    {
+                        foreach (var f in addedForParam)
+                        {
+                            if (SqliMechanismRx.Match(f.Title) is { Success: true } mm)
+                                tech.RecordTechnique("sqli", mm.Groups[1].Value);
+                        }
+                        var verifyUrl = urlTemplate;
+                        var verifyBackend = preferBackend;
+                        await VerifySqliFindingsAsync(addedForParam, () => Probing.SqliDifferentialProbe.RunOrderByAsync(
+                            SqliSender(ctx, options, probe.Method, verifyUrl, probe.BodyTemplate, probe.Headers, verifyBackend),
+                            sqliBaseline, ct));
+                    }
+                    else if (Depth(options).Name == AutoScanDepthProfile.Thorough)
+                    {
+                        await RunSqliTimeBasedAsync(ctx, options, result, ep, probe.Method, probe.ParamName, urlTemplate,
+                            probe.BodyTemplate, probe.Headers, preferBackend, sqliBaseline, seenSqliFindings, ct);
+                    }
+
                     if (sqliResult.Rows.All(r => r.Types.Count == 0)
                         && DeferredInjectionHints.LooksLikeDeferredSetter(
                             probe.Method, AttackSurfaceMapper.FormatDisplayUrl(ep), probe.ParamName))
@@ -2193,6 +2579,11 @@ public class AutoScanPipeline
                     continue;
 
                 ct.ThrowIfCancellationRequested();
+                if (await RouteAsync(ctx, options, probe, ct) is { } route && !Probing.RoutingProbe.WorthXss(route, out var noXss))
+                {
+                    RecordRoutedSkip(result, ep, probe, "xss", noXss);
+                    continue;
+                }
                 try
                 {
                     var xssResult = await XssScanner.RunAsync(
@@ -2232,19 +2623,20 @@ public class AutoScanPipeline
                         if (inventoriedParams.Contains(probe.ParamName))
                             confirmedInventoriedParams.Add(probe.ParamName);
 
-                        var xssClass = ClassifyXssFindingLabel(probe.Method, ep);
-                        var proven = xssClass != "stored" && options.ActiveGate != null
+                        var proven = options.ActiveGate != null
                             && await TryProveXssInBrowserAsync(ctx, options, probe.UrlTemplate, probe.Method, probe.Headers,
                                 probe.BodyTemplate, row.Payload, ct);
                         result.Findings.Add(new AutoScanFinding
                         {
-                            Scanner = xssClass == "stored" ? "xss-stored" : "xss",
+                            Scanner = "xss",
                             Severity = "high",
                             Endpoint = endpointKey,
                             Method = probe.Method,
-                            Title = $"{(xssClass == "stored" ? "Stored" : "Reflected")} XSS via '{probe.ParamName}' ({row.Context})",
+                            Title = $"Reflected XSS via '{probe.ParamName}' ({row.Context})",
                             Detail = $"Payload: {row.Payload}. HTTP {row.Status}. {row.Reason}"
                                 + (proven ? $" {ActiveScan.ActiveScanPolicy.BrowserProofMarker}" : ""),
+                            Verified = proven,
+                            Verification = proven ? "the payload executed when the request was loaded in the browser." : null,
                             Evidence = row.Surrounding,
                             NextActions =
                             [
@@ -2269,34 +2661,237 @@ public class AutoScanPipeline
         result.EndpointsScanned += scanned;
     }
 
+    /// <summary>Expression-based and random-operand boolean SQLi checks for one injection point (see <see cref="Probing.SqliDifferentialProbe"/>).</summary>
+    private static async Task<Probing.SqliDifferentialProbe.Outcome> RunSqliDifferentialAsync(
+        AutomationContext ctx, AutoScanOptions options, string method, string urlTemplate, string? bodyTemplate,
+        Dictionary<string, string>? headers, bool serverSide, CancellationToken ct, string baseline = "1")
+    {
+        var control = int.TryParse(baseline, out var bn) ? (bn == 2 ? 3 : 2).ToString() : baseline + "zq";
+        var send = SqliSender(ctx, options, method, urlTemplate, bodyTemplate, headers, serverSide);
+        return await Probing.SqliDifferentialProbe.RunAsync(send, baseline, control, ct);
+    }
+
     /// <summary>
-    /// Loads the reflecting GET URL in the browser and reports whether the payload ran (alert dialog or proof global).
-    /// Capped per scan; restores the previous page afterwards.
+    /// Routing probe for one insertion point (Active Scan only; null elsewhere or when it could not be sent).
+    /// Cached, so XSS and SSTI on the same point share one baseline and one canary.
+    /// </summary>
+    private static async Task<Probing.RoutingProbe.Result?> RouteAsync(
+        AutomationContext ctx, AutoScanOptions options, SqliProbe probe, CancellationToken ct)
+    {
+        if (options.ActiveGate == null) return null;
+        var key = string.Join('\n', probe.Method, probe.UrlTemplate, probe.BodyTemplate ?? "",
+            string.Join('\u0001', (probe.Headers ?? []).OrderBy(h => h.Key, StringComparer.OrdinalIgnoreCase).Select(h => $"{h.Key}={h.Value}")));
+        if (options.RoutingCache.TryGetValue(key, out var cached)) return cached;
+
+        var serverSide = PreferBackendInjectionFetch(probe.Method, probe.BodyTemplate);
+        try
+        {
+            var route = await Probing.RoutingProbe.RunAsync(async (value, c) =>
+            {
+                c.ThrowIfCancellationRequested();
+                var url = RequestMarkerSubstitute.ReplaceAllInUrl(probe.UrlTemplate, value);
+                var body = HttpSecurityProbes.SubstituteSqliBody(probe.BodyTemplate, value, probe.Headers);
+                var hdrs = RequestMarkerSubstitute.ReplaceAllInHeaders(probe.Headers, value) ?? probe.Headers;
+                var json = await ctx.Fetch(url, probe.Method, hdrs, body, options.TimeoutMs, null, serverSide, serverSide);
+                var p = HttpSecurityProbes.ParseFetchJsonFull(json);
+                return (p.Status, p.ContentType, p.Body);
+            }, probe.OriginalValue, ct);
+            options.RoutingCache[key] = route;
+            return route;
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            return null;
+        }
+    }
+
+    private static void RecordRoutedSkip(AutoScanResult result, AttackSurfaceEndpoint ep, SqliProbe probe, string scanner, string why) =>
+        result.SkippedEndpoints.Add(new SkippedEndpointInfo
+        {
+            Endpoint = AttackSurfaceMapper.FormatDisplayUrl(ep),
+            Scanner = scanner,
+            Reason = $"'{probe.ParamName}': {why}"
+        });
+
+    /// <summary>Thorough only: time-based SQLi through the timing regression, when nothing else hit the parameter.</summary>
+    private static async Task RunSqliTimeBasedAsync(
+        AutomationContext ctx, AutoScanOptions options, AutoScanResult result, AttackSurfaceEndpoint ep,
+        string method, string paramName, string urlTemplate, string? bodyTemplate, Dictionary<string, string>? headers,
+        bool serverSide, string baseline, HashSet<string> seenSqliFindings, CancellationToken ct)
+    {
+        var high = Probing.TimingEngine.HighSecondsFor(options.TimeoutMs);
+        var gate = options.ActiveGate?.Snapshot();
+        if (high <= 0 || !Probing.TimingEngine.Applicable((gate?.P95LatencyMs ?? 0) / 1000.0, gate?.GentleMode == true, out _))
+            return;
+
+        Probing.SqliDifferentialProbe.Outcome outcome;
+        using (AutomationContext.TimingProbeScope())
+        {
+            outcome = await Probing.SqliDifferentialProbe.RunTimeBasedAsync(async (value, c) =>
+            {
+                c.ThrowIfCancellationRequested();
+                var url = RequestMarkerSubstitute.ReplaceAllInUrl(urlTemplate, value);
+                var body = HttpSecurityProbes.SubstituteSqliBody(bodyTemplate, value, headers);
+                var hdrs = RequestMarkerSubstitute.ReplaceAllInHeaders(headers, value) ?? headers;
+                var sw = Stopwatch.StartNew();
+                try { await ctx.Fetch(url, method, hdrs, body, options.TimeoutMs, null, serverSide, serverSide); }
+                catch (Exception ex) when (ex is not (ActiveScan.ProbeBudgetExhaustedException or ActiveScan.ProbeGateRefusedException)
+                                           && !c.IsCancellationRequested) { }
+                return sw.Elapsed.TotalSeconds;
+            }, baseline, high, dbmsFirst: (options.Tech ??= Probing.TechProfile.Infer(ctx.Network.Entries.ToList())).Databases, ct);
+        }
+
+        if (outcome.Hit is not { } hit) return;
+        var endpoint = AttackSurfaceMapper.FormatDisplayUrl(ep);
+        if (!seenSqliFindings.Add(SqliFindingDedupKey(endpoint, method, paramName, hit.Mechanism))) return;
+        result.Findings.Add(new AutoScanFinding
+        {
+            Scanner = "sqli",
+            Severity = "high",
+            Endpoint = endpoint,
+            Method = method,
+            Title = $"SQL injection ({hit.Mechanism}) via '{paramName}'",
+            Detail = $"Payload: {hit.Payload}. Control: {hit.Control}. {hit.Detail} ({hit.Requests} requests.)",
+            Verified = true,
+            Verification = "the response time followed the requested sleep length on a linear fit.",
+            NextActions = [SecurityNextActions.VerifyWorkflow, SecurityNextActions.SqliRetestTruthyFalsy(paramName)]
+        });
+    }
+
+    private static Probing.SqliDifferentialProbe.Sender SqliSender(
+        AutomationContext ctx, AutoScanOptions options, string method, string urlTemplate, string? bodyTemplate,
+        Dictionary<string, string>? headers, bool serverSide) =>
+        async (value, c) =>
+        {
+            c.ThrowIfCancellationRequested();
+            var url = RequestMarkerSubstitute.ReplaceAllInUrl(urlTemplate, value);
+            var body = HttpSecurityProbes.SubstituteSqliBody(bodyTemplate, value, headers);
+            var hdrs = RequestMarkerSubstitute.ReplaceAllInHeaders(headers, value) ?? headers;
+            var json = await ctx.Fetch(url, method, hdrs, body, options.TimeoutMs, null, serverSide, serverSide);
+            var parsed = HttpSecurityProbes.ParseFetchJsonFull(json);
+            return Probing.ResponseModel.Build(parsed.Status, parsed.ContentType, parsed.Body, value);
+        };
+
+    private static readonly System.Text.RegularExpressions.Regex SqliMechanismRx =
+        new(@"SQL injection \(([\w\-]+)\)", System.Text.RegularExpressions.RegexOptions.Compiled);
+
+    /// <summary>
+    /// Verification for the SQLi findings one parameter produced: two different mechanisms verify each other;
+    /// a lone mechanism (other than expression-based, which carries its own control) gets an ORDER BY check.
+    /// </summary>
+    private static async Task VerifySqliFindingsAsync(
+        List<AutoScanFinding> added, Func<Task<Probing.SqliDifferentialProbe.Outcome>> orderBy)
+    {
+        var strong = added.Where(f => !f.Title.StartsWith("Suspected", StringComparison.OrdinalIgnoreCase)).ToList();
+        if (strong.Count == 0) return;
+        string Mech(AutoScanFinding f) => SqliMechanismRx.Match(f.Title) is { Success: true } m
+            ? (m.Groups[1].Value.StartsWith("union", StringComparison.OrdinalIgnoreCase) ? "union" : m.Groups[1].Value)
+            : "";
+        var mechanisms = strong.Select(Mech).Where(m => m.Length > 0).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+
+        foreach (var f in strong.Where(f => Mech(f).Equals("expression-based", StringComparison.OrdinalIgnoreCase)))
+        {
+            f.Verified = true;
+            f.Verification = "random arithmetic evaluated by the database, two rounds against a control value.";
+        }
+
+        if (mechanisms.Count >= 2)
+        {
+            foreach (var f in strong.Where(f => !f.Verified))
+            {
+                var others = mechanisms.Where(m => !m.Equals(Mech(f), StringComparison.OrdinalIgnoreCase));
+                f.Verified = true;
+                f.Verification = $"also shown by a different technique ({string.Join(", ", others)}) on the same parameter.";
+            }
+            return;
+        }
+
+        if (strong.All(f => f.Verified)) return;
+        var outcome = await orderBy();
+        if (outcome.Hit is not { } hit) return;
+        foreach (var f in strong.Where(f => !f.Verified))
+        {
+            f.Verified = true;
+            f.Verification = $"ORDER BY check: {hit.Detail}";
+            f.Detail += $" Verified with ORDER BY ({hit.Requests} requests).";
+        }
+    }
+
+    /// <summary>
+    /// Control for error-based SQLi: the same parameter with punctuation that has no meaning in SQL.
+    /// When that also produces a database error signature the application errors on any odd input and the
+    /// error-based claim is unsupported. (sqlmap's dummy check; the quote characters are left out on purpose,
+    /// because a genuinely injectable parameter errors on those.)
+    /// </summary>
+    private static async Task<bool> ErrorSignatureAppearsForPunctuationAsync(
+        AutomationContext ctx, AutoScanOptions options, string method, string urlTemplate, string? bodyTemplate,
+        Dictionary<string, string>? headers, bool serverSide, string baselineValue, CancellationToken ct)
+    {
+        const string punctuation = "<>{}[]|^~";
+        var value = baselineValue + punctuation;
+        var url = RequestMarkerSubstitute.ReplaceAllInUrl(urlTemplate, value);
+        var body = HttpSecurityProbes.SubstituteSqliBody(bodyTemplate, value, headers);
+        var hdrs = RequestMarkerSubstitute.ReplaceAllInHeaders(headers, value) ?? headers;
+        var json = await ctx.Fetch(url, method, hdrs, body, options.TimeoutMs, null, serverSide, serverSide);
+        var parsed = HttpSecurityProbes.ParseFetchJsonFull(json);
+        return ResponseBodySecurityHeuristics.DetectSqlErrorSignatures(parsed.Body).Count > 0;
+    }
+
+    /// <summary>
+    /// Loads the reflecting request in the browser and reports whether the payload ran (alert dialog or proof global).
+    /// GET loads the URL; a form-encoded POST is submitted from a same-origin page so cookies go with it.
+    /// Budget: about 15 s of browser time per scan, at most 2 navigations per finding. Restores the previous page.
     /// </summary>
     private static async Task<bool> TryProveXssInBrowserAsync(
         AutomationContext ctx, AutoScanOptions options, string urlTemplate, string method,
         Dictionary<string, string>? headers, string? bodyTemplate, string payload, CancellationToken ct)
     {
-        const int MaxBrowserProofs = 3;
-        if (options.XssBrowserProofsTried >= MaxBrowserProofs) return false;
-        if (!method.Equals("GET", StringComparison.OrdinalIgnoreCase) || !string.IsNullOrEmpty(bodyTemplate)
-            || headers is { Count: > 0 })
-            return false;
+        const long BrowserProofBudgetMs = 15_000;
+        if (options.XssBrowserProofMs >= BrowserProofBudgetMs) return false;
 
-        options.XssBrowserProofsTried++;
+        var isGet = method.Equals("GET", StringComparison.OrdinalIgnoreCase);
+        List<KeyValuePair<string, string>>? formFields = null;
+        if (isGet)
+        {
+            if (!string.IsNullOrEmpty(bodyTemplate) || headers is { Count: > 0 }) return false;
+        }
+        else
+        {
+            if (!method.Equals("POST", StringComparison.OrdinalIgnoreCase)) return false;
+            formFields = XssProofFormFields(headers, bodyTemplate, payload);
+            if (formFields == null) return false;
+        }
+
+        var targetUrl = RequestMarkerSubstitute.ReplaceAllInUrl(urlTemplate, payload);
+        if (!Uri.TryCreate(targetUrl, UriKind.Absolute, out var target)) return false;
+
+        var sw = Stopwatch.StartNew();
         string? previousUrl = null;
         try
         {
             previousUrl = await ctx.GetCurrentUrl();
             await SecurityScanHygiene.PrepareActiveScanAsync(ctx);
             await ctx.DismissDialog();
-            await ctx.Navigate(RequestMarkerSubstitute.ReplaceAllInUrl(urlTemplate, payload));
-            for (var i = 0; i < 4 && !ct.IsCancellationRequested; i++)
+            if (formFields == null)
+            {
+                await ctx.Navigate(targetUrl);
+            }
+            else
+            {
+                var sameOrigin = Uri.TryCreate(previousUrl, UriKind.Absolute, out var prev)
+                    && string.Equals(prev.GetLeftPart(UriPartial.Authority), target.GetLeftPart(UriPartial.Authority),
+                        StringComparison.OrdinalIgnoreCase);
+                if (!sameOrigin) await ctx.Navigate(target.GetLeftPart(UriPartial.Authority) + "/");
+                await ctx.ExecuteJs(BuildXssProofFormSubmitJs(targetUrl, formFields));
+            }
+
+            for (var i = 0; i < 8 && !ct.IsCancellationRequested; i++)
             {
                 await Task.Delay(250, ct);
                 if (await ctx.GetDialog() != null) return true;
                 var proof = await ctx.ExecuteJs("String(window.__xss_proof === 1)");
                 if (proof.Contains("true", StringComparison.OrdinalIgnoreCase)) return true;
+                if (formFields == null && i >= 3) break;
             }
             return false;
         }
@@ -2310,7 +2905,58 @@ public class AutoScanPipeline
                 if (!string.IsNullOrEmpty(previousUrl)) await ctx.Navigate(previousUrl);
             }
             catch { /* best effort */ }
+            options.XssBrowserProofMs += sw.ElapsedMilliseconds;
         }
+    }
+
+    /// <summary>
+    /// Fields for a form-encoded POST body with the payload substituted, or null when the body cannot be sent
+    /// by an HTML form (JSON, custom headers, other content types).
+    /// </summary>
+    internal static List<KeyValuePair<string, string>>? XssProofFormFields(
+        Dictionary<string, string>? headers, string? bodyTemplate, string payload)
+    {
+        if (string.IsNullOrEmpty(bodyTemplate)) return null;
+        foreach (var (name, value) in headers ?? [])
+        {
+            if (!name.Equals("Content-Type", StringComparison.OrdinalIgnoreCase)) return null;
+            if (!value.Contains("application/x-www-form-urlencoded", StringComparison.OrdinalIgnoreCase)) return null;
+        }
+
+        var trimmed = bodyTemplate.TrimStart();
+        if (trimmed.StartsWith('{') || trimmed.StartsWith('[') || trimmed.StartsWith('<')) return null;
+
+        var fields = new List<KeyValuePair<string, string>>();
+        foreach (var pair in bodyTemplate.Split('&', StringSplitOptions.RemoveEmptyEntries))
+        {
+            var eq = pair.IndexOf('=');
+            var rawName = eq < 0 ? pair : pair[..eq];
+            var rawValue = eq < 0 ? "" : pair[(eq + 1)..];
+            const string slot = "\u0001trowser-slot\u0001";
+            var name = Uri.UnescapeDataString(rawName.Replace('+', ' '));
+            var value = Uri.UnescapeDataString(RequestMarkerSubstitute.ReplaceAll(rawValue, slot).Replace('+', ' '))
+                .Replace(slot, payload, StringComparison.Ordinal);
+            fields.Add(new(name, value));
+        }
+        return fields.Count == 0 ? null : fields;
+    }
+
+    internal static string BuildXssProofFormSubmitJs(string action, IReadOnlyList<KeyValuePair<string, string>> fields)
+    {
+        var sb = new StringBuilder();
+        sb.Append("(function(){var f=document.createElement('form');f.method='POST';f.action=");
+        sb.Append(JsonSerializer.Serialize(action));
+        sb.Append(";f.style.display='none';");
+        foreach (var (name, value) in fields)
+        {
+            sb.Append("var i=document.createElement('textarea');i.name=");
+            sb.Append(JsonSerializer.Serialize(name));
+            sb.Append(";i.value=");
+            sb.Append(JsonSerializer.Serialize(value));
+            sb.Append(";f.appendChild(i);");
+        }
+        sb.Append("document.body.appendChild(f);HTMLFormElement.prototype.submit.call(f);return 'ok';})()");
+        return sb.ToString();
     }
 
     private static async Task<int> RunXssScaffoldScanAsync(
@@ -2494,6 +3140,11 @@ public class AutoScanPipeline
                     continue;
 
                 ct.ThrowIfCancellationRequested();
+                if (await RouteAsync(ctx, options, probe, ct) is { } route && !Probing.RoutingProbe.WorthSsti(route, out var noSsti))
+                {
+                    RecordRoutedSkip(result, ep, probe, "ssti", noSsti);
+                    continue;
+                }
                 try
                 {
                     var sstiResult = await SstiScanner.RunAsync(
@@ -2517,8 +3168,12 @@ public class AutoScanPipeline
                             Endpoint = AttackSurfaceMapper.FormatDisplayUrl(ep),
                             Method = probe.Method,
                             Title = $"SSTI suspected ({kind}) via '{probe.ParamName}'",
-                            Detail = $"Payload: {row.Payload}. HTTP {row.Status}."
+                            Detail = row.Engine is { } eng
+                                ? $"Payload: {row.Payload}. HTTP {row.Status}. Engine family: {eng}."
+                                : $"Payload: {row.Payload}. HTTP {row.Status}."
                         });
+                        if (row.RandomConfirmed && !string.IsNullOrEmpty(row.Engine))
+                            (options.Tech ??= Probing.TechProfile.Infer(ctx.Network.Entries.ToList())).AddTemplate(row.Engine);
                     }
                 }
                 catch (Exception ex)
@@ -2636,18 +3291,6 @@ public class AutoScanPipeline
             TryAdd(ep);
 
         return taken;
-    }
-
-    private static string ClassifyXssFindingLabel(string method, AttackSurfaceEndpoint ep)
-    {
-        var m = (method ?? "").Trim().ToUpperInvariant();
-        if (m is "POST" or "PUT" or "PATCH")
-            return "stored";
-        var path = (ep.UrlTemplate ?? ep.Url ?? "").ToLowerInvariant();
-        if (path.Contains("comment") || path.Contains("review") || path.Contains("message")
-            || path.Contains("guestbook") || path.Contains("feedback"))
-            return "stored";
-        return "reflected";
     }
 
     private static bool ReflectionLooksParamCausal(string? surrounding, string paramName)
@@ -2823,7 +3466,8 @@ public class AutoScanPipeline
             if (options.IncludeSsti && plan.AllowsScaffoldScanner(entry.ParamKind, "ssti-polyglot"))
             {
                 var baselineUrl = InjectionScaffold.BuildUrl(origin, entry.PathQueryTemplate, SstiPolyglotScanProbe.Canary);
-                var polyglotTemplate = InjectionScaffold.BuildUrl(origin, entry.PathQueryTemplate, SstiPolyglotScanProbe.Polyglot);
+                var polyglot = SstiPolyglotScanProbe.CreatePolyglot();
+                var polyglotTemplate = InjectionScaffold.BuildUrl(origin, entry.PathQueryTemplate, polyglot.Payload);
                 try
                 {
                     var baseline = await LoginInjectionHelpers.SendAsync(
@@ -2831,7 +3475,7 @@ public class AutoScanPipeline
                     var attack = await LoginInjectionHelpers.SendAsync(
                         ctx, polyglotTemplate, entry.Method, null, null, options.TimeoutMs, followRedirects: true, true, ct);
                     scanned++;
-                    var severity = SstiPolyglotScanProbe.Classify(baseline.Body, attack.Body);
+                    var severity = SstiPolyglotScanProbe.Classify(baseline.Body, attack.Body, polyglot);
                     if (severity != null)
                     {
                         options.SstiEscalation?.Record(targetId, entry.ParamName);
@@ -2920,14 +3564,20 @@ public class AutoScanPipeline
             foreach (var f in scanResult.Findings)
             {
                 options.SstiEscalation?.RecordPolyglot(f.Url, f.ParamName);
+                if (!string.IsNullOrEmpty(f.Engine))
+                    (options.Tech ??= Probing.TechProfile.Infer(ctx.Network.Entries.ToList())).AddTemplate(f.Engine);
                 result.Findings.Add(new AutoScanFinding
                 {
-                    Scanner = "ssti-polyglot",
+                    Scanner = f.Category,
                     Severity = f.Severity,
                     Endpoint = f.Url,
-                    Method = "GET",
-                    Title = $"SSTI polyglot via '{f.ParamName}'",
-                    Detail = f.Detail
+                    Method = f.Method,
+                    Title = f.Category == "ssti-stored"
+                        ? $"Stored SSTI via '{f.ParamName}' (random-expression confirmed)"
+                        : $"SSTI polyglot via '{f.ParamName}'",
+                    Detail = f.Detail,
+                    Verified = true,
+                    Verification = "A random product inside random delimiters appeared evaluated; the baseline never contains it."
                 });
             }
         }
@@ -3037,7 +3687,7 @@ public class AutoScanPipeline
                 MaxCandidates = MaxEp(options) * 2,
                 TimeoutMs = Math.Min(options.TimeoutMs, 10_000),
                 MonitorSinks = true,
-                Escalate = false
+                Escalate = Depth(options).Name == AutoScanDepthProfile.Thorough
             }, ct);
 
             foreach (var f in scanResult.Findings)
@@ -3254,7 +3904,8 @@ public class AutoScanPipeline
                 IncludeSstiTier = !options.UseSmartInjectionRouting,
                 RestrictToCmdParams = options.UseSmartInjectionRouting && string.IsNullOrWhiteSpace(options.TargetUrl),
                 IncludeCallback = false,
-                IncludeTiming = false
+                IncludeTiming = Depth(options).Name == AutoScanDepthProfile.Thorough,
+                PreferOs = (options.Tech ??= Probing.TechProfile.Infer(ctx.Network.Entries.ToList())).Os
             };
 
             // When targetUrl is set, always probe that endpoint's injectable params with cmd canaries
@@ -3284,6 +3935,8 @@ public class AutoScanPipeline
                     Method = f.Method,
                     Title = $"Cmd canary ({f.Tier}): '{f.ParamName}' — {f.Indicator}",
                     Detail = $"{f.Detail} Payload: {f.Payload}. HTTP {f.Status}.",
+                    Verified = f.Verified,
+                    Verification = f.Verified ? "the response time followed the requested sleep length on a linear fit." : null,
                     NextActions = f.Category is "command-injection" or "rce-indicator"
                         ?
                         [
@@ -3575,11 +4228,21 @@ public class AutoScanPipeline
         public string Method { get; init; } = "GET";
         public string ParamName { get; init; } = "";
         public Dictionary<string, string>? Headers { get; init; }
+        /// <summary>Value the parameter had in observed traffic; the baseline for differential probes. Null → "1".</summary>
+        public string? OriginalValue { get; init; }
+    }
+
+    private static string? ObservedQueryValue(string url, string paramName)
+    {
+        if (!Uri.TryCreate(url, UriKind.Absolute, out var uri)) return null;
+        var v = System.Web.HttpUtility.ParseQueryString(uri.Query)[paramName];
+        return string.IsNullOrWhiteSpace(v) || v.Length > 40 || v.Contains('§') || v.Contains("{{")
+            ? null
+            : v;
     }
 
     private static readonly string[] SqliSiblingQueryParams =
     [
-        "query", "q", "search", "id", "count", "filter", "name", "term", "keyword", "s",
         // Common alias amplification when traffic only shows one param name
         "cmd", "command", "path", "url", "template", "file"
     ];
@@ -3665,10 +4328,29 @@ public class AutoScanPipeline
             {
                 UrlTemplate = url,
                 Method = ep.Methods.Contains("GET") ? "GET" : ep.Methods.First(),
-                ParamName = param
+                ParamName = param,
+                OriginalValue = ObservedQueryValue(ep.Url, param)
             };
             if (ProbeHasInjectionMarker(probe))
                 probes.Add(probe);
+        }
+
+        // One id-shaped path segment (/orders/42) for SQLi; ids are rarely echoed, so XSS skips them.
+        if (!forXss && probes.Count < maxProbesPerEndpoint - reservedHeaderSlots)
+        {
+            var seg = Probing.PathInsertionPoints.Enumerate(ep.Url).LastOrDefault();
+            if (seg != null)
+            {
+                var probe = new SqliProbe
+                {
+                    UrlTemplate = seg.UrlTemplate,
+                    Method = ep.Methods.Contains("GET") ? "GET" : ep.Methods.First(),
+                    ParamName = seg.Name,
+                    OriginalValue = seg.Value
+                };
+                if (ProbeHasInjectionMarker(probe))
+                    probes.Add(probe);
+            }
         }
 
         // Inventoried headers next (guaranteed reserved slots).
@@ -3701,11 +4383,16 @@ public class AutoScanPipeline
         {
             var method = ep.Methods.FirstOrDefault(m => m is "POST" or "PUT" or "PATCH") ?? ep.Methods.First();
             var headers = new Dictionary<string, string> { ["Content-Type"] = "application/json" };
-            var jsonFields = GetJsonStringFieldNames(ep.Parameters.RequestBodySample);
+            // Nested and numeric leaves too; XSS needs a string that can come back as text, so numbers are SQLi only.
+            var leaves = Probing.JsonInsertionPoints.Enumerate(ep.Parameters.RequestBodySample)
+                .Where(l => !forXss || !l.Numeric)
+                .Where(l => InjectionParamClassifier.AllowsScanner(
+                    InjectionParamClassifier.Classify(l.Path, pathHint), scanner,
+                    InjectionParamClassifier.IsLoginEndpoint(pathHint)));
 
-            foreach (var field in jsonFields.Take(maxProbesPerEndpoint - probes.Count))
+            foreach (var leaf in leaves.Take(maxProbesPerEndpoint - probes.Count))
             {
-                var body = BuildJsonBodyWithMarker(ep.Parameters.RequestBodySample, field);
+                var body = Probing.JsonInsertionPoints.WithMarker(ep.Parameters.RequestBodySample, leaf.Path);
                 if (body != null)
                 {
                     var probe = new SqliProbe
@@ -3713,8 +4400,9 @@ public class AutoScanPipeline
                         UrlTemplate = ep.Url,
                         BodyTemplate = body,
                         Method = method,
-                        ParamName = field,
-                        Headers = headers
+                        ParamName = leaf.Path,
+                        Headers = headers,
+                        OriginalValue = leaf.Value.Length is > 0 and <= 40 ? leaf.Value : null
                     };
                     if (ProbeHasInjectionMarker(probe))
                         probes.Add(probe);
@@ -3923,7 +4611,7 @@ public class AutoScanPipeline
         if (string.IsNullOrEmpty(ep.Parameters.RequestContentType) ||
             !ep.Parameters.RequestContentType.Contains("json", StringComparison.OrdinalIgnoreCase))
             return false;
-        return GetJsonStringFieldNames(ep.Parameters.RequestBodySample).Count > 0;
+        return Probing.JsonInsertionPoints.Enumerate(ep.Parameters.RequestBodySample, maxLeaves: 1).Count > 0;
     }
 
     private static bool HasInjectableSurface(AttackSurfaceEndpoint ep) =>
@@ -3932,25 +4620,6 @@ public class AutoScanPipeline
         || ep.Parameters.Headers.Count > 0
         || HasJsonStringFields(ep)
         || LooksLikeRawBodyTemplateSink(ep);
-
-    private static List<string> GetJsonStringFieldNames(string jsonBody)
-    {
-        var fields = new List<string>();
-        try
-        {
-            using var doc = JsonDocument.Parse(jsonBody);
-            if (doc.RootElement.ValueKind == JsonValueKind.Object)
-            {
-                foreach (var prop in doc.RootElement.EnumerateObject())
-                {
-                    if (prop.Value.ValueKind == JsonValueKind.String)
-                        fields.Add(prop.Name);
-                }
-            }
-        }
-        catch { }
-        return fields;
-    }
 
     private static string? BuildJsonBodyWithMarker(string jsonBody, string fieldName)
     {
@@ -4120,7 +4789,7 @@ public class AutoScanPipeline
 
                 var idorResult = await HttpSecurityProbes.RunIdorScanAsync(
                     ctx, urlTemplate, method, null, null,
-                    ids: ["1", "2", "999999", "0"],
+                    ids: IdorIdsFor(urlTemplate, ctx.Network.Entries.Select(e => e.Url)),
                     timeoutMs: options.TimeoutMs,
                     methods: null,
                     inferMethodsFromNetwork: true,
@@ -4181,17 +4850,26 @@ public class AutoScanPipeline
 
                 if (distinctFingerprints > 1 && idorResult.Rows.Any(r => r.Status is >= 200 and < 300))
                 {
+                    var finiteSet = await IdorFiniteSetAsync(ctx, urlTemplate, method, options.TimeoutMs);
                     var evidence = BuildIdorEvidenceBundle(idorResult);
+                    var transformation = finiteSet == false;
+                    var finiteNote = finiteSet switch
+                    {
+                        true => " Finite-set check: two far-apart ids returned matching responses, so the endpoint looks up real records.",
+                        false => " Finite-set check: two far-apart ids also returned different responses, so the endpoint may transform the id rather than look up records.",
+                        _ => ""
+                    };
                     result.Findings.Add(new AutoScanFinding
                     {
                         Scanner = "idor",
-                        Severity = templateInferredFromCollection && !hasAuthDenial ? "medium" : "high",
+                        Severity = transformation ? "low"
+                            : templateInferredFromCollection && !hasAuthDenial ? "medium" : "high",
                         Endpoint = AttackSurfaceMapper.FormatDisplayUrl(ep),
                         Method = method,
                         Title = templateInferredFromCollection && !hasAuthDenial
                             ? "Possible IDOR (inferred id segment): different responses for different IDs"
                             : "Potential IDOR: different responses for different IDs",
-                        Detail = string.Join("; ", idorResult.Summary),
+                        Detail = string.Join("; ", idorResult.Summary) + finiteNote,
                         Evidence = evidence
                     });
                 }
@@ -4203,6 +4881,33 @@ public class AutoScanPipeline
         }
 
         result.EndpointsScanned += scanned;
+    }
+
+    /// <summary>
+    /// Two ids far beyond the data set must return matching responses when the endpoint looks up records
+    /// (both "not found"); different responses mean the id is transformed, not looked up. Null when it could not be decided.
+    /// </summary>
+    private static async Task<bool?> IdorFiniteSetAsync(
+        AutomationContext ctx, string urlTemplate, string method, int timeoutMs)
+    {
+        try
+        {
+            var r = await HttpSecurityProbes.RunIdorScanAsync(
+                ctx, urlTemplate, method, null, null,
+                ids: ["100734", "100735"],
+                timeoutMs: timeoutMs,
+                methods: [method],
+                inferMethodsFromNetwork: false,
+                includeMutatingProbes: false,
+                readOnlyProbes: true);
+            var rows = r.Rows.Where(x => string.Equals(x.Method, method, StringComparison.OrdinalIgnoreCase)).ToList();
+            if (rows.Count < 2) return null;
+            return rows[0].Status == rows[1].Status && rows[0].StrippedEvidenceHash == rows[1].StrippedEvidenceHash;
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            return null;
+        }
     }
 
     private static bool IsMassAssignmentContentType(string? contentType) =>
@@ -4431,6 +5136,50 @@ public class AutoScanPipeline
         JsonValueKind.Null => "",
         _ => el.GetRawText()
     };
+
+    /// <summary>
+    /// Ids seen in traffic for the same path template. A GUID endpoint cannot be tested with 1 and 2, so a real
+    /// observed id and one it was never seen with (last digit changed) replace the guesses.
+    /// </summary>
+    internal static List<string> IdorIdsFor(string urlTemplate, IEnumerable<string> observedUrls)
+    {
+        var tpl = Uri.TryCreate(urlTemplate.Replace("§id§", "0"), UriKind.Absolute, out var tu) ? tu : null;
+        var observed = new List<string>();
+        if (tpl != null)
+        {
+            foreach (var u in observedUrls)
+            {
+                if (!Uri.TryCreate(u, UriKind.Absolute, out var uri)
+                    || !uri.Host.Equals(tpl.Host, StringComparison.OrdinalIgnoreCase)) continue;
+                if (!ReplacePathParamWithMarker(u).Split('?')[0].Equals(urlTemplate.Split('?')[0], StringComparison.OrdinalIgnoreCase))
+                    continue;
+                var a = urlTemplate.Split('?')[0].Split('/');
+                var b = uri.AbsolutePath.Split('/');
+                var offset = a.Length - b.Length;
+                for (var i = 0; i < a.Length; i++)
+                {
+                    if (a[i] != "§id§") continue;
+                    var j = i - offset;
+                    if (j >= 0 && j < b.Length && !observed.Contains(b[j])) observed.Add(b[j]);
+                }
+            }
+        }
+
+        var guid = observed.Any(v => Guid.TryParse(v, out _));
+        var ids = new List<string>();
+        foreach (var v in observed.Take(2)) ids.Add(v);
+        if (guid)
+        {
+            var first = ids[0];
+            ids.Add(first[..^1] + (first[^1] == '0' ? '1' : '0'));
+            ids.Add("00000000-0000-0000-0000-000000000000");
+            return ids;
+        }
+
+        foreach (var d in new[] { "1", "2", "999999", "0" })
+            if (!ids.Contains(d)) ids.Add(d);
+        return ids;
+    }
 
     private static string ReplacePathParamWithMarker(string url)
     {
@@ -4717,11 +5466,36 @@ public class AutoScanPipeline
                     Detail = row.Detail ?? row.Finding
                 });
             }
+
+            // kid/jku/x5u mutations need a JWT in traffic; without one the probe returns a note and no findings.
+            if (options.ActiveGate?.BudgetExhausted != true)
+            {
+                var abuse = await JwtHeaderAbuseProbe.RunAsync(ctx, new JwtHeaderAbuseProbe.ProbeOptions
+                {
+                    Host = options.Host,
+                    MaxEndpoints = MaxEp(options),
+                    TimeoutMs = options.TimeoutMs,
+                    RegisterChainFindings = false,
+                    IncludeDefaultPaths = false
+                }, ct);
+                foreach (var f in abuse.Findings)
+                {
+                    result.Findings.Add(new AutoScanFinding
+                    {
+                        Scanner = "jwt-header-abuse",
+                        Severity = f.Severity,
+                        Endpoint = f.Url,
+                        Method = "GET",
+                        Title = f.Title,
+                        Detail = f.Detail
+                    });
+                }
+            }
         }
+        catch (OperationCanceledException) { throw; }
         catch (Exception ex)
         {
             result.Errors.Add($"jwt-acceptance-sweep: {ex.Message}");
-            result.ScannersSkipped.Add("jwt-acceptance-sweep (error)");
         }
     }
 

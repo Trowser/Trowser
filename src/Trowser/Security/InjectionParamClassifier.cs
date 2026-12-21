@@ -59,7 +59,7 @@ public static class InjectionParamClassifier
         if (string.IsNullOrWhiteSpace(paramName))
             return InjectionParamKind.Generic;
 
-        var name = paramName.Trim();
+        var name = Probing.InsertionPoint.LeafName(paramName.Trim());
         if (UrlLikeParamNames.IsUrlLikeParamName(name))
             return InjectionParamKind.UrlLike;
 
@@ -146,7 +146,7 @@ public static class InjectionParamClassifier
     public static int XssLikelihoodScore(string? paramName)
     {
         if (string.IsNullOrWhiteSpace(paramName)) return 0;
-        var name = paramName.Trim();
+        var name = Probing.InsertionPoint.LeafName(paramName.Trim());
         if (XssLikelyParamNames.Contains(name)) return 3;
         var kind = Classify(name);
         return kind switch

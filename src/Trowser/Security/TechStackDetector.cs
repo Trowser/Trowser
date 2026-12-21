@@ -510,6 +510,29 @@ public class TechStackDetector
     private record HeaderRule(string Header, string? Pattern, string Name, string Category, double Confidence, string? VersionPattern = null);
     private record CookieRule(string Pattern, string Name, string Category, double Confidence);
 
+    /// <summary>
+    /// The header and Set-Cookie rules applied to one response, without the WebView: name, category and
+    /// confidence per match. Used by <see cref="Probing.TechProfile"/> over the whole network log.
+    /// </summary>
+    public static List<(string Name, string Category, double Confidence)> MatchResponseHeaders(IReadOnlyDictionary<string, string>? responseHeaders)
+    {
+        var matches = new List<(string, string, double)>();
+        var headers = HttpHeaderUtils.CopyCaseInsensitive(responseHeaders);
+        foreach (var rule in HeaderRules)
+        {
+            if (!headers.TryGetValue(rule.Header, out var value)) continue;
+            if (rule.Pattern != null && !Regex.IsMatch(value, rule.Pattern, RegexOptions.IgnoreCase)) continue;
+            matches.Add((rule.Name, rule.Category, rule.Confidence));
+        }
+        if (headers.TryGetValue("set-cookie", out var cookies))
+        {
+            foreach (var rule in CookieRules)
+                if (Regex.IsMatch(cookies, rule.Pattern, RegexOptions.IgnoreCase))
+                    matches.Add((rule.Name, rule.Category, rule.Confidence));
+        }
+        return matches;
+    }
+
     private static readonly HeaderRule[] HeaderRules =
     [
         // Servers

@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using Trowser.Automation;
 using Trowser.Security.ChainEngine;
+using Trowser.Security.Probing;
 
 namespace Trowser.Security;
 
@@ -142,20 +143,23 @@ public sealed class ReDoSScanProbe
                         : AvailabilityDiscovery.InjectReDoSPayload(
                             baselineUrl, baselineBody, candidate.InjectableParam!, candidate.ParamLocation, benignControl);
 
-                    var confirmed = await SecurityProbeTimingConfirm.ConfirmDeltaAsync(
-                        async ct2 => (await RateLimitRespectHelper.FetchTimedAsync(
-                            _ctx, confirmControlUrl, candidate.Method, candidate.Headers, confirmControlBody,
-                            options.TimeoutMs, options.IncludeBrowserCookies,
-                            options.RespectRateLimits, respectState, ct2)).ElapsedSeconds,
-                        async ct2 => (await RateLimitRespectHelper.FetchTimedAsync(
-                            _ctx, attackUrl, candidate.Method, candidate.Headers, attackBody,
-                            options.TimeoutMs, options.IncludeBrowserCookies,
-                            options.RespectRateLimits, respectState, ct2)).ElapsedSeconds,
-                        (b, a) => a >= threshold && a - b >= threshold * 0.5,
-                        ct);
-                    probesSent += 2;
+                    TimingEngine.Verdict verdict;
+                    using (AutomationContext.TimingProbeScope())
+                    {
+                        verdict = await TimingEngine.ConsistentSlowdownAsync(
+                            async ct2 => (await RateLimitRespectHelper.FetchTimedAsync(
+                                _ctx, confirmControlUrl, candidate.Method, candidate.Headers, confirmControlBody,
+                                options.TimeoutMs, options.IncludeBrowserCookies,
+                                options.RespectRateLimits, respectState, ct2)).ElapsedSeconds,
+                            async ct2 => (await RateLimitRespectHelper.FetchTimedAsync(
+                                _ctx, attackUrl, candidate.Method, candidate.Headers, attackBody,
+                                options.TimeoutMs, options.IncludeBrowserCookies,
+                                options.RespectRateLimits, respectState, ct2)).ElapsedSeconds,
+                            minDeltaSeconds: threshold * 0.5, rounds: 1, minAttackSeconds: threshold, ct: ct);
+                    }
+                    probesSent += verdict.Requests;
 
-                    if (confirmed)
+                    if (verdict.Dependent)
                     {
                         findings.Add(new ReDoSFinding
                         {

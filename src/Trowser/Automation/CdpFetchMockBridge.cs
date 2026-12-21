@@ -83,10 +83,12 @@ internal static class CdpFetchMockBridge
                 var mock = tab.FindMatchingMock(url, method);
                 if (mock != null)
                 {
-                    tab.CacheResponseBody(method, url, mock.Body);
+                    var postData = request.TryGetProperty("postData", out var pdEl) ? pdEl.GetString() : null;
+                    var (status, body, headers) = mock.Resolve(url, postData);
+                    tab.CacheResponseBody(method, url, body);
                     tab.CacheFulfilledResponse(method, url,
                         new BrowserTab.FulfilledResponseMarker("mock", mock.UrlPattern));
-                    await FulfillAsync(core, requestId, mock.StatusCode, mock.Body, mock.Headers);
+                    await FulfillAsync(core, requestId, status, body, headers);
                     return;
                 }
             }

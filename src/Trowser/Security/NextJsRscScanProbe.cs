@@ -2,6 +2,7 @@ using System.Diagnostics;
 using System.Text.Json;
 using System.Text.RegularExpressions;
 using Trowser.Automation;
+using Trowser.Security.Probing;
 
 namespace Trowser.Security;
 
@@ -167,17 +168,20 @@ public sealed class NextJsRscScanProbe
                 if (sleepClass != null
                     && sleepTimed.ElapsedSeconds - sleepBaseline.ElapsedSeconds >= BlindTimeThresholdS)
                 {
-                    var confirmed = await SecurityProbeTimingConfirm.ConfirmDeltaAsync(
-                        async ct2 => (await SecurityProbeHttp.FetchTimedAsync(
-                            _ctx, url, "POST", sleepHeaders, SleepBaselinePayload, options.TimeoutMs,
-                            options.IncludeBrowserCookies, ct2)).ElapsedSeconds,
-                        async ct2 => (await SecurityProbeHttp.FetchTimedAsync(
-                            _ctx, url, "POST", sleepHeaders, SleepPayload, options.TimeoutMs,
-                            options.IncludeBrowserCookies, ct2)).ElapsedSeconds,
-                        (baselineS, attackS) => attackS - baselineS >= BlindTimeThresholdS,
-                        ct);
-                    probesSent += 2;
-                    if (confirmed && seen.Add($"{url}|{sleepClass.Value.severity}|flight_sleep"))
+                    TimingEngine.Verdict verdict;
+                    using (AutomationContext.TimingProbeScope())
+                    {
+                        verdict = await TimingEngine.ConsistentSlowdownAsync(
+                            async ct2 => (await SecurityProbeHttp.FetchTimedAsync(
+                                _ctx, url, "POST", sleepHeaders, SleepBaselinePayload, options.TimeoutMs,
+                                options.IncludeBrowserCookies, ct2)).ElapsedSeconds,
+                            async ct2 => (await SecurityProbeHttp.FetchTimedAsync(
+                                _ctx, url, "POST", sleepHeaders, SleepPayload, options.TimeoutMs,
+                                options.IncludeBrowserCookies, ct2)).ElapsedSeconds,
+                            minDeltaSeconds: BlindTimeThresholdS, rounds: 2, ct: ct);
+                    }
+                    probesSent += verdict.Requests;
+                    if (verdict.Dependent && seen.Add($"{url}|{sleepClass.Value.severity}|flight_sleep"))
                     {
                         findings.Add(new NextJsRscFinding
                         {

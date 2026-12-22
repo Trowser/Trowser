@@ -24,7 +24,7 @@ Trowser bundles the following open-source components. Full license texts are in 
 | Component | Version | License | File |
 |-----------|---------|---------|------|
 | Markdig | 1.6.0 | BSD-2-Clause | dotnet-packages.txt |
-| YamlDotNet | 18.1.1 | MIT | dotnet-packages.txt |
+| YamlDotNet | 18.1.2 | MIT | dotnet-packages.txt |
 | Microsoft.CodeAnalysis.CSharp.Scripting (Roslyn) | 5.13.0 | MIT | dotnet-packages.txt |
 | .NET 10 runtime (self-contained publish) | 10.0.x | MIT | dotnet-packages.txt |
 | Microsoft.Web.WebView2 SDK | 1.0.4402.50 | Microsoft license | dotnet-packages.txt |
